@@ -1,9 +1,9 @@
 [general]
 name=QCloud365
 qgisMinimumVersion=3.40
-description=Browse and synchronize QCloud365 layers
-about=Registered layers and demo. Completed commands synchronize independently of local saves.
-version=0.3.0
+description=Browse and synchronize QCloud365 projects and layers
+about=Shared projects, registered layers and demo. Completed commands synchronize independently of local saves.
+version=0.4.0
 author=QCloud365 prototype
 email=demo@example.invalid
 experimental=True

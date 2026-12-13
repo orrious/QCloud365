@@ -25,6 +25,22 @@ Item {
     property var shared: []
     property var savedProjects: ({})
     property var pendingProject: null
+    property var activeProject: null
+    property bool updated: false
+    Timer {
+        interval: 30000
+        running: !!root.activeProject && !!root.credential
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.checkProjects()
+    }
+    function checkProjects() {
+        request("/v2/projects",null,function(reply) {
+            if (!reply) return
+            listProjects(reply.projects)
+            updated = !!activeProject && reply.projects.some(p=>p.id===activeProject.id && p.version!==activeProject.version)
+        })
+    }
     function revision(meta) { return meta.id+"-"+meta.version }
     function listProjects(items) {
         const result = items.slice()
@@ -52,6 +68,8 @@ Item {
         })
     }
     function detach() {
+        activeProject = null
+        updated = false
         primary.reset()
         for (const worker of workers) { worker.reset(); worker.destroy() }
         workers = []
@@ -81,6 +99,7 @@ Item {
             worker.start()
         }
         workers = extra
+        activeProject = meta
         report("Connecting")
         return true
     }
@@ -191,9 +210,7 @@ Item {
     function browse() {
         picker.open()
         if (!credential) { report("Enter your device token to sync"); return }
-        request("/v2/projects",null,function(reply) {
-            if (reply) listProjects(reply.projects)
-        })
+        checkProjects()
         request("/v2/layers",null,function(reply) {
             if (reply) listLayers(reply.layers)
         })
@@ -251,7 +268,7 @@ Item {
     }
     Button {
         id: toolbar
-        text: root.issues ? "365 !" : "365"
+        text: root.issues || root.updated ? "365 !" : "365"
         visible: !!root.pointsLayer
         onClicked: root.browse()
     }
@@ -266,6 +283,10 @@ Item {
         contentItem: Column {
             spacing: 12
             Label { color: QfTheme.mainTextColor; text: "QCloud365"; font.bold: true; font.pixelSize: 22 }
+            Label { color: QfTheme.mainTextColor; visible: root.updated; width: parent.width
+                text: "New project version available. Sync pending edits before switching."
+                wrapMode: Text.Wrap
+            }
             Label { color: QfTheme.mainTextColor; text: root.status; width: parent.width; wrapMode: Text.Wrap }
             Label { color: QfTheme.mainTextColor; text: root.issues; visible: !!text; width: parent.width; wrapMode: Text.Wrap }
             TextField {

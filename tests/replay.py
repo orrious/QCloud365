@@ -288,14 +288,6 @@ def run(home):
             layers.grant(c,device,[stop['id']])
     with service():
         for action in ('publish','verify'):
-            if action=='verify':
-                from layers.projects import document
-                with closing(psycopg2.connect('')) as conn, conn.cursor() as cur:
-                    cur.execute('SELECT content FROM client_projects.qgis_projects')
-                    root = document(bytes(cur.fetchone()[0]))
-                    for n in root.iter():
-                        if n.tag=='datasource' or 'dbname=' in str(n.attrib):
-                            print('Native fixture',n.tag,n.text if n.tag=='datasource' else list(n.attrib))
             subprocess.run([sys.executable,ROOT/'tests/project_qgis.py',action],check=True,timeout=35,
                 env=dict(os.environ,TEST_PLUGIN=str(home/'qgis'),HOME=str(home),QT_QPA_PLATFORM='offscreen'))
         field(home,[

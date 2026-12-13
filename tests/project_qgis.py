@@ -43,6 +43,8 @@ def verify(p):
     meta, = registered.project_choices(plugin.cache,plugin.provider.credential,fetch)
     path = registered.project_checkout(plugin.cache,meta,plugin.provider.credential,fetch)
     assert p.read(str(path)),p.error()
+    if len(plugin.sessions)!=2:
+        print(path,[(l.id(),l.isValid(),l.source()) for l in p.mapLayers().values()],flush=True)
     assert len(plugin.sessions)==2
     assert p.relationManager().relation('trail_stops').isValid()
     assert p.readEntry('Survey','/season')[0]=='summer'

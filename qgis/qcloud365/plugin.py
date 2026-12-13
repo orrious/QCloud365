@@ -149,7 +149,7 @@ def apply_updates(layer, changes):
 class QCloud365:
     def __init__(self, iface):
         self.iface = iface
-        self.cache = Path(QgsApplication.qgisSettingsDirPath()) / 'qcloud365-demo'
+        self.cache = Path(QgsApplication.qgisSettingsDirPath()).resolve() / 'qcloud365-demo'
         self.provider = Browser(self.cache)
         self.timer = QTimer()
         self.timer.timeout.connect(self.tick)
@@ -160,12 +160,17 @@ class QCloud365:
         self.spec = None
         self.sessions = []
         self.member = None
+        self.version_check = QTimer()
+        self.version_check.setInterval(30000)
+        self.version_check.timeout.connect(self.check_version)
+        self.checking = False
 
     def sign_in(self):
         value, ok = QInputDialog.getText(self.iface.mainWindow(), 'QCloud365',
                                          'Device token for ' + URL, QLineEdit.Password)
         if ok:
             self.provider.credential = value.strip()
+            self.check_version()
             self.report('Refresh QCloud365 in Browser')
 
     def choices(self):
@@ -269,7 +274,36 @@ class QCloud365:
                 (layer.attributeValueChanged,self.schedule),
                 (layer.geometryChanged,self.schedule)]
 
+    def check_version(self):
+        if not self.sessions or self.checking or not self.provider.credential:
+            return
+        path = Path(self.sessions[0].member)
+        if path!=Path(QgsProject.instance().fileName()):
+            return
+        request = QNetworkRequest(QUrl(URL+'/v2/projects'))
+        request.setAttribute(QNetworkRequest.RedirectPolicyAttribute,QNetworkRequest.ManualRedirectPolicy)
+        request.setRawHeader(b'Authorization',('Bearer '+self.provider.credential).encode())
+        request.setTransferTimeout(5000)
+        token = self.generation
+        self.checking = True
+        reply = QgsNetworkAccessManager.instance().get(request)
+
+        def finished():
+            self.checking = False
+            reply.deleteLater()
+            if token!=self.generation or reply.error():
+                return
+            try:
+                current = json.loads(bytes(reply.readAll()))['projects']
+                if any(path.parent.name.startswith(p['id']+'-') and
+                       registered.revision(p)!=path.parent.name for p in current):
+                    self.report('Project updated. Sync outstanding edits, then refresh QCloud365 in Browser.')
+            except (KeyError,ValueError):
+                self.report('Could not read project catalog')
+        reply.finished.connect(finished)
+
     def disconnect(self):
+        self.version_check.stop()
         for child in self.sessions:
             child.generation += 1
             child.disconnect()
@@ -298,6 +332,8 @@ class QCloud365:
                     child.member = project.fileName()
                     self.sessions.append(child)
                     child.bind(item)
+                self.version_check.start()
+                self.check_version()
                 return
         except Exception as error:
             self.disconnect()

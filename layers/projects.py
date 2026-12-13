@@ -196,6 +196,9 @@ def publish(c,device,actor,editable,pid,body):
         replacement = ET.fromstring(body['xml'])
     except ET.ParseError:
         raise ValueError('Invalid section XML') from None
+    if key=='properties':
+        for macro in replacement.findall('Macros'):
+            replacement.remove(macro)
     if replacement.tag!=key or any(n.tag in ('Macros','editforminitcode','datasource') for n in replacement.iter()):
         raise ValueError('Invalid project section')
     if key in ('fieldConfiguration','aliases','defaults','constraints','constraintExpressions'):
@@ -210,6 +213,16 @@ def publish(c,device,actor,editable,pid,body):
             if target is None:
                 raise Conflict()
         current = target.find(key)
+        if key=='properties' and current is not None:
+            for macro in current.findall('Macros'):
+                replacement.append(macro)
+        if key=='relations':
+            sources = {n.findtext('id'):n.findtext('datasource') for n in root.findall('projectlayers/maplayer')}
+            for rel in replacement.findall('relation'):
+                if not all(rel.get(k) in sources for k in ('referencedLayer','referencingLayer')):
+                    raise ValueError('Unknown relationship layer')
+                if rel.get('layerId') in sources:
+                    rel.attrib.update(dataSource=sources[rel.get('layerId')],providerKey='postgres')
         if digest(current)==digest(replacement):
             return dict(base=digest(current))
         if digest(current)!=body['base']:
@@ -218,7 +231,7 @@ def publish(c,device,actor,editable,pid,body):
             target.remove(current)
         target.append(replacement)
         xml = ET.tostring(root,encoding='utf-8')
-        if re.search(rb'(?:dbname|password|authcfg)\s*=',ET.tostring(replacement),re.I):
+        if key!='relations' and re.search(rb'(?:dbname|password|authcfg)\s*=',ET.tostring(replacement),re.I):
             raise ValueError('Embedded connection details')
         out = BytesIO()
         with ZipFile(BytesIO(blob)) as src,ZipFile(out,'w',ZIP_DEFLATED) as dst:

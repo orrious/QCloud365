@@ -255,9 +255,12 @@ def members(cache,project):
     for spec in meta['layers']:
         key = str(uuid.UUID(spec['id']))
         layer = project.mapLayer(spec['mapId'])
-        if (not layer or not layer.isValid() or
-                Path(layer.source().split('|')[0])!=path.parent/(key+'.gpkg')):
-            raise ValueError('Missing project working copy')
+        if not layer:
+            raise ValueError('Project layer missing: '+spec['mapId'])
+        if not layer.isValid():
+            raise ValueError('Invalid project layer: '+spec['mapId'])
+        if Path(layer.source().split('|')[0]).resolve()!=(path.parent/(key+'.gpkg')).resolve():
+            raise ValueError('Unexpected project file: '+spec['mapId'])
         folder = path.parent/key
         folder.mkdir(exist_ok=True)
         result.append((spec,layer,folder))

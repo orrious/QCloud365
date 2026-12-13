@@ -1,5 +1,5 @@
 [general]
 name=QCloud365
-description=Open and synchronize registered QCloud365 layers
+description=Open and synchronize registered QCloud365 projects and layers
 author=QCloud365 prototype
-version=0.3.0
+version=0.4.0
