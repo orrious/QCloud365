@@ -45,6 +45,10 @@ def source(uri, database):
 
 
 def prepare(root, allowed, database):
+    # Native PostgreSQL projects normally store absolute paths. Downloaded
+    # GeoPackages must resolve relative to the extracted project on each device.
+    for absolute in root.findall('properties/Paths/Absolute'):
+        absolute.text = 'false'
     specs = []
     used = set()
     tree = root.find('projectlayers')
@@ -197,8 +201,9 @@ def publish(c,device,actor,editable,pid,body):
     except ET.ParseError:
         raise ValueError('Invalid section XML') from None
     if key=='properties':
-        for macro in replacement.findall('Macros'):
-            replacement.remove(macro)
+        for local in list(replacement):
+            if local.tag in ('Macros','Paths'):
+                replacement.remove(local)
     if replacement.tag!=key or any(n.tag in ('Macros','editforminitcode','datasource') for n in replacement.iter()):
         raise ValueError('Invalid project section')
     if key in ('fieldConfiguration','aliases','defaults','constraints','constraintExpressions'):
@@ -214,8 +219,9 @@ def publish(c,device,actor,editable,pid,body):
                 raise Conflict()
         current = target.find(key)
         if key=='properties' and current is not None:
-            for macro in current.findall('Macros'):
-                replacement.append(macro)
+            for original in current:
+                if original.tag in ('Macros','Paths'):
+                    replacement.append(original)
         if key=='relations':
             sources = {n.findtext('id'):n.findtext('datasource') for n in root.findall('projectlayers/maplayer')}
             for rel in replacement.findall('relation'):
