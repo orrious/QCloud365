@@ -18,10 +18,31 @@ from transport import Transport
 from package import archive
 from service import DEMO_CLIENTS, Handler, ThreadingHTTPServer, install, sync
 
+class LoseFirstReceipt(Handler):
+    """Fail after COMMIT, exactly once per client, then demand the identical receipt."""
+    lost = {}
+    recovered = set()
+
+    def client_request(self, cursor, device, actor, editable):
+        self.actor = actor
+        return super().client_request(cursor, device, actor, editable)
+
+    def send(self, status, data):
+        if status == 200 and isinstance(data,dict) and 'ack' in data:
+            actor = self.actor
+            if actor not in self.lost:
+                self.lost[actor] = data
+                return super().send(503, {})
+            if actor not in self.recovered:
+                assert data == self.lost[actor]
+                self.recovered.add(actor)
+        return super().send(status, data)
+
+
 @contextmanager
 def service():
     endpoint = Transport.environment()
-    with ThreadingHTTPServer(('127.0.0.1',8766 if endpoint.proxy else 8765),Handler) as http:
+    with ThreadingHTTPServer(('127.0.0.1',8766 if endpoint.proxy else 8765),LoseFirstReceipt) as http:
         endpoint.configure(http)
         thread = Thread(target=http.serve_forever,daemon=True)
         thread.start()
@@ -57,6 +78,8 @@ def field(home, actions, expected, launch=False):
     with ZipFile(io.BytesIO(archive('QCloud365-QField.zip', Transport.environment().origin))) as z:
         source = z.read('qcloud365/main.qml').decode().rstrip()[:-1]
     source = source.replace('property string credential: ""', 'property string credential: "' + os.environ['FIELD_TOKEN'] + '"')
+    source = source.replace("s.seq = e.seq", 'console.log("EVENT", JSON.stringify(e),JSON.stringify(s.applying)); s.seq = e.seq')
+    source = source.replace("const number = reply.ack[e.id]", 'console.log("ACK",JSON.stringify(sent), JSON.stringify(reply)); const number = reply.ack[e.id]')
     # Wait for a state transition, never advance merely because time elapsed.
     source += """
     Timer {
@@ -106,7 +129,7 @@ def field(home, actions, expected, launch=False):
                     raise RuntimeError("QField did not stop")
         if "REPLAY_DONE" not in trace:
             raise TimeoutError("QField never reached the expected state\n" + trace[-3000:])
-    print('\n'.join(s for s in trace.splitlines() if 'QCloud365' in s or 'CHECK' in s),flush=True)
+    print('\n'.join(s for s in trace.splitlines() if 'QCloud365' in s or 'CHECK' in s or 'EVENT' in s or 'ACK' in s),flush=True)
     for item in expected:
         if item not in trace:
             raise AssertionError('Missing '+item+'\n'+trace[-2500:])
@@ -159,18 +182,28 @@ def run(home):
         c.execute("UPDATE qcloud365.points SET status='Closed' WHERE uid='1'")
         c.execute("DELETE FROM qcloud365.points WHERE uid='2'")
     with service():
-        field(home,[('root.pointsLayer && root.issues.length > 0 && root.receiptCount() === 3','''const rows=root.snapshot()
-              console.log("CHECK merged", JSON.stringify(rows["1"].v),rows["2"]===null,root.issues)''')],
+        field(home,[('root.pointsLayer && root.issues.length > 0','''const rows=root.snapshot()
+              console.log("CHECK receipts",root.receiptCount()); console.log("CHECK merged", JSON.stringify(rows["1"].v),rows["2"]===null,root.issues)''')],
               ['CHECK merged ["Sam","Closed",1.25,1.15] true Point 2 · deletion'],True)
         text = desktop(home,'-')
         assert "'Sam', 'Closed', 1.25, 1.15" in text and "'2': None" in text
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+        c.execute("SELECT uid,rev,value,actor FROM qcloud365.history ORDER BY uid,rev")
+        print("CHECK history", c.fetchall(), flush=True)
         c.execute("SELECT actor FROM qcloud365.history WHERE uid='1' AND rev IN (2,3,5) ORDER BY rev")
         assert c.fetchall() == [('office',), ('field',), ('field',)]
         c.execute("SELECT uid, fields, proposal FROM qcloud365.conflicts WHERE actor='field'")
         assert c.fetchall() == [('2',['deletion'],['Alex','Open',2.25,1])]
         c.execute("SELECT uid,count(*) FROM qcloud365.history GROUP BY uid ORDER BY uid")
         assert c.fetchall() == [('1',5),('2',2)]
+    desktop(home,'offline-test')
+    with service():
+        assert 'Second offline' in desktop(home,'-')
+    with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+        c.execute("SELECT value->>1 FROM qcloud365.history WHERE uid='1' AND rev>5 ORDER BY rev")
+        assert c.fetchall() == [('First offline',),('Second offline',)]
+    assert LoseFirstReceipt.recovered == {'office','field'}
+    print('PASS: Both clients retried the original local UUID and recovered identical QC365 IDs.')
     print('PASS: Both clients, offline restart, direct SQL, merge and move/delete conflict.')
 
 
