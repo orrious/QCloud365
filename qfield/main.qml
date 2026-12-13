@@ -45,7 +45,7 @@ Item {
     function listProjects(items) {
         const result = items.slice()
         for (const key in savedProjects) {
-            if (!result.some(item=>revision(item)===key)) result.push(savedProjects[key].meta)
+            if (!result.some(item=>revision(item)===key)) result.push(Object.assign({},savedProjects[key].meta,{cachedOnly:true}))
         }
         shared = result
     }
@@ -316,7 +316,9 @@ Item {
                 delegate: Button {
                     width: registeredList.width
                     height: 48
-                    text: modelData.version ? modelData.name+" · "+modelData.version.slice(0,8)+(root.savedProjects[root.revision(modelData)]?" · cached":"") : modelData.schema+"."+modelData.table+(root.copies[modelData.id]?" · cached":"")
+                    text: modelData.version
+                        ? modelData.name+" · "+modelData.version.slice(0,8)+(modelData.cachedOnly?" · cached":" · current")
+                        : modelData.schema+"."+modelData.table+(root.copies[modelData.id]?" · cached":"")
                     onClicked: modelData.version ? root.openProject(modelData) : root.openLayer(modelData)
                 }
             }

@@ -93,6 +93,13 @@ def verify(p):
     assert p.mapLayersByName('trails')[0].renderer().symbol().color().name()=='#da3045'
     assert p.relationManager().relation('trail_stops').isValid()
     plugin.unload()
+    db = os.environ['PGDATABASE']
+    assert p.read(f'postgresql:///?dbname={db}&schema=client_projects&project=Routes'),p.error()
+    assert len(p.mapLayers())==2
+    assert all(l.isValid() and l.providerType()=='postgres' for l in p.mapLayers().values())
+    assert p.readEntry('Survey','/season')[0]=='winter'
+    assert p.mapLayersByName('trails')[0].renderer().symbol().color().name()=='#da3045'
+    assert p.relationManager().relation('trail_stops').isValid()
 
 
 app = QgsApplication([],False)

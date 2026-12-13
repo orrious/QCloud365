@@ -306,6 +306,14 @@ def run(home):
     with closing(psycopg2.connect('')) as db,db.cursor() as c:
         c.execute('SELECT trails.name,stops.name FROM client_test.trails JOIN client_test.stops ON code=trail')
         assert c.fetchall()==[('Field trails','Field stops')]
+    field(home,[
+        ('root.actions && root.shared.length===1','root.openProject(root.shared[0])'),
+        ('root.workers.length===1 && root.status.startsWith("Offline")','''
+            for (const w of [primary,root.workers[0]]) {
+                const key = w.layerSpec.table==="trails" ? "17" : "5"
+                console.log("CHECK cached",w.snapshot()[key].v.name,w.state().rev[key])
+            }''')
+    ],['CHECK cached Field trails','CHECK cached Field stops'])
     print('PASS: PostgreSQL project, styles, form widgets, relation, settings and both queues.')
 
 

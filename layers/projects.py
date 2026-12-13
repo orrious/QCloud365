@@ -67,6 +67,8 @@ def prepare(root, allowed, database):
         spec = dict(spec,mapId=mid,journalId=journal,localKey=spec['key'])
         spec['fields'] = [dict(f,journalLocal=f['local'],local=f['name']) for f in spec['fields']]
         names = [spec['key']]+[f['name'] for f in spec['fields']]
+        if any(s.lower().startswith('_qc_tmp_') for s in names):
+            raise ValueError('Reserved working copy prefix')
         if len({s.lower() for s in names+['_qc_fid','geom','qc_rev']})!=len(names)+3:
             raise ValueError('Reserved working copy field')
         specs.append(spec)
@@ -157,7 +159,7 @@ def get(c, device, editable, wanted, ticket=False):
             return access.ticket(c,device,project=wanted)
         out = BytesIO()
         with ZipFile(out,'w',ZIP_DEFLATED) as z:
-            z.writestr('QP-'+wanted.replace('/','-')+'.qgs',xml)
+            z.writestr(access.package_name(None,wanted)+'.qgs',xml)
             z.writestr('project.json',json.dumps(meta))
             for item in meta['layers']:
                 spec = copy.describe(resolve(c,device,item['id']),editable)

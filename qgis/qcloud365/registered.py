@@ -204,7 +204,7 @@ def project_choices(cache,token,fetch):
             pass
     for path in projects(cache).glob('*/project.json'):
         item = json.loads(path.read_text())
-        result.setdefault(revision(item),item)
+        result.setdefault(revision(item),dict(item,cachedOnly=True))
     return result.values()
 
 
@@ -231,7 +231,8 @@ def project_checkout(cache,meta,token,fetch):
 
 class SharedProject(QgsDataCollectionItem):
     def __init__(self,parent,provider,meta,fetch):
-        super().__init__(parent,meta['name']+' · '+meta['version'][:8],
+        suffix = ' · cached' if meta.get('cachedOnly') else ' · current'
+        super().__init__(parent,meta['name']+' · '+meta['version'][:8]+suffix,
                          'qcloud365:/projects/'+revision(meta),'qcloud365')
         self.meta,self.source,self.fetch = meta,provider,fetch
         self.setIconName('mIconDbSchema.svg')

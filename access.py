@@ -82,13 +82,19 @@ def authenticate(c, headers):
     return row
 
 
+def package_name(layer, project):
+    if project:
+        return 'QP-'+project.replace('/','-')
+    return 'QC-'+layer if layer else 'QCloud365'
+
+
 def ticket(c, device, layer=None, project=None):
     # QField importUrl accepts a URL without custom authorization headers.
     token = secrets.token_urlsafe(32)
     c.execute('DELETE FROM qcloud365.download WHERE expires_at<=now()')
     c.execute("""INSERT INTO qcloud365.download(digest,device,expires_at,layer_id,project_ref) VALUES (%s,%s,now()+interval '60 seconds',%s,%s)""",
               (digest(token), device,layer,project))
-    name = 'QP-'+project.replace('/','-') if project else 'QC-'+layer if layer else 'QCloud365'
+    name = package_name(layer,project)
     return dict(path='/download/' + token + '/' + name + '.zip')
 
 
@@ -100,7 +106,7 @@ def redeem(c, path):
                  WHERE digest=%s AND expires_at>clock_timestamp() RETURNING device,layer_id,project_ref""",
               (digest(match[1]),))
     row = c.fetchone()
-    if row and match[2] == ('QP-'+row[2].replace('/','-') if row[2] else 'QC-'+row[1] if row[1] else 'QCloud365'):
+    if row and match[2] == package_name(row[1],row[2]):
         c.execute("""SELECT id FROM qcloud365.device WHERE id=%s AND NOT revoked
                      AND expires_at>clock_timestamp() FOR SHARE""", (row[0],))
         if c.fetchone():
