@@ -1,4 +1,5 @@
 """Local administration for a single demo project."""
+import access
 import integrations
 import base64
 import hmac
@@ -40,7 +41,7 @@ def dashboard(cursor):
     conflicts = cursor.fetchall()
     cursor.execute('SELECT count(*) FROM qcloud365.conflicts')
     return dict(name=name,enabled=enabled,points=points,revisions=revisions,history=history,
-                conflicts=conflicts,total=cursor.fetchone()[0], plugins=integrations.catalog(cursor))
+                conflicts=conflicts,total=cursor.fetchone()[0], plugins=integrations.catalog(cursor), devices=access.devices(cursor))
 
 
 def handle(handler, cursor):
@@ -48,7 +49,7 @@ def handle(handler, cursor):
         return PAGE.read_text()
     if handler.command == 'GET' and handler.path.startswith('/admin/plugins/'):
         return integrations.result(cursor, handler.path.removeprefix('/admin/plugins/'))
-    if handler.path not in ('/admin/settings', '/admin/plugins'):
+    if handler.path not in ('/admin/settings', '/admin/plugins', '/admin/devices'):
         raise ValueError('Unknown route')
     if handler.command == 'POST':
         size = int(handler.headers.get('Content-Length','0'))
@@ -56,6 +57,8 @@ def handle(handler, cursor):
                 or handler.headers.get('X-QCloud365') != 'admin' or not 0 < size <= 2048):
             raise ValueError('Invalid settings request')
         payload = json.loads(handler.rfile.read(size))
+        if handler.path == '/admin/devices':
+            return access.manage(cursor, payload)
         if handler.path == '/admin/plugins':
             return dict(plugins=integrations.control(cursor, payload))
         update(cursor, payload)

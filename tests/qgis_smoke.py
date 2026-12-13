@@ -13,6 +13,7 @@ app.initQgis()
 plugin = QCloud365(None)
 plugin.cache = Path(sys.argv[1]).resolve()
 plugin.provider.cache = plugin.cache
+plugin.provider.credential = os.environ['OFFICE_TOKEN']
 plugin.initGui()
 model = QgsBrowserModel()
 model.initialize()

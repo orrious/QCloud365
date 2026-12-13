@@ -8,6 +8,7 @@ import org.qgis
 Item {
     id: root
     readonly property string endpoint: "http://127.0.0.1:8765"
+    property string credential: ""
     property var actions
     property var db
     property var pointsLayer: null
@@ -54,15 +55,23 @@ Item {
         status = message
     }
     function request(route, data, done) {
+        if (!credential) { done(null); return null }
         const xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
             if (xhr.readyState !== XMLHttpRequest.DONE) return
+            if (xhr.status === 401 || xhr.status === 403) {
+                root.credential = ""
+                done(null)
+                root.report("Access denied · check permissions and sign in")
+                return
+            }
             if (xhr.status !== 200) { done(null); return }
             let reply
             try { reply = JSON.parse(xhr.responseText) } catch(e) { done(null); return }
             done(reply)
         }
         xhr.open(data ? "POST" : "GET", endpoint + route)
+        xhr.setRequestHeader("Authorization", "Bearer " + credential)
         if (data) {
             xhr.setRequestHeader("Content-Type","application/json")
             xhr.setRequestHeader("X-QCloud365","demo")
@@ -72,6 +81,7 @@ Item {
     }
     function browse() {
         picker.open()
+        if (!credential) { report("Enter your device token to sync"); return }
         request("/projects", null, function(items) {
             projects = items || []
             if (!items) report("Offline · retrying")
@@ -84,8 +94,15 @@ Item {
         if (cached && QfFileUtils.fileExists(cached)) {
             iface.loadFile(cached)
         } else {
-            importingDemo = true
-            iface.importUrl(endpoint + "/QCloud365.zip", "QCloud365 demo", true)
+            request("/tickets", {}, function(ticket) {
+                if (!ticket || !ticket.path.startsWith("/download/")) {
+                    root.report("Download unavailable · sign in and try again")
+                    picker.open()
+                    return
+                }
+                root.importingDemo = true
+                iface.importUrl(endpoint + ticket.path, "QCloud365 demo", true)
+            })
         }
     }
     function snapshot() {
@@ -125,7 +142,7 @@ Item {
         return editing || (form && form.visible) || (mode && mode.state === "digitize")
     }
     function tick() {
-        if (!pointsLayer || busy) return
+        if (!credential || !pointsLayer || busy) return
         if (editing) return
         try {
             const rows = snapshot()
@@ -228,6 +245,23 @@ Item {
             Label { color: QfTheme.mainTextColor; text: "QCloud365"; font.bold: true; font.pixelSize: 22 }
             Label { color: QfTheme.mainTextColor; text: root.status; width: parent.width; wrapMode: Text.Wrap }
             Label { color: QfTheme.mainTextColor; text: root.issues; visible: !!text; width: parent.width; wrapMode: Text.Wrap }
+            TextField {
+                id: secret
+                width: parent.width
+                placeholderText: "Device token"
+                echoMode: TextInput.Password
+                visible: !root.credential
+            }
+            Button {
+                visible: !root.credential
+                text: "Sign in"
+                enabled: !!secret.text.trim()
+                onClicked: {
+                    root.credential = secret.text.trim()
+                    secret.clear()
+                    root.browse()
+                }
+            }
             Button {
                 id: openButton
                 text: root.cached ? "Open QCloud365 demo · cached" : (root.projects.length ? root.projects[0].name : "Waiting for service")

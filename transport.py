@@ -60,6 +60,6 @@ if __name__ == '__main__':
     headers = {'Host': endpoint.host}
     if endpoint.proxy:
         headers['X-Forwarded-Proto'] = 'https'
-    client.request('GET', '/projects', headers=headers)
+    client.request('GET', '/ready', headers=headers)
     if client.getresponse().status != 200:
         raise SystemExit(1)

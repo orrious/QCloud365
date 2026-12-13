@@ -13,6 +13,7 @@ import psycopg2
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
+import access
 from transport import Transport
 from package import archive
 from service import DEMO_CLIENTS, Handler, ThreadingHTTPServer, install, sync
@@ -55,6 +56,7 @@ def field(home, actions, expected, launch=False):
                         +key+'uuid=qcloud365\n'+key+'userEnabled=true\n'+key+'permissionGranted=true\n')
     with ZipFile(io.BytesIO(archive('QCloud365-QField.zip', Transport.environment().origin))) as z:
         source = z.read('qcloud365/main.qml').decode().rstrip()[:-1]
+    source = source.replace('property string credential: ""', 'property string credential: "' + os.environ['FIELD_TOKEN'] + '"')
     # Wait for a state transition, never advance merely because time elapsed.
     source += """
     Timer {
@@ -118,7 +120,7 @@ def check_external_client():
     })
     with closing(psycopg2.connect('')) as db, db.cursor() as c:
         c.execute("UPDATE qcloud365.points SET status='Reviewed' WHERE uid='1'")
-        result = sync(c, payload, client_labels=(*DEMO_CLIENTS, 'ExampleAdapter'))
+        result = sync(c, payload, actor='ExampleAdapter', editable=True, client_labels=(*DEMO_CLIENTS, 'ExampleAdapter'))
         assert result['points']['1']['v'] == ['Field', 'Reviewed', 1, 1]
         assert not result['conflicts']
         c.execute("SELECT actor FROM qcloud365.history WHERE uid='1' AND rev=3")
@@ -131,6 +133,9 @@ def run(home):
     with ZipFile(io.BytesIO(archive('QCloud365-QGIS.zip', Transport.environment().origin))) as z:
         z.extractall(home/'qgis')
     install(ROOT/'seed')
+    with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+        for name in ('field', 'office'):
+            os.environ[name.upper() + '_TOKEN'] = access.manage(c, dict(action='issue', actor=name, editable=True))['token']
     check_external_client()
     with service():
         subprocess.run([sys.executable, str(ROOT/'tests/admin_smoke.py')], check=True, timeout=15)
@@ -160,7 +165,9 @@ def run(home):
         text = desktop(home,'-')
         assert "'Sam', 'Closed', 1.25, 1.15" in text and "'2': None" in text
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
-        c.execute("SELECT uid, fields, proposal FROM qcloud365.conflicts")
+        c.execute("SELECT actor FROM qcloud365.history WHERE uid='1' AND rev IN (2,3,5) ORDER BY rev")
+        assert c.fetchall() == [('office',), ('field',), ('field',)]
+        c.execute("SELECT uid, fields, proposal FROM qcloud365.conflicts WHERE actor='field'")
         assert c.fetchall() == [('2',['deletion'],['Alex','Open',2.25,1])]
         c.execute("SELECT uid,count(*) FROM qcloud365.history GROUP BY uid ORDER BY uid")
         assert c.fetchall() == [('1',5),('2',2)]

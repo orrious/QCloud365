@@ -4,6 +4,7 @@ services:
       - ./service.py:/app/service.py:ro
       - ./transport.py:/app/transport.py:ro
       - ./admin.py:/app/admin.py:ro
+      - ./access.py:/app/access.py:ro
       - ./integrations:/app/integrations:ro
       - ./web:/app/web:ro
       - ./schema.sql:/app/schema.sql:ro

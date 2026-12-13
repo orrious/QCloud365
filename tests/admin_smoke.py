@@ -11,10 +11,12 @@ base = os.getenv('PUBLIC_URL', 'http://127.0.0.1:8765').rstrip('/')
 token = base64.b64encode(('admin:' + os.environ['ADMIN_PASSWORD']).encode()).decode()
 
 
-def call(path, code, body=None, auth=True, origin=base):
+def call(path, code, body=None, auth=True, origin=base, bearer=None):
     headers = {'X-QCloud365':'admin', 'Origin':origin, 'Content-Type':'application/json'}
     if auth:
         headers['Authorization'] = 'Basic ' + token
+    if bearer:
+        headers['Authorization'] = 'Bearer ' + bearer
     if path == '/sync':
         headers['X-QCloud365'] = 'demo'
     req = Request(base+path, headers=headers, data=None if body is None else json.dumps(body).encode())
@@ -37,6 +39,27 @@ if __name__ == '__main__':
         call(route,401,auth=False)
         with ZipFile(BytesIO(call(route,200))) as z:
             assert base.encode() in b''.join(z.read(f) for f in z.namelist())
+    for route in ('/projects', '/QCloud365.zip'):
+        call(route,401,auth=False)
+        call(route,401)
+    call('/sync',401,{},auth=False)
+    call('/tickets',401,{},auth=False)
+    device = '/admin/devices'
+    issue = dict(action='issue', actor='reader', editable=False)
+    call(device,401,issue,auth=False)
+    call(device,400,issue,origin='https://example.invalid')
+    reader = json.loads(call(device,200,issue))
+    key = reader['token']
+    call(path,401,bearer=key)
+    assert key.encode() not in call(path,200)
+    ticket = json.loads(call('/tickets',200,{},bearer=key))['path']
+    assert call(ticket,200,auth=False) == call('/QCloud365.zip',200,bearer=key)
+    call(ticket,401,auth=False)
+    ticket = json.loads(call('/tickets',200,{},bearer=key))['path']
+    sample = dict(client='QGIS',points={str(i):dict(rev=1,v=['Alex','Open',i,1]) for i in (1,2)})
+    call('/sync',200,sample,bearer=key)
+    sample['points']['1']['v'] = None
+    call('/sync',403,sample,bearer=key)
     old = json.loads(call(path,200))
     pause = dict(name='Temporary catalog',enabled=False)
     call(path,400,pause,origin='https://example.invalid')
@@ -44,9 +67,13 @@ if __name__ == '__main__':
     try:
         call(path,200,pause)
         assert not json.loads(call(path,200))['enabled']
-        assert json.loads(call('/projects',200))[0]['name']==pause['name']
-        call('/sync',503,{})
+        assert json.loads(call('/projects',200,bearer=key))[0]['name']==pause['name']
+        call('/sync',503,{},bearer=key)
     finally:
         call(path,200,dict(name=old['name'],enabled=old['enabled']))
+    call(device,200,dict(action='revoke',id=reader['id']))
+    call(ticket,401,auth=False)
+    call('/projects',401,bearer=key)
+    call('/sync',401,sample,bearer=key)
     assert json.loads(call(path,200))['enabled']==old['enabled']
-    print('PASS: admin login, settings, origin checks, pause and restore')
+    print('PASS: admin login, settings, origin checks, pause, device access, read-only sync, single-use downloads and revocation')

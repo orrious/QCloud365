@@ -43,13 +43,51 @@ td,th{padding:12px 5px;text-align:left;border-bottom:1px solid #edf1f3;overflow-
 <div class="row"><a href="/plugins/QCloud365-QGIS.zip" download>QGIS ZIP</a><a href="/plugins/QCloud365-QField.zip" download>QField ZIP</a></div></section>
 <section><h2>Recent conflicts</h2><div id="issues"></div></section></aside>
 </div>
-<section><h2>Service plugins</h2>
+<section><h2>Device access</h2>
+<p>Each token grants access to this entire demo dataset for 30 days. Use one per person and device.</p>
+<form id="issue" class="row">
+<label>Editor or reader ID<input id="actor" required maxlength="80" pattern="[a-zA-Z0-9_@.\-]+"></label>
+<label><input id="editable" type="checkbox"> Allow edits</label>
+<button>Issue token</button></form>
+<div id="issued" hidden><p>Copy this token now. It cannot be retrieved later.</p>
+<input id="secret" readonly aria-label="New device token"><button id="hide">Clear</button></div>
+<p id="accessMsg" role="status"></p><div id="devices"></div></section>
+<br><section><h2>Service plugins</h2>
 <div id="entries"></div><p id="feedback" role="status"></p></section></main>
 <script>
 const el=id=>document.getElementById(id)
 el('origin').textContent=location.origin
 let dirty=false,busy=false
 el('settings').oninput=()=>{dirty=true;el('msg').textContent='Unsaved settings'}
+async function manage(body){
+ try{
+  const res=await fetch('/admin/devices',{method:'POST',headers:{'Content-Type':'application/json','X-QCloud365':'admin'},body:JSON.stringify(body)})
+  if(!res.ok)throw Error('Device request failed')
+  const result=await res.json()
+  el('secret').value=result.token||''
+  el('issued').hidden=!result.token
+  el('accessMsg').textContent=result.token?'Issued device #'+result.id:'Revoked device #'+body.id
+  load()
+ }catch(e){el('accessMsg').textContent=e.message}
+}
+el('issue').onsubmit=e=>{
+ e.preventDefault()
+ manage({action:'issue',actor:el('actor').value,editable:el('editable').checked})
+}
+el('hide').onclick=()=>{el('secret').value='';el('issued').hidden=true}
+function showDevices(devices){
+ el('devices').replaceChildren()
+ for(const d of devices){
+  const row=document.createElement('p')
+  row.className='row'
+  row.textContent='#'+d.id+' · '+d.actor+' · '+(d.editable?'Editor':'Reader')+' · expires '+new Date(d.expires).toLocaleDateString()
+  const btn=document.createElement('button')
+  btn.textContent='Revoke'
+  btn.onclick=()=>{if(confirm('Revoke device #'+d.id+' for '+d.actor+'?'))manage({action:'revoke',id:d.id})}
+  row.append(btn)
+  el('devices').append(row)
+ }
+}
 function showPlugins(plugins){
  const list=el('entries')
  list.textContent=plugins.length?'':'No service plugins installed.'
@@ -124,6 +162,7 @@ async function load(save=false){
   div.textContent='Point '+id+' · '+fields.join(', ')+' · '+client
   el('issues').append(div)
  }
+ showDevices(data.devices)
  showPlugins(data.plugins)
  el('updated').textContent='Updated '+new Date().toLocaleTimeString()
  }catch(e){el('state').textContent='Unavailable';el('state').className='';el('msg').className='error';el('msg').textContent=e.message}

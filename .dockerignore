@@ -1,6 +1,7 @@
 **
 !service.py
 !admin.py
+!access.py
 !schema.sql
 !package.py
 !integrations/

@@ -12,7 +12,7 @@
 
 **[Use an existing Nginx reverse proxy](deploy/README.md)** by setting `PUBLIC_URL=https://gis.example.org` in `.env` and including [the proxy location](deploy/nginx.conf) in your TLS server block. Your certificates stay on Nginx. For direct HTTPS, [mount your certificate chain and key](deploy/README.md#direct-https-with-mounted-pem-files) with `compose.tls.yaml`.
 
-Use the plugin ZIPs from the authenticated management dashboard for HTTPS. The files in `dist/` target the loopback demo. Restrict the prototype to a trusted network until the project and sync endpoints support authentication.
+Use the plugin ZIPs from the authenticated management dashboard for HTTPS. The files in `dist/` target the loopback demo. Keep the prototype on a trusted network. See the [production readiness checklist](deploy/READINESS.md) before using real data.
 
 ## Run the local HTTP demo
 
@@ -27,12 +27,16 @@ Run the configuration script once. It generates separate passwords in a local, i
 
 Open [QCloud365 management](http://127.0.0.1:8765/) and sign in as **admin** using `ADMIN_PASSWORD` from `.env`. Inspect the latest changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
 
-**Local proof of concept only.** Use synthetic data and disposable profiles. The local demo uses HTTP Basic authentication on loopback. Other local processes can access the unauthenticated demo sync API. Do not expose this stack to the internet. Production deployments still need TLS, user authentication and database permission mapping.
+**Local proof of concept only.** Use synthetic data and disposable profiles. The local demo uses HTTP Basic authentication on loopback. The service requires a device token for client access. Each token covers the entire single-project fixture. Keep separate profiles per person. Cached copies survive sign-out and revocation.
 
 ## Try the clients
 
-1. **QGIS** — Install `dist/QCloud365-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable QCloud365. Expand QCloud365 in Browser and open QCloud365 demo. The demo automatically commits completed edit commands on its own working layer. Exit edit mode to receive incoming changes.
-2. **QField** — Install `dist/QCloud365-QField.zip` as an app plugin in Settings → Plugins, then enable it. Choose QCloud365 projects on the welcome screen and open the demo. On subsequent launches use the cached copy. The **365** button shows status. Close forms and return to browse mode to receive incoming changes.
+Use **Device access** in the dashboard to issue one token per person and device. Enter a short unique ID for the actor, select **Allow edits** for editors and store the token securely when it appears. Readers may pull updates. The service rejects their edits. A token expires after 30 days and can be revoked immediately. The dashboard never retrieves its plaintext again. The plugins hold the token in memory for the current session. Re-enter it after a restart to resume synchronization.
+
+Use the current ZIPs from the dashboard, including when upgrading an existing deployment. Earlier plugins cannot authenticate. Back up your database and local working copies before upgrading. The service adds credential tables and a nullable conflict actor column on startup. Existing history and conflicts remain in place.
+
+1. **QGIS** — Install `QCloud365-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable QCloud365. Choose Plugins → QCloud365 → Sign in and paste the token. Refresh and expand QCloud365 in Browser and open QCloud365 demo. The demo automatically commits completed edit commands on its own working layer. Exit edit mode to receive incoming changes.
+2. **QField** — Install `QCloud365-QField.zip` as an app plugin in Settings → Plugins, then enable it. Choose QCloud365 projects on the welcome screen, enter the token and open the demo. On subsequent launches use the cached copy. The **365** button shows status and lets you sign in again. Close forms and return to browse mode to receive incoming changes.
 3. **Edit** — Change the owner or status of either existing point, or move it. Keep both attributes populated. The two applications maintain separate local working copies. No desktop export or manual transfer is needed.
 4. **Offline test** — Run `docker compose stop app`. Change the owner of the left point in QField and save the form. Move the right point. Close QField. In `docker compose exec db psql -U qcloud365_app -d qcloud365`, execute the following SQL.
 

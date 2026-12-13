@@ -1,4 +1,5 @@
 """Local, synthetic-data experiment only. Never bind this server externally."""
+import access
 import admin
 import integrations
 from transport import Transport
@@ -38,6 +39,7 @@ def install(template, *, reuse=False):
             c.execute((ROOT / 'schema.sql').read_text())
             c.execute('INSERT INTO qcloud365.project (name, package) VALUES (%s,%s)', ('QCloud365 demo', package.getvalue()))
         entries = integrations.load(ROOT / 'extensions')
+        access.install(c)
         integrations.install(c, entries)
         return bool(entries)
 
@@ -84,12 +86,12 @@ def latest(c, uid):
     return c.fetchone()
 
 
-def sync(c, payload, *, client_labels=DEMO_CLIENTS):
+def sync(c, payload, *, actor, editable, client_labels=DEMO_CLIENTS):
     validate(payload, client_labels=client_labels)
     client = payload['client']
     # Serializes these tiny demo exchanges with outside SQL writers.
     c.execute('LOCK TABLE qcloud365.points IN SHARE ROW EXCLUSIVE MODE')
-    c.execute("SELECT set_config('qcloud365.client',%s,true)", (client,))
+    c.execute("SELECT set_config('qcloud365.client',%s,true)", (actor,))
     result = {}
     for uid in KEYS:
         item = payload['points'][uid]
@@ -98,13 +100,15 @@ def sync(c, payload, *, client_labels=DEMO_CLIENTS):
         original = c.fetchone()
         if original is None:
             raise ValueError('unknown base revision')
+        if not editable and item['v'] != original[0]:
+            raise access.Forbidden()
         value, fields = merge(original[0], item['v'], remote)
         if fields:
-            args = (uid, item['rev'], rev, Json(item['v']), fields, client)
-            c.execute('''INSERT INTO qcloud365.conflicts(uid,base_rev,server_rev,proposal,fields,client)
-                         SELECT %s,%s,%s,%s,%s,%s WHERE NOT EXISTS (
+            args = (uid, item['rev'], rev, Json(item['v']), fields, client, actor)
+            c.execute('''INSERT INTO qcloud365.conflicts(uid,base_rev,server_rev,proposal,fields,client,actor)
+                         SELECT %s,%s,%s,%s,%s,%s,%s WHERE NOT EXISTS (
                          SELECT FROM qcloud365.conflicts WHERE uid=%s AND base_rev=%s
-                         AND server_rev=%s AND proposal=%s AND fields=%s AND client=%s)''', args + args)
+                         AND server_rev=%s AND proposal=%s AND fields=%s AND client=%s AND actor=%s)''', args + args)
         if value != remote:
             if value is None:
                 c.execute('DELETE FROM qcloud365.points WHERE uid=%s', (uid,))
@@ -119,14 +123,25 @@ def sync(c, payload, *, client_labels=DEMO_CLIENTS):
     return dict(points=result, conflicts=[dict(id=i, uid=k, fields=f) for i,k,f in c.fetchall()])
 
 
+class Paused(Exception):
+    pass
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 15
+
+    def log_request(self, code='-', size='-'):
+        # Never log query strings, download capabilities or arbitrary paths.
+        self.log_message('%s %s', self.command, code)
+
     def send(self, status, data):
         binary = isinstance(data, bytes)
         html = isinstance(data, str)
         body = data if binary else (data if html else json.dumps(data, allow_nan=False)).encode()
         self.send_response(status)
         if status == 401:
-            self.send_header('WWW-Authenticate', 'Basic realm="QCloud365"')
+            scheme = 'Basic' if self.path == '/' or self.path.startswith(('/admin/', '/plugins/')) else 'Bearer'
+            self.send_header('WWW-Authenticate', scheme + ' realm="QCloud365"')
         self.send_header('Content-Type', 'text/html; charset=utf-8' if html else ('application/zip' if binary else 'application/json'))
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
@@ -146,30 +161,51 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, archive(plugin, self.server.transport.origin))
         try:
             with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+                c.execute("SET LOCAL statement_timeout = '10s'")
+                c.execute("SET LOCAL lock_timeout = '3s'")
+                if self.command == 'GET' and self.path == '/ready':
+                    c.execute('SELECT 1 FROM qcloud365.project LIMIT 1')
+                    return self.send(200 if c.fetchone() else 503, {})
                 if management:
                     data = admin.handle(self, c)
-                elif self.command == 'POST' and self.path == '/sync':
-                    n = int(self.headers.get('Content-Length','0'))
-                    if not 0 < n <= 65536 or self.headers.get('X-QCloud365') != 'demo':
-                        return self.send(400, {})
-                    c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
-                    if not c.fetchone()[0]:
-                        return self.send(503, dict(error='Synchronization paused'))
-                    data = sync(c, json.loads(self.rfile.read(n)))
-                elif self.command == 'GET' and self.path == '/projects':
-                    c.execute('SELECT name FROM qcloud365.project')
-                    data = [dict(name=name, path='/QCloud365.zip') for name, in c.fetchall()]
-                elif self.command == 'GET' and self.path == '/QCloud365.zip':
+                elif self.command == 'GET' and self.path.startswith('/download/'):
+                    access.redeem(c, self.path)
                     c.execute('SELECT package FROM qcloud365.project')
                     data = bytes(c.fetchone()[0])
                 else:
-                    return self.send(404, {})
+                    device, actor, editable = access.authenticate(c, self.headers)
+                    data = self.client_request(c, device, actor, editable)
+        except Paused:
+            return self.send(503, dict(error='Synchronization paused'))
+        except access.Unauthorized:
+            return self.send(401, {})
+        except access.Forbidden:
+            return self.send(403, {})
         except (ValueError, OverflowError) as e:
             return self.send(400, dict(error=str(e)))
         except psycopg2.Error:
             traceback.print_exc()
             return self.send(503, dict(error='Database unavailable'))
         self.send(200, data)  # Only acknowledge committed transactions.
+
+    def client_request(self, c, device, actor, editable):
+        if self.command == 'POST' and self.path == '/sync':
+            n = int(self.headers.get('Content-Length','0'))
+            if not 0 < n <= 65536 or self.headers.get('X-QCloud365') != 'demo':
+                raise ValueError('Invalid sync request')
+            c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
+            if not c.fetchone()[0]:
+                raise Paused()
+            return sync(c, json.loads(self.rfile.read(n)), actor=actor, editable=editable)
+        if self.command == 'POST' and self.path == '/tickets':
+            return access.ticket(c, device)
+        if self.command == 'GET' and self.path == '/projects':
+            c.execute('SELECT name FROM qcloud365.project')
+            return [dict(name=name, path='/QCloud365.zip') for name, in c.fetchall()]
+        if self.command == 'GET' and self.path == '/QCloud365.zip':
+            c.execute('SELECT package FROM qcloud365.project')
+            return bytes(c.fetchone()[0])
+        raise ValueError('Unknown route')
 
     do_POST = do_GET = dispatch
 

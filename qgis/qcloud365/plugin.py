@@ -12,27 +12,36 @@ from qgis.core import (Qgis, QgsApplication, QgsDataCollectionItem, QgsDataItemP
                        QgsProject, QgsNetworkAccessManager)
 from qgis.PyQt.QtCore import QTimer, QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
+from qgis.PyQt.QtWidgets import QAction, QInputDialog, QLineEdit
 
 URL = 'http://127.0.0.1:8765'
 LAYER_ID = 'qcloud365_demo_points'
 
 
-def fetch(route):
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(URL + route, timeout=3) as r:
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def fetch(route, credential):
+    if not credential:
+        raise ValueError('Use Plugins → QCloud365 → Sign in, then refresh')
+    request = urllib.request.Request(URL + route, headers={'Authorization':'Bearer ' + credential})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=3) as r:
         return r.read()
 
 
-def checkout(cache):
+def checkout(cache, credential):
     project = cache / 'QCloud365.qgs'
     if not project.exists():
-        listing = json.loads(fetch('/projects'))
+        listing = json.loads(fetch('/projects', credential))
         if not listing or listing[0]['path'] != '/QCloud365.zip':
             raise ValueError('Missing demo')
         cache.parent.mkdir(exist_ok=True, parents=True)
         with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
             dest = Path(tmp) / 'copy'
             dest.mkdir()
-            with zipfile.ZipFile(io.BytesIO(fetch('/QCloud365.zip'))) as package:
+            with zipfile.ZipFile(io.BytesIO(fetch('/QCloud365.zip', credential))) as package:
                 for name in ('QCloud365.qgs', 'points.gpkg'):
                     (dest / name).write_bytes(package.read(name))
             if not project.exists():
@@ -41,14 +50,14 @@ def checkout(cache):
 
 
 class Projects(QgsDataCollectionItem):
-    def __init__(self, cache):
+    def __init__(self, provider):
         super().__init__(None, 'QCloud365', 'qcloud365:/', 'qcloud365')
-        self.cache = cache
+        self.source = provider
         self.setIconName('mIconDbSchema.svg')
 
     def createChildren(self):
         try:
-            path = checkout(self.cache)
+            path = checkout(self.source.cache, self.source.credential)
             return [QgsProjectItem(self, 'QCloud365 demo', str(path), 'qcloud365')]
         except Exception as e:
             return [QgsErrorItem(self, 'Check local service and refresh: '+str(e), 'qcloud365:/error')]
@@ -58,6 +67,7 @@ class Browser(QgsDataItemProvider):
     def __init__(self, cache):
         super().__init__()
         self.cache = cache
+        self.credential = None
 
     def name(self):
         return 'QCloud365'
@@ -67,7 +77,7 @@ class Browser(QgsDataItemProvider):
 
     def createDataItem(self, path, parentItem):
         if not path and parentItem is None:
-            return Projects(self.cache)
+            return Projects(self)
 
 
 def scan(layer):
@@ -125,13 +135,28 @@ class QCloud365:
         self.generation = 0
         self.bound = None
 
+    def sign_in(self):
+        value, ok = QInputDialog.getText(self.iface.mainWindow(), 'QCloud365',
+                                         'Device token for ' + URL, QLineEdit.Password)
+        if ok:
+            self.provider.credential = value.strip()
+            self.report('Refresh QCloud365 in Browser')
+
     def initGui(self):
+        if self.iface:
+            self.login = QAction('Sign in', self.iface.mainWindow())
+            self.login.triggered.connect(self.sign_in)
+            self.iface.addPluginToMenu('QCloud365', self.login)
         QgsApplication.dataItemProviderRegistry().addProvider(self.provider)
         QgsProject.instance().readProject.connect(self.attach)
         self.timer.start(900)
         self.attach()
 
     def unload(self):
+        self.provider.credential = None
+        if self.iface:
+            self.iface.removePluginMenu('QCloud365', self.login)
+            self.login.deleteLater()
         self.timer.stop()
         self.generation += 1
         if self.reply is not None:
@@ -184,6 +209,8 @@ class QCloud365:
                 print('QCloud365', message, flush=True)
 
     def tick(self):
+        if not self.provider.credential:
+            return
         layer = self.layer()
         if not layer or self.reply is not None or layer.isModified() or layer.isEditCommandActive():
             return
@@ -197,6 +224,8 @@ class QCloud365:
             return
         token = self.generation
         req = QNetworkRequest(QUrl(URL + '/sync'))
+        req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy)
+        req.setRawHeader(b'Authorization', ('Bearer '+self.provider.credential).encode())
         req.setRawHeader(b'Content-Type', b'application/json')
         req.setRawHeader(b'X-QCloud365', b'demo')
         req.setTransferTimeout(5000)
@@ -208,6 +237,10 @@ class QCloud365:
             self.reply = None
             reply.deleteLater()
             if token != self.generation or self.layer() is not layer:
+                return
+            if reply.attribute(QNetworkRequest.HttpStatusCodeAttribute) in (401,403):
+                self.provider.credential = None
+                self.report('Access denied. Check device permissions and sign in again.')
                 return
             if reply.error():
                 self.report('Offline or rejected. Retrying.')

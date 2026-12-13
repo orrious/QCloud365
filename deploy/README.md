@@ -1,6 +1,6 @@
 # HTTPS deployment
 
-Use a dedicated HTTPS hostname at the site root. Both examples use a private test network. The dashboard requires an administrator password. **The demo sync and project endpoints are still unauthenticated.** Keep access limited to trusted test devices. TLS protects traffic, and does not grant per-user permissions.
+Use a dedicated HTTPS hostname at the site root. Both examples use a private test network. The dashboard requires an administrator password. Project and sync endpoints require a device token issued from the dashboard. Keep access limited to trusted test devices. TLS protects traffic, and does not grant per-user permissions.
 
 ## Existing Nginx proxy (preferred)
 
@@ -41,7 +41,7 @@ The host listener remains on loopback. For a same-machine test with a real certi
 docker compose -f compose.yaml -f compose.tls.yaml up -d --force-recreate --wait app
 ```
 
-Use the same dashboard and client installation steps as above. Install the issuing CA on all clients if your deployment uses a private CA. Never disable certificate validation. Verify with `curl --fail https://gis.example.org:8765/projects` using the actual hostname and port.
+Use the same dashboard and client installation steps as above. Install the issuing CA on all clients if your deployment uses a private CA. Never disable certificate validation. Verify with `curl --fail https://gis.example.org:8765/ready` using the actual hostname and port.
 
 ## Verification
 
