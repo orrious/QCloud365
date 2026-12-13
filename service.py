@@ -1,5 +1,6 @@
 """Local, synthetic-data experiment only. Never bind this server externally."""
 import admin
+import integrations
 from transport import Transport
 from package import PLUGINS, archive
 import argparse
@@ -29,14 +30,16 @@ def install(template, *, reuse=False):
         for name in ('QCloud365.qgs', 'points.gpkg'):
             z.write(template / name, name)
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
-        if reuse:
-            c.execute("SELECT pg_advisory_xact_lock(365)")
-            c.execute("SELECT to_regclass('qcloud365.project')")
-            if c.fetchone()[0]:
-                c.execute("ALTER TABLE qcloud365.project ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true")
-                return
-        c.execute((ROOT / 'schema.sql').read_text())
-        c.execute('INSERT INTO qcloud365.project (name, package) VALUES (%s,%s)', ('QCloud365 demo', package.getvalue()))
+        c.execute("SELECT pg_advisory_xact_lock(365)")
+        c.execute("SELECT to_regclass('qcloud365.project')")
+        if reuse and c.fetchone()[0]:
+            c.execute("ALTER TABLE qcloud365.project ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true")
+        else:
+            c.execute((ROOT / 'schema.sql').read_text())
+            c.execute('INSERT INTO qcloud365.project (name, package) VALUES (%s,%s)', ('QCloud365 demo', package.getvalue()))
+        entries = integrations.load(ROOT / 'extensions')
+        integrations.install(c, entries)
+        return bool(entries)
 
 
 def merge(base, local, remote):
@@ -136,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.transport.accepts(self.headers):
             return self.send(403, {})
         plugin = self.path.removeprefix('/plugins/') if self.path.startswith('/plugins/') else ''
-        management = self.path in ('/', '/admin/settings') or plugin in PLUGINS
+        management = self.path == '/' or self.path.startswith('/admin/') or plugin in PLUGINS
         if management and not admin.authorized(self.headers.get('Authorization','')):
             return self.send(401, {})
         if plugin in PLUGINS and self.command == 'GET':
@@ -178,7 +181,8 @@ if __name__ == '__main__':
     if not os.environ.get('ADMIN_PASSWORD'):
         raise SystemExit('ADMIN_PASSWORD required')
     transport = Transport.environment()
-    install(ROOT / 'seed', reuse=True)
+    if install(ROOT / 'seed', reuse=True):
+        integrations.start()
     with ThreadingHTTPServer(('0.0.0.0',8765), Handler) as server:
         transport.configure(server)
         server.serve_forever()

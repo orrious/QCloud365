@@ -4,6 +4,10 @@
 
 [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
 
+## Service plugins
+
+[Install the GeoJSON example or build a new plugin](extensions/README.md). Each worker runs in a separate container. Use **Service plugins** in the management dashboard to enable an entry point, run it and download its latest result. The base stack ships with no workers enabled.
+
 ## HTTPS with Docker Compose
 
 **[Use an existing Nginx reverse proxy](deploy/README.md)** by setting `PUBLIC_URL=https://gis.example.org` in `.env` and including [the proxy location](deploy/nginx.conf) in your TLS server block. Your certificates stay on Nginx. For direct HTTPS, [mount your certificate chain and key](deploy/README.md#direct-https-with-mounted-pem-files) with `compose.tls.yaml`.

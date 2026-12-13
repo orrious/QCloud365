@@ -3,6 +3,7 @@
 !admin.py
 !schema.sql
 !package.py
+!integrations/
 !web/
 !seed/
 !tests/

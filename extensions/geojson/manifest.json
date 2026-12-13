@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "geojson",
+  "entries": [
+    {
+      "id": "export",
+      "source": "gis",
+      "owner": "survey-export",
+      "format": "geojson",
+      "triggers": ["manual", "source.changed", "project.saved"]
+    }
+  ]
+}

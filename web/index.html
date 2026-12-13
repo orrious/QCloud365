@@ -42,12 +42,61 @@ td,th{padding:12px 5px;text-align:left;border-bottom:1px solid #edf1f3;overflow-
 <section><h2>Client plugins</h2><p>Configured for <span id="origin"></span></p>
 <div class="row"><a href="/plugins/QCloud365-QGIS.zip" download>QGIS ZIP</a><a href="/plugins/QCloud365-QField.zip" download>QField ZIP</a></div></section>
 <section><h2>Recent conflicts</h2><div id="issues"></div></section></aside>
-</div></main>
+</div>
+<section><h2>Service plugins</h2>
+<div id="entries"></div><p id="feedback" role="status"></p></section></main>
 <script>
 const el=id=>document.getElementById(id)
 el('origin').textContent=location.origin
 let dirty=false,busy=false
 el('settings').oninput=()=>{dirty=true;el('msg').textContent='Unsaved settings'}
+function showPlugins(plugins){
+ const list=el('entries')
+ list.textContent=plugins.length?'':'No service plugins installed.'
+ for(const item of plugins){
+  const row=document.createElement('div')
+  row.className='row'
+  const info=document.createElement('div')
+  info.textContent=item.key+' · '+(item.enabled?'Enabled':'Disabled')
+  const detail=document.createElement('p')
+  detail.textContent=item.source+' → '+item.owner+' ('+item.format+') · '+item.triggers.join(', ')
+  info.append(detail)
+  if(item.job)info.append('#'+item.job+' · '+item.reason+' · '+item.status+(item.error?' · '+item.error:''))
+  row.append(info)
+  const actions=document.createElement('div')
+  actions.className='row'
+  function button(label,action){
+   const btn=document.createElement('button')
+   btn.textContent=label
+   btn.onclick=async()=>{
+    btn.disabled=true
+    try{
+     if(action==='download'){
+      const res=await fetch('/admin/plugins/'+item.key)
+      if(!res.ok)throw Error('Download unavailable')
+      const link=document.createElement('a')
+      link.href=URL.createObjectURL(new Blob([JSON.stringify((await res.json()).data)],{type:'application/json'}))
+      link.download=item.owner+'.'+item.format
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),10000)
+     }else{
+      const res=await fetch('/admin/plugins',{method:'POST',headers:{'Content-Type':'application/json','X-QCloud365':'admin'},body:JSON.stringify({key:item.key,action})})
+      if(!res.ok)throw Error('Plugin request failed')
+      showPlugins((await res.json()).plugins)
+     }
+     el('feedback').textContent=''
+    }catch(e){el('feedback').textContent=e.message}
+    finally{btn.disabled=false}
+   }
+   actions.append(btn)
+  }
+  if(item.result)button('Last successful export','download')
+  if(item.enabled&&item.triggers.includes('manual'))button('Run now','run')
+  button(item.enabled?'Disable':'Enable',item.enabled?'disable':'enable')
+  row.append(actions)
+  list.append(row)
+ }
+}
 async function load(save=false){
  if(busy)return
  busy=true
@@ -75,6 +124,7 @@ async function load(save=false){
   div.textContent='Point '+id+' · '+fields.join(', ')+' · '+client
   el('issues').append(div)
  }
+ showPlugins(data.plugins)
  el('updated').textContent='Updated '+new Date().toLocaleTimeString()
  }catch(e){el('state').textContent='Unavailable';el('state').className='';el('msg').className='error';el('msg').textContent=e.message}
  finally{busy=false;submit.disabled=false}

@@ -1,0 +1,18 @@
+# Optional example. Only the app joins both networks.
+services:
+  app:
+    volumes:
+      - ./extensions/geojson/manifest.json:/app/extensions/geojson/manifest.json:ro
+    networks: [default, geojson]
+    depends_on:
+      geojson:
+        condition: service_started
+  geojson:
+    build: ./extensions/geojson
+    networks: [geojson]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+networks:
+  geojson:
+    internal: true
