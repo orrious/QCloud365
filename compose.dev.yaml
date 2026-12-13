@@ -9,3 +9,5 @@ services:
       - ./qfield:/app/qfield:ro
       - ./tests:/app/tests:ro
       - ./package.py:/app/package.py:ro
+    tmpfs:
+      - /app/dist:uid=10001,gid=10001,mode=0755

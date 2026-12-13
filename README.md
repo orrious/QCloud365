@@ -78,7 +78,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up --build --wait -d
 docker compose restart app
 docker compose exec app python3 -m unittest discover -s tests -v
 docker compose exec app python3 tests/admin_smoke.py
-docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "$PWD/dist:/app/dist" app python3 package.py
+docker compose exec app python3 package.py
+docker compose exec -T app tar -C /app/dist -cf - QCloud365-QField.zip QCloud365-QGIS.zip | tar -C dist -xf -
 docker compose down
 ```
 
