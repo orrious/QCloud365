@@ -4,33 +4,34 @@
 
 [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
 
-## Try it on one Linux machine
+## Run the container stack
 
-**Use disposable profiles and synthetic data only.** All QCloud365 requests stay on loopback. QGIS and QField may separately use external services according to their own settings. Any local process can use this demo. It has no user authentication, TLS, per-user database roles or row-level security. Keep the service bound to 127.0.0.1. Never point the demo at a production database.
-
-Use a running PostgreSQL instance with PostGIS available, Python 3 with psycopg2, QGIS and QField. The commands assume the PostgreSQL tools are on PATH and your local PostgreSQL role can create a database and enable PostGIS. Use normal libpq environment variables if needed. Run from this directory.
+Use Docker with Compose v2 on Linux. Start in the repository root. No host Python or database installation is needed.
 
 ```bash
-createdb qcloud365_demo
-export PGDATABASE=qcloud365_demo
-psql -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis'
-/usr/bin/python3 service.py --init seed
-/usr/bin/python3 service.py
+sh ci/config.sh
+docker compose up --build --wait -d
 ```
 
-Run initialization once. The seed project and GeoPackage are bundled, so QGIS is unnecessary for setup. Restart the server with the same PGDATABASE and the final command. Use a new test profile if starting over with a fresh database.
+Run the configuration script once. It generates separate passwords in a local, ignored `.env` file. Keep this file with your deployment. The database initializes its roles only on the first start. PostGIS persists in a named volume and has no published port.
+
+Open [QCloud365 management](http://127.0.0.1:8765/) and sign in as **admin** using `ADMIN_PASSWORD` from `.env`. Inspect the latest changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
+
+**Local proof of concept only.** Use synthetic data and disposable profiles. The dashboard uses HTTP Basic authentication on loopback. Other local processes can access the unauthenticated demo sync API. Do not expose this stack to the internet. Production deployments still need TLS, user authentication and database permission mapping.
+
+## Try the clients
 
 1. **QGIS** — Install `dist/QCloud365-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable QCloud365. Expand QCloud365 in Browser and open QCloud365 demo. The demo automatically commits completed edit commands on its own working layer. Exit edit mode to receive incoming changes.
 2. **QField** — Install `dist/QCloud365-QField.zip` as an app plugin in Settings → Plugins, then enable it. Choose QCloud365 projects on the welcome screen and open the demo. On subsequent launches use the cached copy. The **365** button shows status. Close forms and return to browse mode to receive incoming changes.
 3. **Edit** — Change the owner or status of either existing point, or move it. Keep both attributes populated. The two applications maintain separate local working copies. No desktop export or manual transfer is needed.
-4. **Offline test** — Stop the REST service. Change the owner of the left point in QField and save the form. Move the right point. Close QField. In a shell connected to the same demo database, execute the following SQL.
+4. **Offline test** — Run `docker compose stop app`. Change the owner of the left point in QField and save the form. Move the right point. Close QField. In `docker compose exec db psql -U qcloud365_app -d qcloud365`, execute the following SQL.
 
 ```sql
 UPDATE qcloud365.points SET status = 'Closed' WHERE uid = '1';
 DELETE FROM qcloud365.points WHERE uid = '2';
 ```
 
-Restart the service and reopen the cached project. The first point should have the new owner and Closed status. The second point stays deleted. Its proposed move is preserved in the database. Check with the following queries.
+Run `docker compose start app` and reopen the cached project. The first point should have the new owner and Closed status. The second point stays deleted. Its proposed move is preserved in the database. Check with the following queries.
 
 ```sql
 SELECT uid, rev, value, actor FROM qcloud365.history ORDER BY uid, rev;
@@ -68,19 +69,17 @@ A zero exit code requires all unit tests and the complete replay to pass. The re
 
 The optional GitHub Actions workflow in `.github/workflows/qfield.yml` invokes this same command. Its Ubuntu 24.04 runner hosts the Ubuntu 26.04 test container. No hosted runner or repository is required locally.
 
-## Run the tests without Docker
+## Container development
 
-The Linux replay requires a display, PyQGIS and a stock QField executable. It starts its own loopback service on port 8765, so stop any running demo first. It initializes a new database and keeps the results there. Use a fresh database name ending in _test on each run. Temporary client profiles are removed automatically.
+Use the development override to mount source files. Restart the app after Python changes. Browser refreshes load updated HTML. Run the smoke test only on a disposable stack because it temporarily changes project settings.
 
 ```bash
-/usr/bin/python3 -m unittest discover -s tests -v
-createdb qcloud365_test
-export PGDATABASE=qcloud365_test
-psql -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis'
-export QFIELD=/absolute/path/to/QField.AppImage
-/usr/bin/python3 tests/replay.py
+docker compose -f compose.yaml -f compose.dev.yaml up --build --wait -d
+docker compose restart app
+docker compose exec app python3 -m unittest discover -s tests -v
+docker compose exec app python3 tests/admin_smoke.py
+docker compose run --rm --no-deps --user "$(id -u):$(id -g)" -v "$PWD/dist:/app/dist" app python3 package.py
+docker compose down
 ```
 
-The test uses the real QGIS Browser model and native edit commands. In a temporary profile it enables a test copy of the QField plugin with timers that activate its controls and invoke the QField feature model. It runs the application binary unchanged. It checks values through both clients and queries history and conflicts. This is API-level automation, with no touch or mouse simulation. Timeouts are defined in tests/replay.py and tests/qgis_smoke.py.
-
-Run `python3 package.py` to regenerate the plugin archives. The optional `make_project.py` utility uses PyQGIS to rebuild the initial template in a new directory. Only use it when developing the demo.
+The Ubuntu test container runs the actual QGIS Browser model, native edit commands and stock QField using a temporary plugin copy. The Compose CI job tests the dashboard API, access controls and synchronization settings. The installed plugins run inside their respective GIS clients.

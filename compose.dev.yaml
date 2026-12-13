@@ -1,0 +1,11 @@
+services:
+  app:
+    volumes:
+      - ./service.py:/app/service.py:ro
+      - ./admin.py:/app/admin.py:ro
+      - ./web:/app/web:ro
+      - ./schema.sql:/app/schema.sql:ro
+      - ./qgis:/app/qgis:ro
+      - ./qfield:/app/qfield:ro
+      - ./tests:/app/tests:ro
+      - ./package.py:/app/package.py:ro

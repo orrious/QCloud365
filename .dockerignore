@@ -1,0 +1,11 @@
+**
+!service.py
+!admin.py
+!schema.sql
+!package.py
+!web/
+!seed/
+!tests/
+!qgis/
+!qfield/
+**/__pycache__

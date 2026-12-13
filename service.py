@@ -1,5 +1,7 @@
 """Local, synthetic-data experiment only. Never bind this server externally."""
+import admin
 import argparse
+import os
 import io
 import json
 import math
@@ -19,14 +21,20 @@ KEYS = ('1', '2')
 FIELDS = ('owner', 'status', 'geometry')
 
 
-def install(template):
+def install(template, *, reuse=False):
     package = io.BytesIO()
     with zipfile.ZipFile(package, 'w', zipfile.ZIP_DEFLATED) as z:
         for name in ('QCloud365.qgs', 'points.gpkg'):
             z.write(template / name, name)
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+        if reuse:
+            c.execute("SELECT pg_advisory_xact_lock(365)")
+            c.execute("SELECT to_regclass('qcloud365.project')")
+            if c.fetchone()[0]:
+                c.execute("ALTER TABLE qcloud365.project ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true")
+                return
         c.execute((ROOT / 'schema.sql').read_text())
-        c.execute('INSERT INTO qcloud365.project VALUES (%s,%s)', ('QCloud365 demo', package.getvalue()))
+        c.execute('INSERT INTO qcloud365.project (name, package) VALUES (%s,%s)', ('QCloud365 demo', package.getvalue()))
 
 
 def merge(base, local, remote):
@@ -109,9 +117,14 @@ def sync(c, payload, *, client_labels=DEMO_CLIENTS):
 class Handler(BaseHTTPRequestHandler):
     def send(self, status, data):
         binary = isinstance(data, bytes)
-        body = data if binary else json.dumps(data, allow_nan=False).encode()
+        html = isinstance(data, str)
+        body = data if binary else (data if html else json.dumps(data, allow_nan=False)).encode()
         self.send_response(status)
-        self.send_header('Content-Type', 'application/zip' if binary else 'application/json')
+        if status == 401:
+            self.send_header('WWW-Authenticate', 'Basic realm="QCloud365"')
+        self.send_header('Content-Type', 'text/html; charset=utf-8' if html else ('application/zip' if binary else 'application/json'))
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
         self.end_headers()
@@ -120,12 +133,20 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self):
         if self.headers.get('Host') != '127.0.0.1:8765':
             return self.send(403, {})
+        management = self.path in ('/', '/admin/settings')
+        if management and not admin.authorized(self.headers.get('Authorization','')):
+            return self.send(401, {})
         try:
             with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
-                if self.command == 'POST' and self.path == '/sync':
+                if management:
+                    data = admin.handle(self, c)
+                elif self.command == 'POST' and self.path == '/sync':
                     n = int(self.headers.get('Content-Length','0'))
                     if not 0 < n <= 65536 or self.headers.get('X-QCloud365') != 'demo':
                         return self.send(400, {})
+                    c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
+                    if not c.fetchone()[0]:
+                        return self.send(503, dict(error='Synchronization paused'))
                     data = sync(c, json.loads(self.rfile.read(n)))
                 elif self.command == 'GET' and self.path == '/projects':
                     c.execute('SELECT name FROM qcloud365.project')
@@ -147,9 +168,9 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
-    p.add_argument('--init', type=Path)
-    args = p.parse_args()
-    if args.init:
-        install(args.init)
-    else:
-        ThreadingHTTPServer(('127.0.0.1',8765), Handler).serve_forever()
+    p.add_argument('--container', action='store_true', required=True)
+    p.parse_args()
+    if not os.environ.get('ADMIN_PASSWORD'):
+        raise SystemExit('ADMIN_PASSWORD required')
+    install(ROOT / 'seed', reuse=True)
+    ThreadingHTTPServer(('0.0.0.0',8765), Handler).serve_forever()

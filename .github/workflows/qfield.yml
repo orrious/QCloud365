@@ -21,3 +21,18 @@ jobs:
         with:
           name: qfield-ubuntu-log
           path: ubuntu.log
+  compose:
+    name: Container stack and management API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh ci/config.sh
+      - run: docker compose up --build --wait --wait-timeout 180 -d
+      - run: docker compose exec -T app python3 tests/admin_smoke.py
+      - run: docker compose exec -T app python3 -m unittest discover -s tests -v
+      - run: curl -fsS http://127.0.0.1:8765/projects
+      - if: always()
+        run: docker compose down

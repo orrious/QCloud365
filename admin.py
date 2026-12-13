@@ -1,0 +1,56 @@
+"""Local administration for a single demo project."""
+import base64
+import hmac
+import json
+import os
+from pathlib import Path
+
+PAGE = Path(__file__).with_name('web') / 'index.html'
+
+
+def authorized(header):
+    password = os.getenv('ADMIN_PASSWORD')
+    if not password:
+        return False
+    expected = b'Basic ' + base64.b64encode(('admin:' + password).encode())
+    return hmac.compare_digest(header.encode(), expected)
+
+
+def update(cursor, payload):
+    if not isinstance(payload, dict):
+        raise ValueError('Expected project settings')
+    name, enabled = payload.get('name'), payload.get('enabled')
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 64 or type(enabled) != bool:
+        raise ValueError('Enter a project name of 1–64 characters and a sync state.')
+    cursor.execute('UPDATE qcloud365.project SET name=%s, enabled=%s', (name.strip(), enabled))
+
+
+def dashboard(cursor):
+    cursor.execute('SELECT name,enabled FROM qcloud365.project')
+    name, enabled = cursor.fetchone()
+    cursor.execute('SELECT count(*) FROM qcloud365.points')
+    points = cursor.fetchone()[0]
+    cursor.execute('SELECT count(*) FROM qcloud365.history')
+    revisions = cursor.fetchone()[0]
+    cursor.execute('''SELECT uid,rev,actor,changed_at FROM qcloud365.history
+                      ORDER BY changed_at DESC LIMIT 12''')
+    history = [[uid,rev,actor,when.isoformat()] for uid,rev,actor,when in cursor.fetchall()]
+    cursor.execute('SELECT uid,fields,client FROM qcloud365.conflicts ORDER BY id DESC LIMIT 20')
+    conflicts = cursor.fetchall()
+    cursor.execute('SELECT count(*) FROM qcloud365.conflicts')
+    return dict(name=name,enabled=enabled,points=points,revisions=revisions,history=history,
+                conflicts=conflicts,total=cursor.fetchone()[0])
+
+
+def handle(handler, cursor):
+    if handler.path == '/' and handler.command == 'GET':
+        return PAGE.read_text()
+    if handler.path != '/admin/settings':
+        raise ValueError('Unknown route')
+    if handler.command == 'POST':
+        size = int(handler.headers.get('Content-Length','0'))
+        if (handler.headers.get('Origin') != 'http://127.0.0.1:8765'
+                or handler.headers.get('X-QCloud365') != 'admin' or not 0 < size <= 2048):
+            raise ValueError('Invalid settings request')
+        update(cursor, json.loads(handler.rfile.read(size)))
+    return dashboard(cursor)

@@ -2,6 +2,7 @@
 CREATE SCHEMA qcloud365;
 CREATE TABLE qcloud365.project (
     name text PRIMARY KEY,
+    enabled boolean NOT NULL DEFAULT true,
     package bytea NOT NULL
 );
 CREATE TABLE qcloud365.points (

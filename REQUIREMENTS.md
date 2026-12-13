@@ -1,5 +1,5 @@
 # QCloud365 GIS synchronization service
-Working requirements · Draft 44
+Working requirements · Draft 45
 
 **Goal** — Office and field staff share the same projects and layers. They can work through connectivity loss, see other users’ committed changes and reconcile conflicting edits without silently losing work.
 
@@ -221,3 +221,9 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 **Agreed.** Keep the service open to future bidirectional CAD and PostGIS synchronization. The existing CAD tool should be able to participate without running QGIS or QField. Preserve direct database change tracking under R3 and keep client-specific conversion separate from shared synchronization. CAD integration is deferred and does not change the Ubuntu acceptance gate.
 
 **Design guidance.** A future adapter should map drawing entities to stable source feature identities and carry original revisions for edits. Preserve source coordinates, geometry dimensions and metadata the other client cannot edit. Never infer a deletion from an entity missing in a partial drawing. Review the actual CAD tool before choosing a mapping or transport.
+
+## Decision 43 · Containers and management
+
+**Agreed.** Develop, package, test and deploy QCloud365 using containers. Provide a web interface for management and configuration. Keep stock QField on Ubuntu as the client acceptance gate.
+
+**Prototype scope.** Docker Compose runs PostGIS and the service, including the local management UI. Administrators can inspect activity, edit the project catalog name and pause or resume client synchronization. The QGIS and QField plugins install into their respective applications.

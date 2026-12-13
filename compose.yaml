@@ -1,0 +1,38 @@
+name: qcloud365
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_DB: qcloud365
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Generate .env first}
+      APP_PASSWORD: ${APP_PASSWORD:?Generate .env first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./ci/init-db.sh:/docker-entrypoint-initdb.d/30-app.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d qcloud365"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: qcloud365_app
+      PGDATABASE: qcloud365
+      PGPASSWORD: ${APP_PASSWORD:?Generate .env first}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Generate .env first}
+    ports:
+      - "127.0.0.1:8765:8765"
+    read_only: true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/projects',timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+volumes:
+  pgdata:
