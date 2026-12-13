@@ -1,0 +1,155 @@
+"""Local, synthetic-data experiment only. Never bind this server externally."""
+import argparse
+import io
+import json
+import math
+import traceback
+import zipfile
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import psycopg2
+from psycopg2.extras import Json
+
+ROOT = Path(__file__).parent
+# Diagnostic labels only. Database permissions must come from authenticated identity.
+DEMO_CLIENTS = ('QGIS', 'QField')
+KEYS = ('1', '2')
+FIELDS = ('owner', 'status', 'geometry')
+
+
+def install(template):
+    package = io.BytesIO()
+    with zipfile.ZipFile(package, 'w', zipfile.ZIP_DEFLATED) as z:
+        for name in ('QCloud365.qgs', 'points.gpkg'):
+            z.write(template / name, name)
+    with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+        c.execute((ROOT / 'schema.sql').read_text())
+        c.execute('INSERT INTO qcloud365.project VALUES (%s,%s)', ('QCloud365 demo', package.getvalue()))
+
+
+def merge(base, local, remote):
+    """Keep each point move atomic, even if only one ordinate changed."""
+    if local == base or local == remote:
+        return remote, []
+    if remote == base:
+        return local, []
+    if None in (base, local, remote):
+        return remote, ['deletion']
+    result, conflicts = list(remote), []
+    for name, key in zip(FIELDS, (0, 1, slice(2, 4))):
+        if local[key] != base[key]:
+            if remote[key] not in (base[key], local[key]):
+                conflicts.append(name)
+            else:
+                result[key] = local[key]
+    return result, conflicts
+
+
+def validate(payload, *, client_labels=DEMO_CLIENTS):
+    if not isinstance(payload, dict) or payload.get('client') not in client_labels:
+        raise ValueError('invalid client')
+    points = payload.get('points')
+    if not isinstance(points, dict) or set(points) != set(KEYS):
+        raise ValueError('expected two demo point slots')
+    for item in points.values():
+        if not isinstance(item, dict) or type(item.get('rev')) is not int or 'v' not in item:
+            raise ValueError('expected revision and value')
+        v = item['v']
+        if v is None:
+            continue
+        if (not isinstance(v, list) or len(v) != 4
+                or not all(isinstance(x, str) for x in v[:2])
+                or not all(type(x) in (int,float) and math.isfinite(x) for x in v[2:])
+                or abs(v[2]) > 180 or abs(v[3]) > 90):
+            raise ValueError('invalid point')
+
+
+def latest(c, uid):
+    c.execute('SELECT rev,value FROM qcloud365.history WHERE uid=%s ORDER BY rev DESC LIMIT 1', (uid,))
+    return c.fetchone()
+
+
+def sync(c, payload, *, client_labels=DEMO_CLIENTS):
+    validate(payload, client_labels=client_labels)
+    client = payload['client']
+    # Serializes these tiny demo exchanges with outside SQL writers.
+    c.execute('LOCK TABLE qcloud365.points IN SHARE ROW EXCLUSIVE MODE')
+    c.execute("SELECT set_config('qcloud365.client',%s,true)", (client,))
+    result = {}
+    for uid in KEYS:
+        item = payload['points'][uid]
+        rev, remote = latest(c, uid)
+        c.execute('SELECT value FROM qcloud365.history WHERE uid=%s AND rev=%s', (uid, item['rev']))
+        original = c.fetchone()
+        if original is None:
+            raise ValueError('unknown base revision')
+        value, fields = merge(original[0], item['v'], remote)
+        if fields:
+            args = (uid, item['rev'], rev, Json(item['v']), fields, client)
+            c.execute('''INSERT INTO qcloud365.conflicts(uid,base_rev,server_rev,proposal,fields,client)
+                         SELECT %s,%s,%s,%s,%s,%s WHERE NOT EXISTS (
+                         SELECT FROM qcloud365.conflicts WHERE uid=%s AND base_rev=%s
+                         AND server_rev=%s AND proposal=%s AND fields=%s AND client=%s)''', args + args)
+        if value != remote:
+            if value is None:
+                c.execute('DELETE FROM qcloud365.points WHERE uid=%s', (uid,))
+            elif remote is None:
+                raise ValueError('new features are outside this demo')
+            else:
+                c.execute('''UPDATE qcloud365.points SET owner=%s,status=%s,
+                             geom=ST_SetSRID(ST_Point(%s,%s),4326) WHERE uid=%s''', (*value, uid))
+            rev, value = latest(c, uid)
+        result[uid] = dict(rev=rev, v=value)
+    c.execute('SELECT id,uid,fields FROM qcloud365.conflicts ORDER BY id')
+    return dict(points=result, conflicts=[dict(id=i, uid=k, fields=f) for i,k,f in c.fetchall()])
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, status, data):
+        binary = isinstance(data, bytes)
+        body = data if binary else json.dumps(data, allow_nan=False).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/zip' if binary else 'application/json')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def dispatch(self):
+        if self.headers.get('Host') != '127.0.0.1:8765':
+            return self.send(403, {})
+        try:
+            with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+                if self.command == 'POST' and self.path == '/sync':
+                    n = int(self.headers.get('Content-Length','0'))
+                    if not 0 < n <= 65536 or self.headers.get('X-QCloud365') != 'demo':
+                        return self.send(400, {})
+                    data = sync(c, json.loads(self.rfile.read(n)))
+                elif self.command == 'GET' and self.path == '/projects':
+                    c.execute('SELECT name FROM qcloud365.project')
+                    data = [dict(name=name, path='/QCloud365.zip') for name, in c.fetchall()]
+                elif self.command == 'GET' and self.path == '/QCloud365.zip':
+                    c.execute('SELECT package FROM qcloud365.project')
+                    data = bytes(c.fetchone()[0])
+                else:
+                    return self.send(404, {})
+        except (ValueError, OverflowError) as e:
+            return self.send(400, dict(error=str(e)))
+        except psycopg2.Error:
+            traceback.print_exc()
+            return self.send(503, dict(error='Database unavailable'))
+        self.send(200, data)  # Only acknowledge committed transactions.
+
+    do_POST = do_GET = dispatch
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser()
+    p.add_argument('--init', type=Path)
+    args = p.parse_args()
+    if args.init:
+        install(args.init)
+    else:
+        ThreadingHTTPServer(('127.0.0.1',8765), Handler).serve_forever()

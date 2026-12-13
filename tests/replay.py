@@ -1,0 +1,163 @@
+"""Linux end-to-end replay. Needs a fresh *_test database with PostGIS and DISPLAY."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import subprocess
+from contextlib import closing, contextmanager
+from threading import Thread
+import psycopg2
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from service import DEMO_CLIENTS, Handler, ThreadingHTTPServer, install, sync
+
+@contextmanager
+def service():
+    with ThreadingHTTPServer(('127.0.0.1',8765),Handler) as http:
+        thread = Thread(target=http.serve_forever,daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            http.shutdown()
+            thread.join()
+
+
+def desktop(home, status):
+    text = subprocess.check_output([sys.executable, str(ROOT/'tests/qgis_smoke.py'),
+                                    str(home/'office'),status], text=True,
+                                   env=dict(os.environ,HOME=str(home),QT_QPA_PLATFORM='offscreen'),
+                                   timeout=45)
+    print(text, flush=True)
+    return text
+
+
+def field(home, actions, expected, launch=False):
+    # Only a temporary test plugin gets timers. The application is unmodified.
+    folder = home/'Documents/QField Documents/QField/plugins/qcloud365'
+    folder.mkdir(exist_ok=True,parents=True)
+    main = folder/'main.qml'
+    key = 'plugins\\' + str(main).replace('/','_') + '\\'
+    conf = home/'.config/OPENGIS.ch/QField.conf'
+    if not conf.exists():
+        conf.parent.mkdir(exist_ok=True,parents=True)
+        conf.write_text('[General]\nenableInfoCollection=false\nwidth=410\nheight=720\n'
+                        '[QField]\nCollectionFormShownV2=true\n[qfield]\n'
+                        +key+'uuid=qcloud365\n'+key+'userEnabled=true\n'+key+'permissionGranted=true\n')
+    source = (ROOT/'qfield/main.qml').read_text().rstrip()[:-1]
+    # Wait for a state transition, never advance merely because time elapsed.
+    source += """
+    Timer {
+        property int step: 0
+        running: true
+        repeat: true
+        interval: 150
+        onTriggered: {
+            switch (step) {
+    """
+    for i, (condition, code) in enumerate(actions):
+        source += 'case %d: { if (!(%s)) return; %s; step++; break }\n' % (i, condition, code)
+    source += """
+            default: stop(); console.log("REPLAY_DONE")
+            }
+        }
+    }
+    """
+    main.write_text(source+'}\n')
+    cmd = [os.environ['QFIELD']]
+    if launch:
+        cmd.append(str(home/'Documents/QField Documents/Imported Projects/QCloud365/QCloud365.qgs'))
+    env = dict(os.environ, HOME=str(home),XDG_CONFIG_HOME=str(home/'.config'),
+               XDG_DATA_HOME=str(home/'.local/share'), XDG_CACHE_HOME=str(home/'.cache'),
+               QT_QUICK_BACKEND='software',LIBGL_ALWAYS_SOFTWARE='1',
+               no_proxy='localhost,127.0.0.1', NO_PROXY='localhost,127.0.0.1')
+    for key in ['http_proxy','https_proxy','HTTP_PROXY','HTTPS_PROXY']:
+        env[key] = 'http://127.0.0.1:9'
+    with subprocess.Popen(cmd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as app:
+        deadline = time.monotonic() + 35
+        try:
+            while time.monotonic() < deadline:
+                try:
+                    trace = app.communicate(timeout=0.5)[0]
+                    raise RuntimeError(f"QField exited early ({app.returncode})\n{trace[-3000:]}")
+                except subprocess.TimeoutExpired as e:
+                    if b"REPLAY_DONE" in (e.output or b""):
+                        break
+        finally:
+            if app.poll() is None:
+                app.terminate()
+                try:
+                    trace = app.communicate(timeout=5)[0]
+                except subprocess.TimeoutExpired:
+                    app.kill()
+                    trace = app.communicate()[0]
+                    raise RuntimeError("QField did not stop")
+        if "REPLAY_DONE" not in trace:
+            raise TimeoutError("QField never reached the expected state\n" + trace[-3000:])
+    print('\n'.join(s for s in trace.splitlines() if 'QCloud365' in s or 'CHECK' in s),flush=True)
+    for item in expected:
+        if item not in trace:
+            raise AssertionError('Missing '+item+'\n'+trace[-2500:])
+
+
+def check_external_client():
+    """Exercise a third client without enabling it on HTTP or changing the fixture."""
+    payload = dict(client='ExampleAdapter', points={
+        '1': dict(rev=1, v=['Field', 'Open', 1, 1]),
+        '2': dict(rev=1, v=['Alex', 'Open', 2, 1]),
+    })
+    with closing(psycopg2.connect('')) as db, db.cursor() as c:
+        c.execute("UPDATE qcloud365.points SET status='Reviewed' WHERE uid='1'")
+        result = sync(c, payload, client_labels=(*DEMO_CLIENTS, 'ExampleAdapter'))
+        assert result['points']['1']['v'] == ['Field', 'Reviewed', 1, 1]
+        assert not result['conflicts']
+        c.execute("SELECT actor FROM qcloud365.history WHERE uid='1' AND rev=3")
+        assert c.fetchone() == ('ExampleAdapter',)
+        db.rollback()
+    print('PASS: External client and direct SQL share merge and history.')
+
+
+def run(home):
+    install(ROOT/'seed')
+    check_external_client()
+    with service():
+        assert 'Reviewed' in desktop(home,'Reviewed')
+        field(home, [
+            ('root.actions && root.actions.count >= 4', 'welcome.clicked()'),
+            ('picker.visible && root.projects.length === 1', 'openButton.clicked()'),
+            ('root.pointsLayer && root.status === "Synced"', '''const r=root.snapshot()["1"]
+                      console.log("CHECK office", JSON.stringify(r.v))
+                      root.apply("1", r, ["Robin",r.v[1],1.25,1.15])'''),
+            ('root.read(root.path,{})["1"] === 3', 'console.log("CHECK rev",root.read(root.path,{})["1"])')
+        ], ['CHECK office ["Alex","Reviewed",1,1]', 'CHECK rev 3'])
+        assert "'Robin', 'Reviewed', 1.25, 1.15" in desktop(home,'-')
+    field(home, [
+        ('root.pointsLayer && root.status.startsWith("Offline")', '''const rows=root.snapshot()
+                  root.apply("1",rows["1"],["Sam","Reviewed",1.25,1.15])
+                  root.apply("2",rows["2"],["Alex","Open",2.25,1])'''),
+        ('root.snapshot()["1"].v[0] === "Sam" && root.snapshot()["2"].v[2] === 2.25', 'console.log("CHECK offline",root.status)')
+    ], ['CHECK offline Offline'], True)
+    with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+        c.execute("UPDATE qcloud365.points SET status='Closed' WHERE uid='1'")
+        c.execute("DELETE FROM qcloud365.points WHERE uid='2'")
+    with service():
+        field(home,[('root.pointsLayer && root.issues.length > 0','''const rows=root.snapshot()
+              console.log("CHECK merged", JSON.stringify(rows["1"].v),rows["2"]===null,root.issues)''')],
+              ['CHECK merged ["Sam","Closed",1.25,1.15] true Point 2 · deletion'],True)
+        text = desktop(home,'-')
+        assert "'Sam', 'Closed', 1.25, 1.15" in text and "'2': None" in text
+    with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+        c.execute("SELECT uid, fields, proposal FROM qcloud365.conflicts")
+        assert c.fetchall() == [('2',['deletion'],['Alex','Open',2.25,1])]
+        c.execute("SELECT uid,count(*) FROM qcloud365.history GROUP BY uid ORDER BY uid")
+        assert c.fetchall() == [('1',5),('2',2)]
+    print('PASS: Both clients, offline restart, direct SQL, merge and move/delete conflict.')
+
+
+if __name__=='__main__':
+    if not os.environ.get('PGDATABASE','').endswith('_test') or not os.environ.get('QFIELD'):
+        sys.exit('Set PGDATABASE to a new disposable *_test database and QFIELD to the executable path.')
+    with tempfile.TemporaryDirectory() as d:
+        run(Path(d))

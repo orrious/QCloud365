@@ -1,0 +1,23 @@
+name: QCloud365
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  qfield:
+    name: QField on Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test stock QField in Ubuntu 26.04
+        shell: bash
+        run: |
+          set -o pipefail
+          bash ci/ubuntu.sh 2>&1 | tee ubuntu.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qfield-ubuntu-log
+          path: ubuntu.log

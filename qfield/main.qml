@@ -1,0 +1,259 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.LocalStorage
+import org.qfield.core
+import org.qfield.gui
+import org.qgis
+
+Item {
+    id: root
+    readonly property string endpoint: "http://127.0.0.1:8765"
+    property var actions
+    property var db
+    property var pointsLayer: null
+    property string path: ""
+    property string cached: ""
+    property var projects: []
+    property string status: "Ready"
+    property string issues: ""
+    property bool importingDemo: false
+    property bool editing: false
+    property bool busy: false
+    property int generation: 0
+    property var activeRequest: null
+
+    function read(key, fallback) {
+        let value = fallback
+        db.readTransaction(function(tx) {
+            const rows = tx.executeSql("SELECT data FROM checkpoint WHERE k=?", [key]).rows
+            if (rows.length) value = JSON.parse(rows.item(0).data)
+        })
+        return value
+    }
+    function write(key, value) {
+        db.transaction(function(tx) {
+            tx.executeSql("INSERT OR REPLACE INTO checkpoint VALUES(?,?)", [key, JSON.stringify(value)])
+        })
+    }
+    function attach() {
+        generation++
+        editing = false
+        pointsLayer = (importingDemo || (cached && cached === qgisProject.fileName))
+            ? qgisProject.mapLayer("qcloud365_demo_points") || null : null
+        importingDemo = false
+        path = pointsLayer ? qgisProject.fileName : ""
+        if (pointsLayer) {
+            cached = path
+            write("cached", path)
+            status = "Connecting"
+            soon.restart()
+        }
+    }
+    function report(message) {
+        if (status !== message) console.log("QCloud365", message)
+        status = message
+    }
+    function request(route, data, done) {
+        const xhr = new XMLHttpRequest()
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState !== XMLHttpRequest.DONE) return
+            if (xhr.status !== 200) { done(null); return }
+            let reply
+            try { reply = JSON.parse(xhr.responseText) } catch(e) { done(null); return }
+            done(reply)
+        }
+        xhr.open(data ? "POST" : "GET", endpoint + route)
+        if (data) {
+            xhr.setRequestHeader("Content-Type","application/json")
+            xhr.setRequestHeader("X-QCloud365","demo")
+            xhr.send(JSON.stringify(data))
+        } else xhr.send()
+        return xhr
+    }
+    function browse() {
+        picker.open()
+        request("/projects", null, function(items) {
+            projects = items || []
+            if (!items) report("Offline · retrying")
+            else if (!pointsLayer) report("Choose a project")
+            console.log("QCloud365 catalog", projects.length)
+        })
+    }
+    function openDemo() {
+        picker.close()
+        if (cached && QfFileUtils.fileExists(cached)) {
+            iface.loadFile(cached)
+        } else {
+            importingDemo = true
+            iface.importUrl(endpoint + "/QCloud365.zip", "QCloud365 demo", true)
+        }
+    }
+    function snapshot() {
+        const rows = {"1":null, "2":null}
+        const it = QfLayerUtils.createFeatureIterator(pointsLayer)
+        try {
+            while (it.hasNext()) {
+                const f = it.next()
+                const uid = String(f.attribute("uid"))
+                if ((uid !== "1" && uid !== "2") || rows[uid]) throw Error("Only the two demo points are supported")
+                const coords = f.geometry.asWkt(17).match(/[-+0-9.eE]+/g)
+                if (!coords || coords.length !== 2) throw Error("Expected a point")
+                const owner = f.attribute("owner"), state = f.attribute("status")
+                if (typeof owner !== "string" || typeof state !== "string") throw Error("Fill in both text fields")
+                rows[uid] = {feature:f, v:[owner,state,Number(coords[0]),Number(coords[1])]}
+            }
+        } finally { it.close() }
+        return rows
+    }
+    function apply(uid, row, v) {
+        if (!v) {
+            if (!QfLayerUtils.deleteFeature(qgisProject, pointsLayer, row.feature.id, true)) throw Error("Delete failed")
+        } else {
+            const g = QfGeometryUtils.createGeometryFromWkt("POINT("+v[2]+" "+v[3]+")")
+            const f = row ? row.feature : QfFeatureUtils.createFeature(pointsLayer, g)
+            if (!f.setAttribute("uid",uid) || !f.setAttribute("owner",v[0]) || !f.setAttribute("status",v[1]))
+                throw Error("Attribute write failed")
+            editor.currentLayer = pointsLayer
+            editor.feature = f
+            if (!editor.changeGeometry(g) || !(row ? editor.save() : editor.create())) throw Error("Local save failed")
+        }
+        pointsLayer.triggerRepaint()
+    }
+    function blocked() {
+        const form = iface.findItemByObjectName("featureForm")
+        const mode = iface.findItemByObjectName("stateMachine")
+        return editing || (form && form.visible) || (mode && mode.state === "digitize")
+    }
+    function tick() {
+        if (!pointsLayer || busy) return
+        if (editing) return
+        try {
+            const rows = snapshot()
+            const revs = read(path, {"1":1,"2":1})
+            const sent = {}
+            for (const k of ["1","2"]) sent[k] = {rev:revs[k], v:rows[k] ? rows[k].v : null}
+            const session = generation
+            busy = true
+            activeRequest = request("/sync", {client:"QField",points:sent}, function(reply) {
+                busy = false
+                timeout.stop()
+                if (!pointsLayer || generation !== session || editing) return
+                if (!reply) { report("Offline or rejected · retrying"); return }
+                try {
+                    // Outbound committed values can sync during digitizing.
+                    // Wait to apply remote changes until the form is closed.
+                    const current = snapshot()
+                    let deferred = false
+                    for (const k of ["1","2"]) {
+                        const now = JSON.stringify(current[k] ? current[k].v : null)
+                        if (now !== JSON.stringify(sent[k].v)) continue
+                        const next = reply.points[k]
+                        if (now !== JSON.stringify(next.v)) {
+                            if (blocked()) { deferred = true; continue }
+                            apply(k,current[k],next.v)
+                            console.log("QCloud365 applied", k, next.rev)
+                        }
+                        if (revs[k] !== next.rev) {
+                            revs[k] = next.rev
+                            write(path, revs)
+                        }
+                    }
+                    issues = reply.conflicts.map(c => "Point "+c.uid+" · "+c.fields.join(", ")).join("\n")
+                    if (deferred) { report("Return to browse mode to receive changes"); return }
+                    report(issues ? "Conflict recorded" : "Synced")
+                } catch(e) { report(String(e)) }
+            })
+            timeout.restart()
+        } catch(e) { busy = false; report(String(e)) }
+    }
+
+    QfFeatureModel { id: editor; project: qgisProject }
+    Timer { id: timeout; interval: 5000; onTriggered: {
+        if (root.activeRequest) root.activeRequest.abort()
+        root.busy = false
+        root.report("Offline · retrying")
+    } }
+    Timer { id: soon; interval: 80; onTriggered: root.tick() }
+    Timer { interval: 900; running: !!root.pointsLayer; repeat: true; onTriggered: root.tick() }
+    Connections {
+        target: root.pointsLayer
+        function onEditingStarted() { root.editing = true }
+        function onEditingStopped() { root.editing = false; soon.restart() }
+    }
+    Connections {
+        target: iface
+        function onImportEnded(path, originalUrl) { if (!path) root.importingDemo = false }
+        function onLoadProjectTriggered() { root.generation++; root.pointsLayer = null }
+        function onLoadProjectEnded() { root.attach() }
+    }
+    // Keep all four shortcuts visible where space permits. Restore stock
+    // bindings when disabled or if another plugin changes the action count.
+    readonly property bool fitRow: !!actions && actions.count === 4 && actions.parent.width >= 340
+    readonly property real cellWidth: fitRow ? Math.floor(actions.parent.width / 4) : (actions ? actions.itemWidth : 100)
+    Repeater {
+        model: root.fitRow ? [0,2,3] : []
+        delegate: Item {
+            Binding {
+                target: root.fitRow ? root.actions.itemAt(modelData) : null
+                property: "width"
+                value: root.cellWidth
+                when: root.fitRow
+            }
+        }
+    }
+    QfWelcomeAction {
+        id: welcome
+        width: root.cellWidth
+        iconSource: QfTheme.getThemeVectorIcon("ic_cloud_active_24dp")
+        iconColor: "#137865"
+        label: "QCloud365\nprojects"
+        onClicked: root.browse()
+    }
+    Button {
+        id: toolbar
+        text: root.issues ? "365 !" : "365"
+        visible: !!root.pointsLayer
+        onClicked: root.browse()
+    }
+    Popup {
+        id: picker
+        parent: toolbar.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(340, parent ? parent.width - 24 : 340)
+        modal: true
+        padding: 20
+        background: Rectangle { radius: 12; color: QfTheme.mainBackgroundColor }
+        contentItem: Column {
+            spacing: 12
+            Label { color: QfTheme.mainTextColor; text: "QCloud365"; font.bold: true; font.pixelSize: 22 }
+            Label { color: QfTheme.mainTextColor; text: root.status; width: parent.width; wrapMode: Text.Wrap }
+            Label { color: QfTheme.mainTextColor; text: root.issues; visible: !!text; width: parent.width; wrapMode: Text.Wrap }
+            Button {
+                id: openButton
+                text: root.cached ? "Open QCloud365 demo · cached" : (root.projects.length ? root.projects[0].name : "Waiting for service")
+                enabled: !!root.cached || root.projects.length > 0
+                width: parent.width
+                height: 48
+                background: Rectangle { radius: 8; color: openButton.down ? "#0b5549" : "#137865" }
+                contentItem: Label { text: openButton.text; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                onClicked: root.openDemo()
+            }
+            Button {
+                text: "Close"
+                flat: true
+                anchors.horizontalCenter: parent.horizontalCenter
+                onClicked: picker.close()
+            }
+        }
+    }
+    Component.onCompleted: {
+        db = LocalStorage.openDatabaseSync("QCloud365_demo","1.0","Revisions",1000000)
+        db.transaction(tx => tx.executeSql("CREATE TABLE IF NOT EXISTS checkpoint (k TEXT PRIMARY KEY, data TEXT)"))
+        cached = read("cached","")
+        actions = iface.findItemByObjectName("welcomeActionsContainer")
+        if (actions) actions.insertItem(1,welcome)
+        iface.addItemToPluginsToolbar(toolbar)
+        console.log("QCloud365 ready", actions)
+        attach()
+    }
+}

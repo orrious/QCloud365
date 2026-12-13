@@ -1,0 +1,55 @@
+"""Exercise the real PyQGIS registry, Browser model, project, edit and network APIs."""
+from pathlib import Path
+import json
+import sys
+import time
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'qgis'))
+from qgis.core import QgsApplication, QgsBrowserModel, QgsProject
+from qcloud365.plugin import QCloud365, scan
+
+app = QgsApplication([], False)
+app.initQgis()
+plugin = QCloud365(None)
+plugin.cache = Path(sys.argv[1]).resolve()
+plugin.provider.cache = plugin.cache
+plugin.initGui()
+model = QgsBrowserModel()
+model.initialize()
+index = next(model.index(i,0) for i in range(model.rowCount()) if model.index(i,0).data() == 'QCloud365')
+root = model.dataItem(index)
+print('Browser:', root.name(),root.path(),flush=True)
+root.populate(True)
+child = root.children()[0]
+print('Project:',child.name(),child.path(),flush=True)
+p = QgsProject.instance()
+assert p.read(child.path())
+layer = plugin.layer()
+assert layer and layer is plugin.bound
+
+def wait_for(check):
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        app.processEvents()
+        if check():
+            return
+        time.sleep(.02)
+    raise TimeoutError(f'QGIS synchronization stalled: {plugin.message}, {scan(layer)}')
+
+
+wait_for(lambda: plugin.message == 'Synced' or plugin.message.startswith('Conflicts:'))
+print('Before',scan(layer),flush=True)
+if len(sys.argv)>2 and sys.argv[2] != '-':
+    assert layer.startEditing()
+    layer.beginEditCommand('Edit status')
+    assert layer.changeAttributeValue(1,layer.fields().indexOf('status'),sys.argv[2])
+    layer.endEditCommand()
+    checkpoint = plugin.cache / 'revisions.json'
+    wait_for(lambda: not layer.isModified() and checkpoint.exists()
+             and json.loads(checkpoint.read_text())['1'] >= 2)
+    assert not layer.isModified()
+    assert layer.commitChanges()
+print('After',scan(layer),plugin.message,flush=True)
+plugin.unload()
+p.clear()
+del child,layer,root,model,plugin
+app.exitQgis()
