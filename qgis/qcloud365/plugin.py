@@ -12,6 +12,7 @@ import zipfile
 from qgis.core import (Qgis, QgsApplication, QgsDataCollectionItem, QgsDataItemProvider,
                        QgsErrorItem, QgsProjectItem, QgsFeature, QgsGeometry, QgsPointXY,
                        QgsProject, QgsNetworkAccessManager)
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QTimer, QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
 from qgis.PyQt.QtWidgets import QAction, QInputDialog, QLineEdit
@@ -65,8 +66,13 @@ class Projects(QgsDataCollectionItem):
         except Exception as exc:
             items.append(QgsErrorItem(self,str(exc),'qcloud365:/demo-error'))
         try:
+            # Keep the Python virtual createChildren implementation alive until
+            # the Browser model disposes of the corresponding native item.
+            self.source.groups = [g for g in self.source.groups if not sip.isdeleted(g)]
             for spec in registered.choices(self.source.cache,self.source.credential,fetch):
-                items.append(registered.LayerItem(self,self.source,spec,fetch))
+                group = registered.LayerItem(self,self.source,spec,fetch)
+                self.source.groups.append(group)
+                items.append(group)
             return items
         except Exception as e:
             return items+[QgsErrorItem(self,str(e),'qcloud365:/error')]
@@ -76,6 +82,7 @@ class Browser(QgsDataItemProvider):
     def __init__(self, cache):
         super().__init__()
         self.cache = cache
+        self.groups = []
         self.credential = None
 
     def name(self):

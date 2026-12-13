@@ -1,6 +1,6 @@
 # Registered PostGIS layers
 
-QC365 can track tables in additional schemas of its connected PostgreSQL database. Registration leaves the table and its application columns in place. Version 0.2 of the QGIS and QField plugins still opens the two-point demonstration project. Use the layer API below for other tables. Registering a table does not add it to a QGIS project or copy it to a device.
+QC365 can track tables in additional schemas of its connected PostgreSQL database. Registration leaves the table and its application columns in place. Plugin version 0.3 lets each device choose which registered layers to download. Only explicitly granted layers appear in the online catalog.
 
 ## Enable discovery
 
@@ -49,3 +49,13 @@ Keep both mappings in the successful receipt. `keys` maps the temporary feature 
 For an update, use a fresh change UUID, the permanent key, the base revision, `kind` of `update` and only changed fields. Include `expected` with the previous values of those fields to protect offline edits. Deletion requires `kind` of `delete` and empty `changes`. A missing row in a client snapshot never requests a deletion.
 
 An edits array is one atomic command within one layer, with at most 64 different features. The service merges independent fields, treating a geometry as a single field. Overlapping edits, stale deletions and immediate constraint violations hold the command for review. A held receipt acknowledges the proposal and supplies no permanent key for a rejected insert. Deferred constraints can still reject the transaction at commit. History, conflict proposals and receipts live in `qcloud365.feature_history`, `qcloud365.feature_conflict` and `qcloud365.receipt`. Direct SQL changes carry the database session identity and transaction ID.
+
+## Client working copies
+
+After upgrading the service and both plugins, issue a device token with the desired layers. Select a layer in QGIS Browser or the QField welcome picker. The client opens a standalone project for that layer. This does not change any existing shared project.
+
+QGIS uses the authenticated `GET /v2/layers/{layer-id}/copy` endpoint. QField requests a single-use import link via `POST /v2/layers/{layer-id}/tickets`. The service rechecks the grant at redemption. It assembles a relative-path QGIS project, a GeoPackage of the current live features and a JSON field map. No PostgreSQL credentials are embedded. The table's coordinate reference system must have a matching EPSG definition.
+
+Physical GeoPackage attributes use stable local field names. The project supplies display aliases for source columns. Leave internal keys, revisions, the journal and layer IDs intact. For manually keyed tables, supply a unique key at creation. Generated keys remain associated with the original local feature through the sync checkpoint. QGIS queues completed commands before a local save. QField reads committed changes from the GeoPackage journal. Both use the registered layer's sync route, with independent revisions and receipts for each working copy.
+
+The cache is a full-layer snapshot. Test with small layers and separate user profiles. The revision map and edit requests must fit the 64 KiB API limit. Client number precision, complex JSON, geometry-less features, schema migrations and permission changes on cached copies require additional testing. Revoking a token prevents new exchanges but does not erase local files. Drain pending work before changing profiles, resetting a cache or switching identities. A new schema or read/write grant may require a fresh copy.

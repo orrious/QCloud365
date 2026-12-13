@@ -1,4 +1,4 @@
-# QCloud365 · One-layer proof of concept
+# QCloud365 · Offline PostGIS synchronization
 
 **The tested workflow runs on stock QField 4.4.1 for Linux.** QGIS 3.40.6 gets a Browser provider. QField gets an app plugin that adds a project picker to the welcome screen using the existing `welcomeActionsContainer`. This depends on a named UI component in QField. Future versions may change it.
 
@@ -6,7 +6,12 @@
 
 ## Registered PostGIS layers
 
-[Configure automatic discovery and synchronize additional layers](layers/README.md). Registration and layer-scoped editing are available through the management dashboard and REST API. The packaged GIS clients still use the original demonstration project.
+[Configure automatic discovery and synchronize additional layers](layers/README.md). In **Device access**, select the registered layers to grant when issuing a token. Each layer opens as its own local project. The original two-point demo remains available separately.
+
+- **QGIS** — Sign in and refresh QCloud365 in Browser. Expand a schema-qualified layer name to download its working copy, then open the project inside it.
+- **QField** — Open **QCloud365 projects**, sign in and choose a layer. A cached entry can reopen offline. Use **365** to sign in again after restarting.
+
+Both clients download a GeoPackage on first use and exchange changes through the layer API thereafter. Use a separate profile per person and service. Back up working copies and checkpoints together. See [client limitations](layers/README.md#client-working-copies) before testing.
 
 ## Service plugins
 
@@ -31,13 +36,13 @@ Run the configuration script once. It generates separate passwords in a local, i
 
 Open [QCloud365 management](http://127.0.0.1:8765/) and sign in as **admin** using `ADMIN_PASSWORD` from `.env`. Inspect the latest changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
 
-**Local proof of concept only.** Use synthetic data and disposable profiles. The local demo uses HTTP Basic authentication on loopback. The service requires a device token for client access. Each token covers the entire single-project fixture. Keep separate profiles per person. Cached copies survive sign-out and revocation.
+**Local proof of concept only.** Use synthetic data and disposable profiles. The local demo uses HTTP Basic authentication on loopback. The service requires a device token for client access. Each token covers the demo and any selected layers. Keep separate profiles per person. Cached copies survive sign-out and revocation.
 
 ## Try the clients
 
 Use **Device access** in the dashboard to issue one token per person and device. Enter a short unique ID for the actor, select **Allow edits** for editors and store the token securely when it appears. Readers may pull updates. The service rejects their edits. A token expires after 30 days and can be revoked immediately. The dashboard never retrieves its plaintext again. The plugins hold the token in memory for the current session. Re-enter it after a restart to resume synchronization.
 
-Use the current ZIPs from the dashboard, including when upgrading an existing deployment. Earlier plugins cannot authenticate. Back up your database and local working copies before upgrading. New QField working copies include the change journal. Finish syncing and back up older copies before switching to a fresh profile and downloading again. Existing history and conflicts remain in place.
+Use the current ZIPs from the dashboard, including when upgrading an existing deployment. Plugin version 0.3 adds the registered layer picker. Back up your database and local working copies before upgrading. New QField working copies include the change journal. Finish syncing and back up older copies before switching to a fresh profile and downloading again. Existing history and conflicts remain in place.
 
 1. **QGIS** — Install `QCloud365-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable QCloud365. Choose Plugins → QCloud365 → Sign in and paste the token. Refresh and expand QCloud365 in Browser and open QCloud365 demo. Completed commands enter the local queue immediately. QGIS controls when the working layer is saved. Exit edit mode to receive incoming changes.
 2. **QField** — Install `QCloud365-QField.zip` as an app plugin in Settings → Plugins, then enable it. Choose QCloud365 projects on the welcome screen, enter the token and open the demo. On subsequent launches use the cached copy. The **365** button shows status and lets you sign in again. Close forms and return to browse mode to receive incoming changes.
@@ -61,7 +66,7 @@ SELECT uid, base_rev, server_rev, fields, proposal FROM qcloud365.conflicts;
 - **Project discovery** uses GET /projects and GET /QCloud365.zip. PostgreSQL holds a static starter package with two points at revision 1. Each client opens the local copy and catches up from history. The table qcloud365.points is authoritative for live features.
 - **Capture** uses a PostgreSQL trigger in the same transaction as every insert, update or delete, including direct SQL. An offline device retains its latest local feature values in GeoPackage. QField stores the base revision per point in Qt Quick LocalStorage (SQLite). QGIS uses a SQLite queue. Both clients store local UUIDs and server-issued IDs.
 - **Exchange** uses [incremental sync](SYNC.md) for changes, explicit deletes, server receipts and revision-based pulls. Retries of a committed command return its original IDs. Independent fields merge, and conflicts are recorded for review.
-- **Scope** covers edits and deletions of two existing points. New features, live project changes, conflict resolution UI, WebSockets, production authorization and the planned load targets remain open.
+- **Scope** includes standalone registered layers and the original two-point demo. Multi-layer project editing, live project changes, conflict resolution UI, WebSockets, production authorization and the planned load targets remain open.
 - **Next test** uses an actual mobile device and native editing gestures. Validate app suspension, incoming edits while a form is open, and recovery after force-close. Android and iOS packaging, plugin availability and device network policies remain unverified.
 
 ## Future CAD interoperability
