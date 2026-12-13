@@ -48,6 +48,14 @@ if __name__ == '__main__':
     issue = dict(action='issue', actor='reader', editable=False)
     call(device,401,issue,auth=False)
     call(device,400,issue,origin='https://example.invalid')
+    import psycopg2
+    from contextlib import closing
+    expired = json.loads(call(device,200,issue))
+    with closing(psycopg2.connect('')) as db, db, db.cursor() as cursor:
+        cursor.execute("UPDATE qcloud365.device SET expires_at=now()-interval '1 second' WHERE id=%s",
+                       (expired['id'],))
+    call('/projects',401,bearer=expired['token'])
+    call('/sync',401,{},bearer=expired['token'])
     reader = json.loads(call(device,200,issue))
     key = reader['token']
     call(path,401,bearer=key)
