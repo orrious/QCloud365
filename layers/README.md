@@ -52,7 +52,7 @@ An edits array is one atomic command within one layer, with at most 64 different
 
 ## Client working copies
 
-After upgrading the service and both plugins, issue a device token with the desired layers. Select a layer in QGIS Browser or the QField welcome picker. The client opens a standalone project for that layer. This does not change any existing shared project.
+After upgrading the service and both plugins, issue a device token with the desired layers. Select a layer through Plugins → QCloud365 → Open registered layer… in QGIS or the QField welcome picker. The client opens a standalone project for that layer. This does not change any existing shared project.
 
 QGIS uses the authenticated `GET /v2/layers/{layer-id}/copy` endpoint. QField requests a single-use import link via `POST /v2/layers/{layer-id}/tickets`. The service rechecks the grant at redemption. It assembles a relative-path QGIS project, a GeoPackage of the current live features and a JSON field map. No PostgreSQL credentials are embedded. The table's coordinate reference system must have a matching EPSG definition.
 

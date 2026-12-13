@@ -15,19 +15,20 @@ plugin.cache = Path(sys.argv[1]).resolve()
 plugin.provider.cache = plugin.cache
 plugin.provider.credential = os.environ['OFFICE_TOKEN']
 plugin.initGui()
+registered = sys.argv[2].startswith('registered-')
+if registered:
+    selected, = plugin.choices()
+    assert selected['table']=='trails'
+    path = plugin.open_copy(selected)
+    assert path.is_file()
 model = QgsBrowserModel()
 model.initialize()
 index = next(model.index(i,0) for i in range(model.rowCount()) if model.index(i,0).data() == 'QCloud365')
 root = model.dataItem(index)
 print('Browser:', root.name(),root.path(),flush=True)
 root.populate(True)
-registered = sys.argv[2].startswith('registered-')
-if registered:
-    group = next(item for item in root.children() if item.name()=='client_test.trails')
-    group.populate(True)
-    child = group.children()[0]
-else:
-    child = next(item for item in root.children() if item.name()=='QCloud365 demo')
+label = 'client_test.trails' if registered else 'QCloud365 demo'
+child = next(item for item in root.children() if item.name()==label)
 print('Project:',child.name(),child.path(),flush=True)
 p = QgsProject.instance()
 assert p.read(child.path())
@@ -87,6 +88,5 @@ else:
 print('After',plugin.scan(layer),plugin.message,flush=True)
 plugin.unload()
 p.clear()
-if registered: del group
 del child,layer,root,model,plugin
 app.exitQgis()

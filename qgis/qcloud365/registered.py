@@ -5,8 +5,8 @@ import tempfile
 import uuid
 import zipfile
 from pathlib import Path
-from qgis.core import (QgsDataCollectionItem, QgsErrorItem, QgsFeature, QgsGeometry,
-                       QgsProjectItem, QgsVariantUtils)
+from qgis.core import (QgsFeature, QgsGeometry,
+                       QgsVariantUtils)
 from .outbox import Outbox
 
 
@@ -46,21 +46,6 @@ def checkout(cache, spec, token, fetch):
             if not folder.exists():
                 dest.rename(folder)
     return folder/name
-
-
-class LayerItem(QgsDataCollectionItem):
-    def __init__(self,parent,provider,spec,fetch):
-        title = spec['schema']+'.'+spec['table']
-        super().__init__(parent,title,'qcloud365:/'+spec['id'],'qcloud365')
-        self.spec,self.source,self.fetch = spec,provider,fetch
-        self.setIconName('mIconDbSchema.svg')
-
-    def createChildren(self):
-        try:
-            project = checkout(self.source.cache,self.spec,self.source.credential,self.fetch)
-            return [QgsProjectItem(self,self.name(),str(project),'qcloud365')]
-        except Exception as exc:
-            return [QgsErrorItem(self,str(exc),self.path()+'/error')]
 
 
 def active(cache, project):

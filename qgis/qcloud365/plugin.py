@@ -12,7 +12,6 @@ import zipfile
 from qgis.core import (Qgis, QgsApplication, QgsDataCollectionItem, QgsDataItemProvider,
                        QgsErrorItem, QgsProjectItem, QgsFeature, QgsGeometry, QgsPointXY,
                        QgsProject, QgsNetworkAccessManager)
-from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QTimer, QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
 from qgis.PyQt.QtWidgets import QAction, QInputDialog, QLineEdit
@@ -66,13 +65,9 @@ class Projects(QgsDataCollectionItem):
         except Exception as exc:
             items.append(QgsErrorItem(self,str(exc),'qcloud365:/demo-error'))
         try:
-            # Keep the Python virtual createChildren implementation alive until
-            # the Browser model disposes of the corresponding native item.
-            self.source.groups = [g for g in self.source.groups if not sip.isdeleted(g)]
-            for spec in registered.choices(self.source.cache,self.source.credential,fetch):
-                group = registered.LayerItem(self,self.source,spec,fetch)
-                self.source.groups.append(group)
-                items.append(group)
+            for spec in registered.choices(self.source.cache,None,fetch):
+                path = registered.checkout(self.source.cache,spec,None,fetch)
+                items.append(QgsProjectItem(self,spec['schema']+'.'+spec['table'],str(path),'qcloud365'))
             return items
         except Exception as e:
             return items+[QgsErrorItem(self,str(e),'qcloud365:/error')]
@@ -82,7 +77,6 @@ class Browser(QgsDataItemProvider):
     def __init__(self, cache):
         super().__init__()
         self.cache = cache
-        self.groups = []
         self.credential = None
 
     def name(self):
@@ -159,11 +153,34 @@ class QCloud365:
             self.provider.credential = value.strip()
             self.report('Refresh QCloud365 in Browser')
 
+    def choices(self):
+        return registered.choices(self.cache,self.provider.credential,fetch)
+
+    def open_copy(self,spec):
+        return registered.checkout(self.cache,spec,self.provider.credential,fetch)
+
+    def choose_layer(self):
+        try:
+            specs = self.choices()
+            if not specs:
+                self.report('Sign in with a token that grants layer access.')
+                return
+            names = [item['schema']+'.'+item['table']+' · '+item['shape'] for item in specs]
+            name,ok = QInputDialog.getItem(self.iface.mainWindow(),'QCloud365','Registered layer',names,0,False)
+            if ok:
+                path = self.open_copy(specs[names.index(name)])
+                self.iface.addProject(str(path))
+        except Exception as exc:
+            self.report(str(exc))
+
     def initGui(self):
         if self.iface:
             self.login = QAction('Sign in', self.iface.mainWindow())
             self.login.triggered.connect(self.sign_in)
             self.iface.addPluginToMenu('QCloud365', self.login)
+            self.choose = QAction('Open registered layer…',self.iface.mainWindow())
+            self.choose.triggered.connect(self.choose_layer)
+            self.iface.addPluginToMenu('QCloud365',self.choose)
         QgsApplication.dataItemProviderRegistry().addProvider(self.provider)
         QgsProject.instance().readProject.connect(self.attach)
         self.timer.start(900)
@@ -174,6 +191,8 @@ class QCloud365:
         if self.iface:
             self.iface.removePluginMenu('QCloud365', self.login)
             self.login.deleteLater()
+            self.iface.removePluginMenu('QCloud365',self.choose)
+            self.choose.deleteLater()
         self.timer.stop()
         self.generation += 1
         if self.reply is not None:

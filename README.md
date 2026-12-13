@@ -8,7 +8,7 @@
 
 [Configure automatic discovery and synchronize additional layers](layers/README.md). In **Device access**, select the registered layers to grant when issuing a token. Each layer opens as its own local project. The original two-point demo remains available separately.
 
-- **QGIS** — Sign in and refresh QCloud365 in Browser. Expand a schema-qualified layer name to download its working copy, then open the project inside it.
+- **QGIS** — Sign in and choose **Plugins → QCloud365 → Open registered layer…**. To reopen a working copy, refresh QCloud365 in Browser and select the cached project.
 - **QField** — Open **QCloud365 projects**, sign in and choose a layer. A cached entry can reopen offline. Use **365** to sign in again after restarting.
 
 Both clients download a GeoPackage on first use and exchange changes through the layer API thereafter. Use a separate profile per person and service. Back up working copies and checkpoints together. See [client limitations](layers/README.md#client-working-copies) before testing.
