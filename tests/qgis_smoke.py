@@ -5,7 +5,7 @@ import sys
 import os
 import time
 sys.path.insert(0, os.environ.get('TEST_PLUGIN',str(Path(__file__).resolve().parents[1] / 'qgis')))
-from qgis.core import QgsApplication, QgsBrowserModel, QgsProject
+from qgis.core import QgsApplication, QgsBrowserModel, QgsProject, QgsFeature, QgsGeometry
 from qcloud365.plugin import QCloud365, scan
 
 app = QgsApplication([], False)
@@ -19,8 +19,8 @@ registered = sys.argv[2].startswith('registered-')
 if registered:
     selected, = plugin.choices()
     assert selected['table']=='trails'
-    path = plugin.open_copy(selected)
-    assert path.is_file()
+    if sys.argv[2]!='registered-write':
+        assert plugin.open_copy(selected).is_file()
 model = QgsBrowserModel()
 model.initialize()
 index = next(model.index(i,0) for i in range(model.rowCount()) if model.index(i,0).data() == 'QCloud365')
@@ -32,6 +32,9 @@ children = [model.index(i,0,index) for i in range(model.rowCount(index))]
 print('Catalog:',[i.data() for i in children],flush=True)
 child_index = next(i for i in children if i.data()==label)
 child = model.dataItem(child_index)
+if sys.argv[2]=='registered-write':
+    child.populate(True)
+    child = model.dataItem(model.index(0,0,child_index))
 print('Project:',child.name(),child.path(),flush=True)
 p = QgsProject.instance()
 assert p.read(child.path())
@@ -51,7 +54,22 @@ def wait_for(check):
 if registered:
     assert layer.crs().authid()=='EPSG:3857'
     wait_for(lambda: plugin.message=='Synced')
-    if sys.argv[2]=='registered-write':
+    if sys.argv[2]=='registered-insert':
+        assert layer.startEditing()
+        layer.beginEditCommand('Add trail')
+        f = QgsFeature(layer.fields())
+        f['attr_1'] = 'Added'
+        f.setGeometry(QgsGeometry.fromWkt('LINESTRING(1 1,2 2)'))
+        assert layer.addFeature(f)
+        layer.endEditCommand()
+        wait_for(lambda: 'edits' not in plugin.outbox.request())
+        with plugin.outbox.transaction() as db:
+            local, permanent = db.execute('SELECT local,permanent FROM aliases').fetchone()
+            assert local!=permanent and permanent=='1'
+        assert layer.commitChanges()
+    elif sys.argv[2]=='registered-deleted':
+        assert list(plugin.scan(layer))==['17']
+    elif sys.argv[2]=='registered-write':
         assert plugin.scan(layer)['17']['name']=='Creek'
         f = next(layer.getFeatures())
         assert layer.startEditing()
