@@ -8,7 +8,7 @@
 
 [Configure automatic discovery and synchronize additional layers](layers/README.md). In **Device access**, select the registered layers to grant when issuing a token. Each layer opens as its own local project. The original two-point demo remains available separately.
 
-- **QGIS** — Sign in and choose **Plugins → QCloud365 → Open registered layer…**. To reopen a working copy, refresh QCloud365 in Browser and select the cached project.
+- **QGIS** — Sign in, refresh **QCloud365** in Browser and expand a registered layer to download it. Open the project underneath it. You can also choose **Plugins → QCloud365 → Open registered layer…**. After refresh, cached projects open directly.
 - **QField** — Open **QCloud365 projects**, sign in and choose a layer. A cached entry can reopen offline. Use **365** to sign in again after restarting.
 
 Both clients download a GeoPackage on first use and exchange changes through the layer API thereafter. Use a separate profile per person and service. Back up working copies and checkpoints together. See [client limitations](layers/README.md#client-working-copies) before testing.
@@ -88,7 +88,7 @@ bash ci/ubuntu.sh
 
 The command starts a temporary Ubuntu 26.04 container, verifies the stock QField 4.4.1 AppImage against its SHA-256 checksum, and runs the tests as an unprivileged account under Xvfb. Each run creates a PostgreSQL 18 cluster using a private Unix socket. No ports are published. It removes the container on exit. The first run requires internet access and downloads several hundred megabytes. Set `QFIELD_APPIMAGE` to the absolute path of an existing identical AppImage to skip that download.
 
-A zero exit code requires all unit tests and the complete replay to pass. The replay checks the QGIS Browser and QField welcome action, two-way synchronization, offline persistence across a QField restart, direct SQL updates, independent field merging and a single stored move/delete conflict. It waits for each expected state and fails on timeout. QField runs unmodified. Test actions are injected into a temporary plugin copy. Android is outside the gate.
+A zero exit code requires all unit tests and the complete replay to pass. The replay checks the QGIS Browser, QField welcome action, two-way synchronization, offline restart, direct SQL updates, independent field merging and a single stored move/delete conflict. It registers a projected trail layer at runtime, verifies both generated working copies and tests offline merging, database-assigned keys and cross-client deletion. It waits for each expected state and fails on timeout. QField runs unmodified. Test actions are injected into a temporary plugin copy. Android is outside the gate.
 
 The optional GitHub Actions workflow in `.github/workflows/qfield.yml` invokes this same command. Its Ubuntu 24.04 runner hosts the Ubuntu 26.04 test container. No hosted runner or repository is required locally.
 
