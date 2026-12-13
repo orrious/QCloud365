@@ -26,10 +26,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch(route, credential):
+def fetch(route, credential, body=None):
     if not credential:
         raise ValueError('Use Plugins → QCloud365 → Sign in, then refresh')
-    request = urllib.request.Request(URL + route, headers={'Authorization':'Bearer ' + credential})
+    request = urllib.request.Request(URL + route, data=json.dumps(body).encode() if body else None,
+                                     headers={'Authorization':'Bearer ' + credential,'Content-Type':'application/json'})
     with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=3) as r:
         return r.read()
 
@@ -187,8 +188,25 @@ class QCloud365:
         except Exception as exc:
             self.report(str(exc))
 
+    def publish(self):
+        try:
+            project = QgsProject.instance()
+            _,choices = registered.design_sections(self.cache,project)
+            labels = [x[0] for x in choices]
+            name,ok = QInputDialog.getItem(self.iface.mainWindow(),'QCloud365',
+                    'Publish one saved section to PostgreSQL',labels,0,False)
+            if ok:
+                registered.publish(self.cache,project,self.provider.credential,fetch,labels.index(name))
+                self.report('Published. Refresh Browser to see the latest project.')
+        except Exception as exc:
+            self.report('This section changed on the server. Review the latest project.'
+                        if getattr(exc,'code',None)==409 else str(exc))
+
     def initGui(self):
         if self.iface:
+            self.publish_action = QAction('Publish project section…',self.iface.mainWindow())
+            self.publish_action.triggered.connect(self.publish)
+            self.iface.addPluginToMenu('QCloud365',self.publish_action)
             self.login = QAction('Sign in', self.iface.mainWindow())
             self.login.triggered.connect(self.sign_in)
             self.iface.addPluginToMenu('QCloud365', self.login)
@@ -205,6 +223,8 @@ class QCloud365:
         if self.iface:
             self.iface.removePluginMenu('QCloud365', self.login)
             self.login.deleteLater()
+            self.iface.removePluginMenu('QCloud365',self.publish_action)
+            self.publish_action.deleteLater()
             self.iface.removePluginMenu('QCloud365',self.choose)
             self.choose.deleteLater()
         self.timer.stop()

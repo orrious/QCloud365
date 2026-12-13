@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import sys
 import time
+import json
+from urllib.error import HTTPError
 
 sys.path.insert(0,os.environ['TEST_PLUGIN'])
 from qgis.core import (QgsApplication,QgsProject,QgsDataSourceUri,QgsVectorLayer,
@@ -61,6 +63,33 @@ def verify(p):
         time.sleep(.02)
     else:
         raise TimeoutError('Project edits did not synchronize')
+    trails = p.mapLayersByName('trails')[0]
+    trails.renderer().symbol().setColor(QColor('#da3045'))
+    assert p.write(),p.error()
+    _,choices = registered.design_sections(plugin.cache,p)
+    index = next(i for i,(_,b) in enumerate(choices) if b['layer']==trails.id() and b['section']=='renderer-v2')
+    registered.publish(plugin.cache,p,plugin.provider.credential,fetch,index)
+    route = '/v2/projects/'+meta['id']+'/publish'
+    stale = dict(choices[index][1],xml='<renderer-v2 type="wrong"/>')
+    try:
+        fetch(route,plugin.provider.credential,stale)
+    except HTTPError as exc:
+        assert exc.code==409
+    else:
+        raise AssertionError('A stale style overwrote a newer style')
+    p.writeEntry('Survey','/season','winter')
+    assert p.write()
+    _,choices = registered.design_sections(plugin.cache,p)
+    index = next(i for i,(_,b) in enumerate(choices) if b['section']=='properties')
+    registered.publish(plugin.cache,p,plugin.provider.credential,fetch,index)
+    updated, = json.loads(fetch('/v2/projects',plugin.provider.credential))['projects']
+    assert updated['version']!=meta['version']
+    fresh = registered.project_checkout(plugin.cache,updated,plugin.provider.credential,fetch)
+    assert fresh!=path and path.exists()
+    assert p.read(str(fresh))
+    assert p.readEntry('Survey','/season')[0]=='winter'
+    assert p.mapLayersByName('trails')[0].renderer().symbol().color().name()=='#da3045'
+    assert p.relationManager().relation('trail_stops').isValid()
     plugin.unload()
 
 

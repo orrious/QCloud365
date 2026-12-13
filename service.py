@@ -191,6 +191,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     device, actor, editable = access.authenticate(c, self.headers)
                     data = self.client_request(c, device, actor, editable)
+        except layers.projects.Conflict:
+            return self.send(409, dict(error='This project section changed. Review the latest version.'))
         except engine.ReusedID:
             return self.send(409, dict(error='Change ID already in use'))
         except Paused:
@@ -215,6 +217,14 @@ class Handler(BaseHTTPRequestHandler):
             return dict(projects=[m for m,_ in layers.projects.available(c,device,editable)])
         if self.path.startswith('/v2/projects/'):
             ref,_,action = self.path[len('/v2/projects/'):].rpartition('/')
+            if ref and self.command=='POST' and action=='publish':
+                size = int(self.headers.get('Content-Length','0'))
+                if not 0<size<=65536:
+                    raise ValueError('Invalid project section size')
+                c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
+                if not c.fetchone()[0]:
+                    raise Paused()
+                return layers.projects.publish(c,device,actor,editable,ref,json.loads(self.rfile.read(size)))
             if ref and (self.command,action) in [('GET','copy'),('POST','tickets')]:
                 return layers.projects.get(c,device,editable,ref,action=='tickets')
         if self.command == 'GET' and self.path == '/v2/layers':
