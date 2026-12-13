@@ -58,14 +58,18 @@ class Projects(QgsDataCollectionItem):
         self.setIconName('mIconDbSchema.svg')
 
     def createChildren(self):
+        items = []
         try:
             path = checkout(self.source.cache, self.source.credential)
-            items = [QgsProjectItem(self, 'QCloud365 demo', str(path), 'qcloud365')]
+            items.append(QgsProjectItem(self, 'QCloud365 demo', str(path), 'qcloud365'))
+        except Exception as exc:
+            items.append(QgsErrorItem(self,str(exc),'qcloud365:/demo-error'))
+        try:
             for spec in registered.choices(self.source.cache,self.source.credential,fetch):
                 items.append(registered.LayerItem(self,self.source,spec,fetch))
             return items
         except Exception as e:
-            return [QgsErrorItem(self, 'Check local service and refresh: '+str(e), 'qcloud365:/error')]
+            return items+[QgsErrorItem(self,str(e),'qcloud365:/error')]
 
 
 class Browser(QgsDataItemProvider):

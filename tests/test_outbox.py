@@ -53,6 +53,19 @@ class TestOutbox(unittest.TestCase):
         self.assertEqual(second['rev'],3)
         self.assertNotIn(second['id'],ids)
 
+    def test_generated_key_survives_restart(self):
+        folder = Path('/fixture')
+        box = Outbox(folder,{})
+        with box.transaction() as db:
+            for kind in ('insert','update'):
+                db.execute('INSERT INTO queue(command) VALUES(?)',
+                           ('[{"id":"'+kind+'","uid":"temp","kind":"'+kind+'","changes":{"name":"X"}}]',))
+        insert = box.request()['edits']
+        self.assertEqual(insert[0]['rev'],0)
+        box.acknowledge(insert,dict(ack={'insert':'911'},keys={'temp':'738'},held=False,revisions={'temp':1}))
+        edit, = Outbox(folder,{}).request()['edits']
+        self.assertEqual((edit['uid'],edit['rev']),('738',1))
+
     def test_missing_feature_is_not_a_delete(self):
         box = Outbox(Path('/fixture'))
         with self.assertRaises(ValueError):

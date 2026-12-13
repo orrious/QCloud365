@@ -54,13 +54,14 @@ def service():
 
 
 def desktop(home, status):
-    text = subprocess.check_output([sys.executable, str(ROOT/'tests/qgis_smoke.py'),
-                                    str(home/'office'),status], text=True,
+    process = subprocess.run([sys.executable, str(ROOT/'tests/qgis_smoke.py'),
+                                    str(home/'office'),status], text=True,stdout=subprocess.PIPE,
                                    env=dict(os.environ,HOME=str(home),QT_QPA_PLATFORM='offscreen',
                                             TEST_PLUGIN=str(home/'qgis')),
                                    timeout=45)
-    print(text, flush=True)
-    return text
+    print(process.stdout,flush=True)
+    process.check_returncode()
+    return process.stdout
 
 
 def field(home, actions, expected, launch=False):
@@ -233,6 +234,26 @@ def run(home):
     with closing(psycopg2.connect('')) as db,db.cursor() as c:
         c.execute("SELECT name,ST_AsText(path) FROM client_test.trails")
         assert c.fetchall()==[('Field','LINESTRING(1 2,5 8)')]
+    field(home,[
+        ('root.actions && root.actions.count>=4 && root.layerChoices.length===1',
+            'root.openLayer(root.layerChoices[0])'),
+        ('root.layerSpec && root.status.startsWith("Offline")', '''const r=root.snapshot()["17"]
+            root.apply("17",r,{name:"Survey",path:r.v.path})'''),
+        ('root.layerSpec && root.snapshot()["17"].v.name==="Survey" && root.journalEnd()>root.state().seq',
+            'console.log("CHECK registered offline")')
+    ],['CHECK registered offline'])
+    with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
+        c.execute("UPDATE client_test.trails SET path=ST_GeomFromText('LINESTRING(1 2,9 9)',3857)")
+    with service():
+        field(home,[
+            ('root.actions && root.actions.count>=4 && root.layerChoices.length===1',
+                'root.openLayer(root.layerChoices[0])'),
+            ('root.layerSpec && root.state().rev["17"]===5 && root.snapshot()["17"].v.path.coordinates[1][0]===9',
+                'console.log("CHECK reconnect", root.snapshot()["17"].v.name)')
+        ],['CHECK reconnect Survey'])
+    with closing(psycopg2.connect('')) as db,db.cursor() as c:
+        c.execute("SELECT name,ST_AsText(path) FROM client_test.trails")
+        assert c.fetchall()==[('Survey','LINESTRING(1 2,9 9)')]
     print('PASS: Catalog, dynamic working copies, office and field edits on a registered LineString.')
     assert LoseFirstReceipt.recovered == {'office','field'}
     print('PASS: Both clients retried the original local UUID and recovered identical QC365 IDs.')

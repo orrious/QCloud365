@@ -26,7 +26,7 @@ def choices(cache, token, fetch):
             result = json.loads(fetch('/v2/layers',token))
             items = {spec['id']:spec for spec in result['layers']}
         except OSError as exc:
-            if getattr(exc,'code',None) in (401,403) or not items:
+            if getattr(exc,'code',None) in (401,403):
                 raise
     return list(items.values())
 
