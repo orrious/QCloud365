@@ -52,6 +52,25 @@ def proposal(base, edit):
     return [owner,status,*xy]
 
 
+def replay(c, ids, actor, request):
+    # Serialize concurrent retries, including retries of multi-feature commands.
+    for key in sorted(ids):
+        c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 365))', (key,))
+    c.execute("""SELECT actor,request,result FROM qcloud365.receipt
+                 WHERE change_id=ANY(%s::uuid[])""", (ids,))
+    prior = c.fetchall()
+    if prior:
+        if len(prior) != len(ids) or any(a != actor or r != request for a,r,_ in prior):
+            raise ReusedID()
+        return prior[0][2]
+
+
+def record(c, ids, actor, request, result):
+    for key in ids:
+        c.execute('INSERT INTO qcloud365.receipt(change_id,ephemeral_id,actor,request,result) VALUES (%s,%s,%s,%s,%s)',
+                  (key,result['ack'][key],actor,Json(request),Json(result)))
+
+
 def apply(c, edits, client, actor, merge):
     ids = []
     keys = []
@@ -66,17 +85,10 @@ def apply(c, edits, client, actor, merge):
         ids.append(edit['id'])
         keys.append(edit['uid'])
 
-    # Serialize concurrent retries, including retries of multi-feature commands.
-    for key in sorted(ids):
-        c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 365))', (key,))
-    c.execute("""SELECT actor,request,result FROM qcloud365.receipt
-                 WHERE change_id=ANY(%s::uuid[])""", (ids,))
-    prior = c.fetchall()
     request = dict(client=client, edits=edits)
-    if prior:
-        if len(prior) != len(ids) or any(a != actor or r != request for a,r,_ in prior):
-            raise ReusedID()
-        return prior[0][2]
+    prior = replay(c,ids,actor,request)
+    if prior is not None:
+        return prior
 
     # Lock only affected rows, in a consistent order with other commands.
     c.execute('SELECT uid FROM qcloud365.points WHERE uid=ANY(%s) ORDER BY uid FOR UPDATE', (keys,))
@@ -130,9 +142,7 @@ def apply(c, edits, client, actor, merge):
             c.execute("SELECT nextval('qcloud365.change_number')")
         result['ack'][edit['id']] = str(c.fetchone()[0])
         result['revisions'][uid] = rev
-    for key in ids:
-        c.execute('INSERT INTO qcloud365.receipt(change_id,ephemeral_id,actor,request,result) VALUES (%s,%s,%s,%s,%s)',
-                  (key,result['ack'][key],actor,Json(request),Json(result)))
+    record(c,ids,actor,request,result)
     return result
 
 

@@ -24,6 +24,7 @@ jobs:
   compose:
     env:
       COMPOSE_FILE: compose.yaml:compose.plugins.yaml
+      QC365_SCHEMAS: survey_test
     name: Container stack and management API
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -37,6 +38,7 @@ jobs:
       - run: docker compose exec -T app python3 -m unittest discover -s tests -v
       - run: docker compose exec -T app python3 tests/plugin_smoke.py
       - run: docker compose exec -T app python3 tests/sync_smoke.py
+      - run: docker compose exec -T app python3 tests/layer_smoke.py
       - run: curl -fsS http://127.0.0.1:8765/ready
       - if: always()
         run: docker compose down

@@ -1,0 +1,124 @@
+"""Run only against the disposable Compose CI database."""
+import json
+import time
+from uuid import uuid4
+from contextlib import closing
+import psycopg2
+from admin_smoke import call
+
+
+def issue(ids, editable=True):
+    return json.loads(call('/admin/devices',200,dict(action='issue',actor='inspector',
+                                                      editable=editable,layers=ids)))['token']
+
+
+def scan():
+    return json.loads(call('/admin/layers',200,dict(action='scan')))['layers']
+
+
+def change(key, kind, rev, **values):
+    return dict(id=str(uuid4()),uid=key,kind=kind,rev=rev,changes=values)
+
+
+def post(spec, data, token, code=200):
+    return json.loads(call('/v2/layers/'+spec['id']+'/sync',code,dict(client='test',**data),bearer=token))
+
+
+def run(db):
+    with db, db.cursor() as c:
+        c.execute("""
+            CREATE SCHEMA survey_test;
+            CREATE TABLE survey_test.stations (
+                id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                name text NOT NULL, priority integer DEFAULT 0 CHECK(priority>=0),
+                shape geometry(Point,4326) NOT NULL);
+            INSERT INTO survey_test.stations(name,shape) VALUES ('initial',ST_SetSRID(ST_Point(1,2),4326));
+            CREATE TABLE survey_test."Road network" (
+                code text PRIMARY KEY, name text, shape geometry(LineString,3857));
+            CREATE TABLE survey_test.parcels (
+                gid uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, shape geometry(Polygon,4326));
+            CREATE TABLE survey_test.no_key (shape geometry(Point,4326));
+            CREATE TABLE survey_test.secret (id int PRIMARY KEY, shape geometry(Point,4326));
+            ALTER TABLE survey_test.secret ENABLE ROW LEVEL SECURITY;
+            CREATE SCHEMA not_approved;
+            CREATE TABLE not_approved.private (id int PRIMARY KEY, shape geometry(Point,4326));
+        """)
+    call('/admin/layers',401,dict(action='scan'),auth=False)
+    # No scan request or restart. New eligible tables must appear automatically.
+    deadline = time.monotonic()+50
+    while True:
+        layers = json.loads(call('/admin/settings',200))['layers']
+        if len(layers)==3 or time.monotonic()>deadline:
+            break
+        time.sleep(1)
+    assert scan()==layers
+    tables = {s['table']:s for s in layers}
+    assert set(tables)=={'stations','Road network','parcels'}, layers
+    point = tables['stations']
+    editor = issue([s['id'] for s in layers])
+    reader = issue([point['id']], False)
+    assert json.loads(call('/v2/layers',200,bearer=reader))==dict(layers=[point])
+    pull = dict(known={},conflict=0)
+    post(point,pull,issue([]),403)
+    post(point,dict(edits=[change('1','delete',1)]),reader,403)
+    baseline = post(point,pull,reader)['features']
+    assert baseline['1']['rev']==1 and baseline['1']['v']['name']=='initial'
+    with db, db.cursor() as c:
+        c.execute("UPDATE survey_test.stations SET name='SQL' WHERE id=1")
+    with db.cursor() as c:
+        c.execute('DELETE FROM survey_test.stations')
+        db.rollback()
+    independent = change('1','update',1,priority=4)
+    result = post(point,dict(edits=[independent]),editor)
+    assert not result['held'] and result['revisions']['1']==3
+    row = post(point,pull,reader)['features']['1']
+    assert row['v']['name']=='SQL' and row['v']['priority']==4
+    assert post(point,dict(known={'1':3},conflict=0),reader)['features']=={}
+    conflict = dict(edits=[change('1','update',1,name='stale')])
+    held = post(point,conflict,editor)
+    assert held['held'] and post(point,conflict,editor)==held
+    assert len(post(point,pull,reader)['conflicts'])==1
+    assert post(point,dict(edits=[change('1','update',3,priority=-1)]),editor)['held']
+    assert post(point,pull,reader)['features']['1']==row
+    # The second write fails. The first write, its trigger and its generated
+    # key must all be absent from the held command's committed state.
+    pending = change('offline','insert',0,name='transient',shape=dict(type='Point',coordinates=[0,0]))
+    grouped = dict(edits=[pending,change('1','update',3,priority=-2)])
+    failed = post(point,grouped,editor)
+    assert failed['held'] and failed['keys']=={} and post(point,grouped,editor)==failed
+    assert post(point,pull,reader)['features']=={'1':row}
+    assert any(point['id'] in d['layers'] for d in json.loads(call('/admin/settings',200))['devices'])
+    for name,coords,moved in [
+        ('stations',[2,3],[4,5]),
+        ('Road network',[[0,0],[10,20]],[[0,0],[11,21]]),
+        ('parcels',[[[0,0],[2,0],[2,2],[0,0]]],[[[0,0],[4,0],[4,2],[0,0]]])
+    ]:
+        spec = tables[name]
+        temp = str(uuid4())
+        shape = dict(type=spec['shape'],coordinates=coords)
+        edit = change(temp,'insert',0,name='new',shape=shape)
+        insert = dict(edits=[edit])
+        reply = post(spec,insert,editor)
+        assert not reply['held'] and post(spec,insert,editor)==reply, reply
+        key = reply['keys'][temp]
+        assert (key!=temp) == spec['automatic']
+        features = post(spec,pull,editor)['features']
+        assert len(features)==(2 if name=='stations' else 1)
+        assert features[key]['v']['shape']==shape and features[key]['ephemeral_id']==reply['ack'][edit['id']]
+        update = dict(edits=[change(key,'update',1,shape=dict(type=spec['shape'],coordinates=moved))])
+        assert post(spec,update,editor)['revisions'][key]==2
+        assert post(spec,pull,editor)['features'][key]['v']['shape']['coordinates']==moved
+        delete = dict(edits=[change(key,'delete',2)])
+        assert post(spec,delete,editor)==post(spec,delete,editor)
+        assert post(spec,pull,editor)['features'][key]['v'] is None
+        post(spec,dict(edits=[dict(edit,changes={'name':'reused'})]),editor,409)
+    with db, db.cursor() as c:
+        c.execute("SELECT actor FROM qcloud365.feature_history WHERE layer=%s AND uid='1' ORDER BY rev",(point['id'],))
+        assert [a for a, in c.fetchall()]==['qcloud365_app','qcloud365_app','inspector']
+        c.execute("ALTER TABLE survey_test.stations ENABLE ROW LEVEL SECURITY")
+    post(point,pull,editor,403)
+    print('PASS: registered layers, grants, baseline, rollback, direct SQL, conflicts, generated keys, CRUD and retries')
+
+
+with closing(psycopg2.connect('')) as db:
+    run(db)

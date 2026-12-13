@@ -1,4 +1,4 @@
-"""Expiring credentials scoped to the single demonstration dataset."""
+"""Expiring credentials with optional grants to registered layers."""
 import hashlib
 import re
 import secrets
@@ -40,9 +40,11 @@ def digest(token):
 
 
 def devices(c):
-    c.execute("""SELECT id,actor,editable,expires_at FROM qcloud365.device
+    c.execute("""SELECT id,actor,editable,expires_at,ARRAY(
+                     SELECT layer FROM qcloud365.layer_access WHERE device=d.id ORDER BY layer
+                 )::text[] FROM qcloud365.device d
                  WHERE NOT revoked AND expires_at > now() ORDER BY id""")
-    return [dict(id=i, actor=a, editable=e, expires=t.isoformat()) for i,a,e,t in c.fetchall()]
+    return [dict(id=i, actor=a, editable=e, expires=t.isoformat(),layers=ids) for i,a,e,t,ids in c.fetchall()]
 
 
 def manage(c, body):

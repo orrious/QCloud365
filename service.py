@@ -2,6 +2,7 @@
 import access
 import engine
 import journal
+import layers.sync
 import admin
 import integrations
 from transport import Transport
@@ -43,6 +44,7 @@ def install(template, *, reuse=False):
         entries = integrations.load(ROOT / 'extensions')
         access.install(c)
         engine.install(c)
+        layers.install(c)
         integrations.install(c, entries)
         return bool(entries)
 
@@ -189,12 +191,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {})
         except (ValueError, OverflowError) as e:
             return self.send(400, dict(error=str(e)))
+        except psycopg2.errors.InsufficientPrivilege:
+            return self.send(403, {})
+        except psycopg2.DataError:
+            return self.send(400, dict(error='Invalid feature data'))
         except psycopg2.Error:
             traceback.print_exc()
             return self.send(503, dict(error='Database unavailable'))
         self.send(200, data)  # Only acknowledge committed transactions.
 
     def client_request(self, c, device, actor, editable):
+        if self.command == 'GET' and self.path == '/v2/layers':
+            return dict(layers=layers.catalog(c,device))
+        if self.command == 'POST' and self.path.startswith('/v2/layers/') and self.path.endswith('/sync'):
+            size = int(self.headers.get('Content-Length','0'))
+            if not 0 < size <= 65536:
+                raise ValueError('Invalid command size')
+            c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
+            if not c.fetchone()[0]:
+                raise Paused()
+            spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/sync')])
+            return layers.sync.exchange(c,spec,json.loads(self.rfile.read(size)),actor,editable)
         if self.command == 'POST' and self.path in ('/sync','/v2/sync'):
             n = int(self.headers.get('Content-Length','0'))
             if not 0 < n <= 65536 or self.headers.get('X-QCloud365') != 'demo':
@@ -228,6 +245,7 @@ if __name__ == '__main__':
     transport = Transport.environment()
     if install(ROOT / 'seed', reuse=True):
         integrations.start()
+    layers.start()
     with ThreadingHTTPServer(('0.0.0.0',8765), Handler) as server:
         transport.configure(server)
         server.serve_forever()

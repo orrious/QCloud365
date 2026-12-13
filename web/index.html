@@ -45,6 +45,9 @@ td,th{padding:12px 5px;text-align:left;border-bottom:1px solid #edf1f3;overflow-
 </div>
 <section><h2>Device access</h2>
 <p>Each token grants access to this entire demo dataset for 30 days. Use one per person and device.</p>
+<div class="row"><h2>PostGIS layers</h2><button id="rescan">Scan approved schemas</button></div>
+<p>Choose additional layers for the new token. Each selection grants access to the entire layer.</p>
+<div id="layers"></div>
 <form id="issue" class="row">
 <label>Editor or reader ID<input id="actor" required maxlength="80" pattern="[a-zA-Z0-9_@.\-]+"></label>
 <label><input id="editable" type="checkbox"> Allow edits</label>
@@ -72,15 +75,50 @@ async function manage(body){
 }
 el('issue').onsubmit=e=>{
  e.preventDefault()
- manage({action:'issue',actor:el('actor').value,editable:el('editable').checked})
+ manage({action:'issue',layers:Array.from(el('layers').querySelectorAll('input:checked'),x=>x.value),actor:el('actor').value,editable:el('editable').checked})
 }
 el('hide').onclick=()=>{el('secret').value='';el('issued').hidden=true}
+function showLayers(items){
+ const list=el('layers')
+ const expanded=new Set(Array.from(list.querySelectorAll('details[open]'),x=>x.dataset.id))
+ const selected=new Set(Array.from(list.querySelectorAll('input:checked'),x=>x.value))
+ list.textContent=items.length?'':'No eligible tables found. Configure QC365_SCHEMAS in Compose.'
+ for(const item of items){
+  const label=document.createElement('label')
+  const input=document.createElement('input')
+  input.type='checkbox'
+  input.value=item.id
+  input.checked=selected.has(item.id)
+  label.append(input,' '+item.schema+'.'+item.table+' · '+item.shape+' · SRID '+item.srid+' · key '+item.key)
+  const fields=document.createElement('details')
+  const heading=document.createElement('summary')
+  heading.textContent=item.columns.length+' fields'
+  fields.append(heading)
+  fields.open=expanded.has(item.id)
+  fields.dataset.id=item.id
+  for(const field of item.columns){
+   const row=document.createElement('div')
+   row.textContent=[field.name,field.type,field.nullable?'optional':'required',field.default?'default':'',field.writable?'':'read-only'].filter(Boolean).join(' · ')
+   fields.append(row)
+  }
+  list.append(label,fields)
+ }
+}
+el('rescan').onclick=async()=>{
+ try{
+  const res=await fetch('/admin/layers',{method:'POST',headers:{'Content-Type':'application/json','X-QCloud365':'admin'},body:JSON.stringify({action:'scan'})})
+  if(!res.ok)throw Error('Scan failed')
+  showLayers((await res.json()).layers)
+  el('accessMsg').textContent='Schema scan complete'
+ }catch(e){el('accessMsg').textContent=e.message}
+}
 function showDevices(devices){
  el('devices').replaceChildren()
  for(const d of devices){
   const row=document.createElement('p')
   row.className='row'
   row.textContent='#'+d.id+' · '+d.actor+' · '+(d.editable?'Editor':'Reader')+' · expires '+new Date(d.expires).toLocaleDateString()
+  if(d.layers.length)row.append(' · '+d.layers.length+' additional layer(s)')
   const btn=document.createElement('button')
   btn.textContent='Revoke'
   btn.onclick=()=>{if(confirm('Revoke device #'+d.id+' for '+d.actor+'?'))manage({action:'revoke',id:d.id})}
@@ -162,6 +200,7 @@ async function load(save=false){
   div.textContent='Point '+id+' · '+fields.join(', ')+' · '+client
   el('issues').append(div)
  }
+ showLayers(data.layers)
  showDevices(data.devices)
  showPlugins(data.plugins)
  el('updated').textContent='Updated '+new Date().toLocaleTimeString()

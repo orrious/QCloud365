@@ -4,6 +4,10 @@
 
 [Sync v2 and upgrade instructions](SYNC.md) · [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
 
+## Registered PostGIS layers
+
+[Configure automatic discovery and synchronize additional layers](layers/README.md). Registration and layer-scoped editing are available through the management dashboard and REST API. The packaged GIS clients still use the original demonstration project.
+
 ## Service plugins
 
 [Install the GeoJSON example or build a new plugin](extensions/README.md). Each worker runs in a separate container. Use **Service plugins** in the management dashboard to enable an entry point, run it and download its latest result. The base stack ships with no workers enabled.

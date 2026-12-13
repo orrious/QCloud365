@@ -21,6 +21,7 @@ services:
         condition: service_healthy
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8765}
+      QC365_SCHEMAS: ${QC365_SCHEMAS:-}
       PGHOST: db
       PGUSER: qcloud365_app
       PGDATABASE: qcloud365

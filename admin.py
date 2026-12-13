@@ -1,6 +1,7 @@
 """Local administration for a single demo project."""
 import access
 import integrations
+import layers
 import base64
 import hmac
 import json
@@ -41,7 +42,7 @@ def dashboard(cursor):
     conflicts = cursor.fetchall()
     cursor.execute('SELECT count(*) FROM qcloud365.conflicts')
     return dict(name=name,enabled=enabled,points=points,revisions=revisions,history=history,
-                conflicts=conflicts,total=cursor.fetchone()[0], plugins=integrations.catalog(cursor), devices=access.devices(cursor))
+                conflicts=conflicts,total=cursor.fetchone()[0], plugins=integrations.catalog(cursor), devices=access.devices(cursor), layers=layers.catalog(cursor))
 
 
 def handle(handler, cursor):
@@ -49,7 +50,7 @@ def handle(handler, cursor):
         return PAGE.read_text()
     if handler.command == 'GET' and handler.path.startswith('/admin/plugins/'):
         return integrations.result(cursor, handler.path.removeprefix('/admin/plugins/'))
-    if handler.path not in ('/admin/settings', '/admin/plugins', '/admin/devices'):
+    if handler.path not in ('/admin/settings', '/admin/plugins', '/admin/devices', '/admin/layers'):
         raise ValueError('Unknown route')
     if handler.command == 'POST':
         size = int(handler.headers.get('Content-Length','0'))
@@ -58,7 +59,15 @@ def handle(handler, cursor):
             raise ValueError('Invalid settings request')
         payload = json.loads(handler.rfile.read(size))
         if handler.path == '/admin/devices':
-            return access.manage(cursor, payload)
+            result = access.manage(cursor, payload)
+            if 'token' in result:
+                layers.grant(cursor,result['id'],payload.get('layers',[]))
+            return result
+        if handler.path == '/admin/layers':
+            if payload != {'action':'scan'}:
+                raise ValueError('Expected a schema scan')
+            layers.register(cursor)
+            return dict(layers=layers.catalog(cursor))
         if handler.path == '/admin/plugins':
             return dict(plugins=integrations.control(cursor, payload))
         update(cursor, payload)

@@ -6,6 +6,7 @@
 !journal.py
 !schema.sql
 !package.py
+!layers/
 !integrations/
 !web/
 !seed/
