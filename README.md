@@ -2,7 +2,7 @@
 
 **The tested workflow runs on stock QField 4.4.1 for Linux.** QGIS 3.40.6 gets a Browser provider. QField gets an app plugin that adds a project picker to the welcome screen using the existing `welcomeActionsContainer`. This depends on a named UI component in QField. Future versions may change it.
 
-[Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
+[Sync v2 and upgrade instructions](SYNC.md) · [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
 
 ## Service plugins
 
@@ -33,9 +33,9 @@ Open [QCloud365 management](http://127.0.0.1:8765/) and sign in as **admin** usi
 
 Use **Device access** in the dashboard to issue one token per person and device. Enter a short unique ID for the actor, select **Allow edits** for editors and store the token securely when it appears. Readers may pull updates. The service rejects their edits. A token expires after 30 days and can be revoked immediately. The dashboard never retrieves its plaintext again. The plugins hold the token in memory for the current session. Re-enter it after a restart to resume synchronization.
 
-Use the current ZIPs from the dashboard, including when upgrading an existing deployment. Earlier plugins cannot authenticate. Back up your database and local working copies before upgrading. The service adds credential tables and a nullable conflict actor column on startup. Existing history and conflicts remain in place.
+Use the current ZIPs from the dashboard, including when upgrading an existing deployment. Earlier plugins cannot authenticate. Back up your database and local working copies before upgrading. New QField working copies include the change journal. Finish syncing and back up older copies before switching to a fresh profile and downloading again. Existing history and conflicts remain in place.
 
-1. **QGIS** — Install `QCloud365-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable QCloud365. Choose Plugins → QCloud365 → Sign in and paste the token. Refresh and expand QCloud365 in Browser and open QCloud365 demo. The demo automatically commits completed edit commands on its own working layer. Exit edit mode to receive incoming changes.
+1. **QGIS** — Install `QCloud365-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable QCloud365. Choose Plugins → QCloud365 → Sign in and paste the token. Refresh and expand QCloud365 in Browser and open QCloud365 demo. Completed commands enter the local queue immediately. QGIS controls when the working layer is saved. Exit edit mode to receive incoming changes.
 2. **QField** — Install `QCloud365-QField.zip` as an app plugin in Settings → Plugins, then enable it. Choose QCloud365 projects on the welcome screen, enter the token and open the demo. On subsequent launches use the cached copy. The **365** button shows status and lets you sign in again. Close forms and return to browse mode to receive incoming changes.
 3. **Edit** — Change the owner or status of either existing point, or move it. Keep both attributes populated. The two applications maintain separate local working copies. No desktop export or manual transfer is needed.
 4. **Offline test** — Run `docker compose stop app`. Change the owner of the left point in QField and save the form. Move the right point. Close QField. In `docker compose exec db psql -U qcloud365_app -d qcloud365`, execute the following SQL.
@@ -55,16 +55,16 @@ SELECT uid, base_rev, server_rev, fields, proposal FROM qcloud365.conflicts;
 ## How the prototype works
 
 - **Project discovery** uses GET /projects and GET /QCloud365.zip. PostgreSQL holds a static starter package with two points at revision 1. Each client opens the local copy and catches up from history. The table qcloud365.points is authoritative for live features.
-- **Capture** uses a PostgreSQL trigger in the same transaction as every insert, update or delete, including direct SQL. An offline device retains its latest local feature values in GeoPackage. QField stores the base revision per point in Qt Quick LocalStorage (SQLite). QGIS uses a JSON checkpoint.
-- **Exchange** uses POST /sync after edits and every 900 ms while active. Each client sends two slots containing the base revision and current value. A value is [owner, status, longitude, latitude] or null for deletion. The service reads the original from history, merges independent changes and records incompatible proposals. Clients recheck local values before applying a reply. QField uses QfLayerUtils and QfFeatureModel. QGIS uses PyQGIS.
-- **Scope** covers two fixed point IDs, edits and deletions. Do not add features, filter the source, change IDs or replace files. Missing rows represent deletions. The exchange uses full snapshots and a table lock, and can coalesce offline edits. It does not implement a durable per-operation queue, exactly-once replay, live project edits, conflict resolution UI, WebSockets, production authorization or the planned load targets. Network failures and rejected requests share one status. Client names are diagnostic labels.
+- **Capture** uses a PostgreSQL trigger in the same transaction as every insert, update or delete, including direct SQL. An offline device retains its latest local feature values in GeoPackage. QField stores the base revision per point in Qt Quick LocalStorage (SQLite). QGIS uses a SQLite queue. Both clients store local UUIDs and server-issued IDs.
+- **Exchange** uses [incremental sync](SYNC.md) for changes, explicit deletes, server receipts and revision-based pulls. Retries of a committed command return its original IDs. Independent fields merge, and conflicts are recorded for review.
+- **Scope** covers edits and deletions of two existing points. New features, live project changes, conflict resolution UI, WebSockets, production authorization and the planned load targets remain open.
 - **Next test** uses an actual mobile device and native editing gestures. Validate app suspension, incoming edits while a form is open, and recovery after force-close. Android and iOS packaging, plugin availability and device network policies remain unverified.
 
 ## Future CAD interoperability
 
 Decision 42 keeps bidirectional CAD synchronization in scope for later. Existing SQL writers can use tracked PostGIS tables. A future adapter can also submit edits through the service without a QGIS project or GeoPackage. Keep entity conversion and drawing state in the adapter. Keep authorization, revisions, merge rules and conflict history in the service and database.
 
-The demo only supports two fixed points. Its full-snapshot deletion convention and XY coordinate array must stay specific to that fixture. For a drawing subset, use explicit deletions, preserve unedited attributes and unsupported geometry, and map stable drawing and entity IDs to source features. Direct SQL tracking captures committed writes. Detecting stale edits before a write requires the adapter to provide the original revision or enforce an equivalent database check.
+The demo only supports two fixed points. Its XY coordinate array is specific to the fixture. For a drawing subset, use explicit deletions, preserve unedited attributes and unsupported geometry, and map stable drawing and entity IDs to source features. Direct SQL tracking captures committed writes. Detecting stale edits before a write requires the adapter to provide the original revision or enforce an equivalent database check.
 
 The Ubuntu replay temporarily supplies a third label to the Python sync function, tests an independent SQL change and rolls back. The HTTP demo still accepts only its two original labels. This checks the shared path, without implementing a CAD client or assuming a particular drawing format.
 

@@ -39,7 +39,10 @@ def augment(package):
                             BEGIN
                             INSERT INTO qc365_events(geom,uid,owner,status,kind,changeid)
                             VALUES ({ref}.geom,{ref}.uid,{ref}.owner,{ref}.status,
-                                    '{action.lower()}',lower(hex(randomblob(16))));
+                                    '{action.lower()}',lower(hex(randomblob(4)) || '-' ||
+                                    hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) ||
+                                    '-' || substr('89ab', (random() & 3)+1,1) ||
+                                    substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6))));
                             END""")
                     data = db.serialize()
                 finally:

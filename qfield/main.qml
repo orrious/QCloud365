@@ -146,9 +146,9 @@ Item {
             seen:{"1":["Alex","Open",1,1],"2":["Alex","Open",2,1]},
             conflict:0, issues:[], applying:null})
     }
-    function checkpoint(s, receipt) {
+    function checkpoint(s, receipts) {
         db.transaction(function(tx) {
-            if (receipt) tx.executeSql("INSERT INTO receipts VALUES(?,?,?,?)",
+            for (const receipt of receipts) tx.executeSql("INSERT INTO receipts VALUES(?,?,?,?)",
                 [receipt.id,receipt.ephemeral,receipt.rev,receipt.held ? 1 : 0])
             tx.executeSql("INSERT OR REPLACE INTO checkpoint VALUES(?,?)",["sync2:"+path,JSON.stringify(s)])
         })
@@ -158,73 +158,100 @@ Item {
         db.readTransaction(tx => { count = tx.executeSql("SELECT count(*) AS n FROM receipts").rows.item(0).n })
         return count
     }
-    function nextEvent(s) {
+    // OGR may write geometry and attributes separately in one native commit.
+    // Persist only boundaries we observed, never group by time or proximity.
+    property int boundary: -1
+    function journalEnd() {
+        const journal = qgisProject.mapLayer("qc365_events")
+        if (!journal) return -1
+        const it = QfLayerUtils.createFeatureIterator(journal)
+        let last = 0
+        try {
+            while (it.hasNext()) last = Math.max(last,Number(it.next().id))
+        } finally { it.close() }
+        return last
+    }
+    function finishBoundary() {
+        if (boundary < 0) return
+        const end = journalEnd()
+        if (end > boundary) {
+            write("boundary:"+path+":"+boundary,end)
+            boundary = end
+        }
+        soon.restart()
+    }
+    function nextEvents(s) {
         const journal = qgisProject.mapLayer("qc365_events")
         if (!journal) throw Error("Older cache · preserve edits and upgrade the working copy")
+        const limit = read("boundary:"+path+":"+s.seq,s.seq+1)
         const it = QfLayerUtils.createFeatureIterator(journal)
-        let event = null
+        const events = {}
         try {
             while (it.hasNext()) {
                 const f = it.next()
                 const seq = Number(f.id)
-                if (seq <= s.seq || (event && seq >= event.seq)) continue
-                const hex = String(f.attribute("changeid"))
-                const id = hex.slice(0,8)+"-"+hex.slice(8,12)+"-"+hex.slice(12,16)+"-"+hex.slice(16,20)+"-"+hex.slice(20)
-                const kind = String(f.attribute("kind"))
+                if (seq <= s.seq || seq > limit) continue
                 const uid = String(f.attribute("uid"))
+                if (uid !== "1" && uid !== "2") throw Error("Unsupported point ID")
+                if (events[uid] && events[uid].seq > seq) continue
+                const id = String(f.attribute("changeid"))
+                const kind = String(f.attribute("kind"))
                 const xy = f.geometry.asWkt(17).match(/[-+0-9.eE]+/g)
                 const value = kind === "delete" ? null :
                     [f.attribute("owner"),f.attribute("status"),Number(xy[0]),Number(xy[1])]
-                event = {id:id,seq:seq,uid:uid,value:value}
+                events[uid] = {id:id,seq:seq,uid:uid,value:value}
             }
         } finally { it.close() }
-        return event
+        return Object.keys(events).sort().map(k => events[k])
     }
     function prepare(s) {
         for (;;) {
-            const e = nextEvent(s)
-            if (!e) break
-            const k = e.uid
-            const prior = s.seen[k]
-            if (s.applying && s.applying.uid === k && JSON.stringify(s.applying.v) === JSON.stringify(e.value)) {
-                // Incoming edits also fire GeoPackage triggers. Consume the exact echo.
-                s.rev[k] = s.applying.rev
-                delete s.refresh[k]
-                s.applying = null
-            } else if (JSON.stringify(prior) !== JSON.stringify(e.value)) {
-                if (!prior) throw Error("New features are outside this demo")
-                const patch = {}
+            const events = nextEvents(s)
+            if (!events.length) break
+            const edits = []
+            for (const e of events) {
+                const k = e.uid
+                const prior = s.seen[k]
                 const v = e.value
-                if (v) {
-                    if (v[0] !== prior[0]) patch.owner = v[0]
-                    if (v[1] !== prior[1]) patch.status = v[1]
-                    if (v[2] !== prior[2] || v[3] !== prior[3]) patch.geometry = v.slice(2)
+                if (s.applying && s.applying.uid === k && JSON.stringify(s.applying.v) === JSON.stringify(v)) {
+                    s.rev[k] = s.applying.rev
+                    delete s.refresh[k]
+                    s.applying = null
+                } else if (JSON.stringify(prior) !== JSON.stringify(v)) {
+                    if (!prior) throw Error("New features are outside this demo")
+                    const patch = {}
+                    if (v) {
+                        if (v[0] !== prior[0]) patch.owner = v[0]
+                        if (v[1] !== prior[1]) patch.status = v[1]
+                        if (v[2] !== prior[2] || v[3] !== prior[3]) patch.geometry = v.slice(2)
+                    }
+                    edits.push({uid:k,id:e.id,rev:s.rev[k],kind:v ? "update" : "delete",changes:patch})
                 }
-                return {event:e,body:{client:"QField",edits:[{uid:k,id:e.id,rev:s.rev[k],
-                        kind:v ? "update" : "delete",changes:patch}]}}
+                s.seq = Math.max(s.seq,e.seq)
+                s.seen[k] = v
             }
-            s.seq = e.seq
-            s.seen[k] = e.value
-            checkpoint(s,null)
+            if (edits.length) return {body:{client:"QField",edits:edits}}
+            checkpoint(s,[])
         }
         const known = Object.assign({},s.rev)
         for (const k in s.refresh) known[k] = 0
         return {body:{client:"QField",known:known,conflict:s.conflict}}
     }
     function receive(s, sent, reply) {
-        if (sent.event) {
-            const e = sent.event
-            const number = reply.ack[e.id]
-            if (typeof number !== "string" || !/^[0-9]+$/.test(number)) throw Error("Unexpected QC365 receipt")
-            if (!reply.held) s.rev[e.uid] = reply.revisions[e.uid]
-            s.refresh[e.uid] = true
-            s.seq = e.seq
-            s.seen[e.uid] = e.value
-            checkpoint(s,{id:e.id,ephemeral:number,rev:reply.revisions[e.uid],held:reply.held})
+        if (sent.body.edits) {
+            const receipts = []
+            for (const e of sent.body.edits) {
+                const number = reply.ack[e.id]
+                if (typeof number !== "string" || !/^[0-9]+$/.test(number)) throw Error("Unexpected QC365 receipt")
+                if (!reply.held) s.rev[e.uid] = reply.revisions[e.uid]
+                s.refresh[e.uid] = true
+                receipts.push({id:e.id,ephemeral:number,rev:reply.revisions[e.uid],held:reply.held})
+            }
+            checkpoint(s,receipts)
             soon.restart()
             return
         }
-        if (nextEvent(s)) { soon.restart(); return }
+        if (nextEvents(s).length) { soon.restart(); return }
         const rows = snapshot()
         for (const k in reply.points) {
             const row = reply.points[k]
@@ -232,7 +259,7 @@ Item {
             if (JSON.stringify(current) !== JSON.stringify(row.v)) {
                 if (blocked()) { report("Return to browse mode to receive changes"); return }
                 s.applying = {uid:k,v:row.v,rev:row.rev}
-                checkpoint(s,null)
+                checkpoint(s,[])
                 apply(k,rows[k],row.v)
                 // Wait for the journal before advancing the revision.
                 soon.restart()
@@ -246,7 +273,7 @@ Item {
             s.conflict = issue.id
             s.issues.push("Point "+issue.uid+" · "+issue.fields.join(", "))
         }
-        checkpoint(s,null)
+        checkpoint(s,[])
         issues = s.issues.join("\n")
         report(issues ? "Conflict recorded" : "Synced")
     }
@@ -278,8 +305,9 @@ Item {
     Timer { interval: 900; running: !!root.pointsLayer; repeat: true; onTriggered: root.tick() }
     Connections {
         target: root.pointsLayer
-        function onEditingStarted() { root.editing = true }
-        function onEditingStopped() { root.editing = false; soon.restart() }
+        function onEditingStarted() { root.editing = true; root.boundary = root.journalEnd() }
+        function onAfterCommitChanges() { root.finishBoundary() }
+        function onEditingStopped() { root.finishBoundary(); root.boundary = -1; root.editing = false; soon.restart() }
     }
     Connections {
         target: iface
