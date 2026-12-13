@@ -67,6 +67,10 @@ class Projects(QgsDataCollectionItem):
             items.append(QgsErrorItem(self,str(exc),'qcloud365:/demo-error'))
         try:
             self.source.groups = [g for g in self.source.groups if not sip.isdeleted(g)]
+            for meta in registered.project_choices(self.source.cache,self.source.credential,fetch):
+                group = registered.SharedProject(self,self.source,meta,fetch)
+                self.source.groups.append(group)
+                items.append(group)
             for spec in registered.choices(self.source.cache,self.source.credential,fetch):
                 path = registered.registry(self.source.cache)/spec['id']/registered.project_name(spec)
                 if path.exists():
@@ -153,6 +157,8 @@ class QCloud365:
         self.generation = 0
         self.bound = None
         self.spec = None
+        self.sessions = []
+        self.member = None
 
     def sign_in(self):
         value, ok = QInputDialog.getText(self.iface.mainWindow(), 'QCloud365',
@@ -211,6 +217,10 @@ class QCloud365:
 
     def layer(self):
         p = QgsProject.instance()
+        if self.member:
+            if p.fileName()==self.member and p.mapLayer(self.spec['mapId']) is self.bound:
+                return self.bound
+            return None
         if self.spec:
             item = registered.active(self.cache,p)
             return item[1] if item and item[0]==self.spec else None
@@ -227,7 +237,7 @@ class QCloud365:
             return
         layer = self.bound
         if self.spec['automatic']:
-            layer.changeAttributeValue(fid,layer.fields().indexOf('qc_key'),str(uuid.uuid4()))
+            layer.changeAttributeValue(fid,layer.fields().indexOf(self.spec.get('localKey','qc_key')),str(uuid.uuid4()))
         self.schedule()
 
     def signals(self):
@@ -240,6 +250,12 @@ class QCloud365:
                 (layer.geometryChanged,self.schedule)]
 
     def disconnect(self):
+        for child in self.sessions:
+            child.generation += 1
+            child.disconnect()
+            if child.reply is not None:
+                child.reply.abort()
+        self.sessions.clear()
         if self.bound is not None:
             try:
                 for signal,slot in self.signals():
@@ -251,9 +267,27 @@ class QCloud365:
     def attach(self, *_):
         self.generation += 1
         self.disconnect()
-        active = registered.active(self.cache,QgsProject.instance())
+        project = QgsProject.instance()
+        try:
+            members = registered.members(self.cache,project)
+            if members:
+                self.spec = None
+                for item in members:
+                    child = QCloud365(self.iface)
+                    child.provider = self.provider
+                    child.member = project.fileName()
+                    self.sessions.append(child)
+                    child.bind(item)
+                return
+        except Exception as error:
+            self.disconnect()
+            self.report(str(error))
+            return
+        self.bind(registered.active(self.cache,project))
+
+    def bind(self,active):
         self.spec = active[0] if active else None
-        self.bound = self.layer()
+        self.bound = active[1] if active else self.layer()
         if self.bound is not None:
             self.outbox = registered.LayerOutbox(active[2],self.spec,self.bound) if active else Outbox(self.cache)
             self.applying = False
@@ -265,7 +299,7 @@ class QCloud365:
 
     def observe(self):
         self.seen = self.scan(self.bound)
-        self.fids = {f.id():str(f['qc_key' if self.spec else 'uid']) for f in self.bound.getFeatures()}
+        self.fids = {f.id():str(f[self.spec.get('localKey','qc_key') if self.spec else 'uid']) for f in self.bound.getFeatures()}
         self.removed.clear()
 
     def deleted(self, fid):
@@ -300,6 +334,10 @@ class QCloud365:
                 print('QCloud365', message, flush=True)
 
     def tick(self):
+        if self.sessions:
+            for child in self.sessions:
+                child.tick()
+            return
         if not self.provider.credential:
             return
         layer = self.layer()

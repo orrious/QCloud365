@@ -22,6 +22,8 @@ services:
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8765}
       QC365_SCHEMAS: ${QC365_SCHEMAS:-}
+      QC365_PROJECT_SCHEMAS: ${QC365_PROJECT_SCHEMAS:-}
+      QC365_PROJECT_HOSTS: ${QC365_PROJECT_HOSTS:-}
       PGHOST: db
       PGUSER: qcloud365_app
       PGDATABASE: qcloud365

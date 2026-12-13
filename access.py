@@ -30,6 +30,7 @@ def install(c):
             expires_at timestamptz NOT NULL
         );
         ALTER TABLE qcloud365.download ADD COLUMN IF NOT EXISTS layer_id uuid;
+        ALTER TABLE qcloud365.download ADD COLUMN IF NOT EXISTS project_ref text;
         ALTER TABLE qcloud365.conflicts ADD COLUMN IF NOT EXISTS actor text;
     """)
 
@@ -81,25 +82,25 @@ def authenticate(c, headers):
     return row
 
 
-def ticket(c, device, layer=None):
+def ticket(c, device, layer=None, project=None):
     # QField importUrl accepts a URL without custom authorization headers.
     token = secrets.token_urlsafe(32)
     c.execute('DELETE FROM qcloud365.download WHERE expires_at<=now()')
-    c.execute("""INSERT INTO qcloud365.download(digest,device,expires_at,layer_id) VALUES (%s,%s,now()+interval '60 seconds',%s)""",
-              (digest(token), device,layer))
-    name = 'QC-'+layer if layer else 'QCloud365'
+    c.execute("""INSERT INTO qcloud365.download(digest,device,expires_at,layer_id,project_ref) VALUES (%s,%s,now()+interval '60 seconds',%s,%s)""",
+              (digest(token), device,layer,project))
+    name = 'QP-'+project.replace('/','-') if project else 'QC-'+layer if layer else 'QCloud365'
     return dict(path='/download/' + token + '/' + name + '.zip')
 
 
 def redeem(c, path):
-    match = re.fullmatch('/download/([A-Za-z0-9_-]{43})/(QCloud365|QC-[a-f0-9-]{36})[.]zip', path)
+    match = re.fullmatch('/download/([A-Za-z0-9_-]{43})/(QCloud365|QP-[a-f0-9-]{36}-[a-f0-9]{24}|QC-[a-f0-9-]{36})[.]zip', path)
     if not match:
         raise Unauthorized()
     c.execute("""DELETE FROM qcloud365.download
-                 WHERE digest=%s AND expires_at>clock_timestamp() RETURNING device,layer_id""",
+                 WHERE digest=%s AND expires_at>clock_timestamp() RETURNING device,layer_id,project_ref""",
               (digest(match[1]),))
     row = c.fetchone()
-    if row and match[2] == ('QC-'+row[1] if row[1] else 'QCloud365'):
+    if row and match[2] == ('QP-'+row[2].replace('/','-') if row[2] else 'QC-'+row[1] if row[1] else 'QCloud365'):
         c.execute("""SELECT id FROM qcloud365.device WHERE id=%s AND NOT revoked
                      AND expires_at>clock_timestamp() FOR SHARE""", (row[0],))
         if c.fetchone():

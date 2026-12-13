@@ -78,6 +78,7 @@ def field(home, actions, expected, launch=False):
                         +key+'uuid=qcloud365\n'+key+'userEnabled=true\n'+key+'permissionGranted=true\n')
     with ZipFile(io.BytesIO(archive('QCloud365-QField.zip', Transport.environment().origin))) as z:
         source = z.read('qcloud365/main.qml').decode().rstrip()[:-1]
+        (folder/'LayerSync.qml').write_bytes(z.read('qcloud365/LayerSync.qml'))
     source = source.replace('property string credential: ""', 'property string credential: "' + os.environ['FIELD_TOKEN'] + '"')
     # Wait for a state transition, never advance merely because time elapsed.
     source += """
@@ -165,17 +166,17 @@ def run(home):
         field(home, [
             ('root.actions && root.actions.count >= 4', 'welcome.clicked()'),
             ('picker.visible && root.projects.length === 1', 'openButton.clicked()'),
-            ('root.pointsLayer && root.status === "Synced"', '''const r=root.snapshot()["1"]
+            ('root.pointsLayer && root.status === "Synced"', '''const r=primary.snapshot()["1"]
                       console.log("CHECK office", JSON.stringify(r.v))
-                      root.apply("1", r, ["Robin",r.v[1],1.25,1.15])'''),
-            ('root.state().rev["1"] === 3 && root.receiptCount() === 1', 'console.log("CHECK rev",root.state().rev["1"])')
+                      primary.apply("1", r, ["Robin",r.v[1],1.25,1.15])'''),
+            ('primary.state().rev["1"] === 3 && primary.receiptCount() === 1', 'console.log("CHECK rev",primary.state().rev["1"])')
         ], ['CHECK office ["Alex","Reviewed",1,1]', 'CHECK rev 3'])
         assert "'Robin', 'Reviewed', 1.25, 1.15" in desktop(home,'-')
     field(home, [
-        ('root.pointsLayer && root.status.startsWith("Offline")', '''const rows=root.snapshot()
-                  root.apply("1",rows["1"],["Sam","Reviewed",1.25,1.15])
-                  root.apply("2",rows["2"],["Alex","Open",2.25,1])'''),
-        ('root.snapshot()["1"].v[0] === "Sam" && root.snapshot()["2"].v[2] === 2.25', 'console.log("CHECK offline",root.status)')
+        ('root.pointsLayer && root.status.startsWith("Offline")', '''const rows=primary.snapshot()
+                  primary.apply("1",rows["1"],["Sam","Reviewed",1.25,1.15])
+                  primary.apply("2",rows["2"],["Alex","Open",2.25,1])'''),
+        ('primary.snapshot()["1"].v[0] === "Sam" && primary.snapshot()["2"].v[2] === 2.25', 'console.log("CHECK offline",root.status)')
     ], ['CHECK offline Offline'], True)
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
         c.execute("UPDATE qcloud365.points SET status='Closed' WHERE uid='1'")
@@ -184,12 +185,12 @@ def run(home):
         with closing(psycopg2.connect('')) as db, db.cursor() as c:
             c.execute("SELECT change_id,ephemeral_id FROM qcloud365.receipt WHERE actor='field'")
             first_pair, = c.fetchall()
-        field(home,[('root.pointsLayer && root.issues.length > 0','''const rows=root.snapshot()
+        field(home,[('root.pointsLayer && root.issues.length > 0','''const rows=primary.snapshot()
               root.db.readTransaction(function(tx) {
                   const r = tx.executeSql("SELECT local_id,ephemeral_id FROM receipts").rows
                   for (let i=0;i<r.length;i++) console.log("CHECK pair",r.item(i).local_id,r.item(i).ephemeral_id)
               })
-              console.log("CHECK receipts",root.receiptCount()); console.log("CHECK merged", JSON.stringify(rows["1"].v),rows["2"]===null,root.issues)''')],
+              console.log("CHECK receipts",primary.receiptCount()); console.log("CHECK merged", JSON.stringify(rows["1"].v),rows["2"]===null,root.issues)''')],
               ['CHECK pair %s %s' % first_pair, 'CHECK receipts 3', 'CHECK merged ["Sam","Closed",1.25,1.15] true Point 2 · deletion'],True)
         text = desktop(home,'-')
         assert "'Sam', 'Closed', 1.25, 1.15" in text and "'2': None" in text
@@ -225,10 +226,10 @@ def run(home):
         field(home,[
             ('root.actions && root.actions.count >= 4','welcome.clicked()'),
             ('root.layerChoices.length===1','root.openLayer(root.layerChoices[0])'),
-            ('root.layerSpec && root.status==="Synced"', '''const row=root.snapshot()["17"]
+            ('root.layerSpec && root.status==="Synced"', '''const row=primary.snapshot()["17"]
                 console.log("CHECK registered",row.v.name,JSON.stringify(row.v.path))
-                root.apply("17",row,{name:"Field",path:{type:"LineString",coordinates:[[1,2],[5,8]]}})'''),
-            ('root.layerSpec && root.state().rev["17"]===3','console.log("CHECK registered push")')
+                primary.apply("17",row,{name:"Field",path:{type:"LineString",coordinates:[[1,2],[5,8]]}})'''),
+            ('root.layerSpec && primary.state().rev["17"]===3','console.log("CHECK registered push")')
         ], ['CHECK registered Office','CHECK registered push'])
         desktop(home,'registered-read')
     with closing(psycopg2.connect('')) as db,db.cursor() as c:
@@ -237,9 +238,9 @@ def run(home):
     field(home,[
         ('root.actions && root.actions.count>=4 && root.layerChoices.length===1',
             'root.openLayer(root.layerChoices[0])'),
-        ('root.layerSpec && root.status.startsWith("Offline")', '''const r=root.snapshot()["17"]
-            root.apply("17",r,{name:"Survey",path:r.v.path})'''),
-        ('root.layerSpec && root.snapshot()["17"].v.name==="Survey" && root.journalEnd()>root.state().seq',
+        ('root.layerSpec && root.status.startsWith("Offline")', '''const r=primary.snapshot()["17"]
+            primary.apply("17",r,{name:"Survey",path:r.v.path})'''),
+        ('root.layerSpec && primary.snapshot()["17"].v.name==="Survey" && primary.journalEnd()>primary.state().seq',
             'console.log("CHECK registered offline")')
     ],['CHECK registered offline'])
     with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
@@ -248,8 +249,8 @@ def run(home):
         field(home,[
             ('root.actions && root.actions.count>=4 && root.layerChoices.length===1',
                 'root.openLayer(root.layerChoices[0])'),
-            ('root.layerSpec && root.state().rev["17"]===5 && root.snapshot()["17"].v.path.coordinates[1][0]===9',
-                'console.log("CHECK reconnect", root.snapshot()["17"].v.name)')
+            ('root.layerSpec && primary.state().rev["17"]===5 && primary.snapshot()["17"].v.path.coordinates[1][0]===9',
+                'console.log("CHECK reconnect", primary.snapshot()["17"].v.name)')
         ],['CHECK reconnect Survey'])
     with closing(psycopg2.connect('')) as db,db.cursor() as c:
         c.execute("SELECT name,ST_AsText(path) FROM client_test.trails")
@@ -259,9 +260,9 @@ def run(home):
         field(home,[
             ('root.actions && root.actions.count>=4 && root.layerChoices.length===1',
                 'root.openLayer(root.layerChoices[0])'),
-            ('root.layerSpec && root.state().rev["1"]===1 && root.snapshot()["1"]',
-                'const r=root.snapshot()["1"]; console.log("CHECK added",r.v.name); root.apply("1",r,null)'),
-            ('root.layerSpec && root.state().rev["1"]===2 && !root.snapshot()["1"]',
+            ('root.layerSpec && primary.state().rev["1"]===1 && primary.snapshot()["1"]',
+                'const r=primary.snapshot()["1"]; console.log("CHECK added",r.v.name); primary.apply("1",r,null)'),
+            ('root.layerSpec && primary.state().rev["1"]===2 && !primary.snapshot()["1"]',
                 'console.log("CHECK deleted")')
         ],['CHECK added Added','CHECK deleted'])
         desktop(home,'registered-deleted')
@@ -272,6 +273,39 @@ def run(home):
     assert LoseFirstReceipt.recovered == {'office','field'}
     print('PASS: Both clients retried the original local UUID and recovered identical QC365 IDs.')
     print('PASS: Both clients, offline restart, direct SQL, merge and move/delete conflict.')
+    os.environ['QC365_PROJECT_SCHEMAS'] = 'client_projects'
+    os.environ['QC365_PROJECT_HOSTS'] = os.environ['PGHOST']
+    with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
+        c.execute("""CREATE SCHEMA client_projects;
+            CREATE TABLE client_test.stops(id integer PRIMARY KEY, name text,
+                trail integer REFERENCES client_test.trails(code), geom geometry(Point,3857));
+            INSERT INTO client_test.stops VALUES (5,'Start',17,ST_SetSRID(ST_Point(1,2),3857));""")
+        layers.register(c)
+        stop, = [s for s in layers.catalog(c) if s['table']=='stops']
+        c.execute("SELECT id FROM qcloud365.device WHERE actor IN ('office','field')")
+        for device, in c.fetchall():
+            layers.grant(c,device,[stop['id']])
+    with service():
+        for action in ('publish','verify'):
+            subprocess.run([sys.executable,ROOT/'tests/project_qgis.py',action],check=True,timeout=35,
+                env=dict(os.environ,TEST_PLUGIN=str(home/'qgis'),HOME=str(home),QT_QPA_PLATFORM='offscreen'))
+        field(home,[
+            ('root.actions && root.actions.count>=4','welcome.clicked()'),
+            ('root.shared.length===1','root.openProject(root.shared[0])'),
+            ('root.workers.length===1 && root.status==="Synced"', '''
+                for (const worker of [primary,root.workers[0]]) {
+                    const key = worker.layerSpec.table==="trails" ? "17":"5"
+                    const row = worker.snapshot()[key]
+                    console.log("CHECK project",row.v.name)
+                    worker.apply(key,row,Object.assign({},row.v,{name:"Field "+worker.layerSpec.table}))
+                }'''),
+            ('root.workers.length===1 && [primary,root.workers[0]].every(w=>!w.nextEvents(w.state()).length)',
+                'console.log("CHECK two queues")')
+        ],['CHECK project Office trails','CHECK project Office stops','CHECK two queues'])
+    with closing(psycopg2.connect('')) as db,db.cursor() as c:
+        c.execute('SELECT trails.name,stops.name FROM client_test.trails JOIN client_test.stops ON code=trail')
+        assert c.fetchall()==[('Field trails','Field stops')]
+    print('PASS: PostgreSQL project, styles, form widgets, relation, settings and both queues.')
 
 
 if __name__=='__main__':

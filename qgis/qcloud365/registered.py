@@ -92,9 +92,9 @@ def scan(layer,spec):
         raise ValueError('Clear the layer filter to synchronize')
     rows = {}
     for f in layer.getFeatures():
-        if QgsVariantUtils.isNull(f['qc_key']) or not str(f['qc_key']):
+        if QgsVariantUtils.isNull(f[spec.get('localKey','qc_key')]) or not str(f[spec.get('localKey','qc_key')]):
             raise ValueError('A feature key is required')
-        k = str(f['qc_key'])
+        k = str(f[spec.get('localKey','qc_key')])
         if k in rows:
             raise ValueError('Duplicate local feature key')
         row = {field['name']:attribute(field,f[field['local']]) for field in spec['fields']}
@@ -118,7 +118,7 @@ def geometry(g):
 
 
 def apply(layer,spec,changes):
-    existing = {str(f['qc_key']):f for f in layer.getFeatures()}
+    existing = {str(f[spec.get('localKey','qc_key')]):f for f in layer.getFeatures()}
     if layer.isEditable() or not layer.startEditing():
         raise RuntimeError('Working copy busy')
     try:
@@ -129,7 +129,7 @@ def apply(layer,spec,changes):
             else:
                 if f is None:
                     f = QgsFeature(layer.fields())
-                    f['qc_key'] = key
+                    f[spec.get('localKey','qc_key')] = key
                 for field in spec['fields']:
                     v = value[field['name']]
                     if v is not None and field['storage']=='TEXT':
@@ -150,7 +150,7 @@ def apply(layer,spec,changes):
 class LayerOutbox(Outbox):
     def __init__(self, folder, spec, layer):
         self.spec = spec
-        revisions = {str(f['qc_key']):int(f['qc_rev'] or 0) for f in layer.getFeatures()}
+        revisions = {str(f[spec.get('localKey','qc_key')]):int(f['qc_rev'] or 0) for f in layer.getFeatures()}
         super().__init__(folder,revisions)
 
     def capture(self,before,after,deleted):
@@ -181,3 +181,84 @@ class LayerOutbox(Outbox):
         with self.transaction() as db:
             mapping = dict(db.execute('SELECT permanent,local FROM aliases'))
         return {mapping.get(key,key):row for key,row in features.items()}
+
+
+def projects(cache):
+    return cache.parent / (cache.name+'-projects')
+
+
+def revision(meta):
+    version = meta['version']
+    if len(version)!=24 or any(c not in '0123456789abcdef' for c in version):
+        raise ValueError('Invalid project version')
+    return str(uuid.UUID(meta['id']))+'-'+version
+
+
+def project_choices(cache,token,fetch):
+    result = {}
+    if token:
+        try:
+            for item in json.loads(fetch('/v2/projects',token))['projects']:
+                result[revision(item)] = item
+        except OSError:
+            pass
+    for path in projects(cache).glob('*/project.json'):
+        item = json.loads(path.read_text())
+        result.setdefault(revision(item),item)
+    return result.values()
+
+
+def project_checkout(cache,meta,token,fetch):
+    ref = revision(meta)
+    folder = projects(cache)/ref
+    name = 'QP-'+ref+'.qgs'
+    if not (folder/name).exists():
+        payload = fetch('/v2/projects/'+meta['id']+'/'+meta['version']+'/copy',token)
+        folder.parent.mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+            dest = Path(tmp)/'project'
+            dest.mkdir()
+            with zipfile.ZipFile(io.BytesIO(payload)) as package:
+                if json.loads(package.read('project.json'))!=meta:
+                    raise ValueError('Project changed. Refresh Browser.')
+                files = [str(uuid.UUID(s['id']))+'.gpkg' for s in meta['layers']]
+                for member in [name,'project.json']+files:
+                    (dest/member).write_bytes(package.read(member))
+            if not folder.exists():
+                dest.rename(folder)
+    return folder/name
+
+
+class SharedProject(QgsDataCollectionItem):
+    def __init__(self,parent,provider,meta,fetch):
+        super().__init__(parent,meta['name']+' · '+meta['version'][:8],
+                         'qcloud365:/projects/'+revision(meta),'qcloud365')
+        self.meta,self.source,self.fetch = meta,provider,fetch
+        self.setIconName('mIconDbSchema.svg')
+
+    def createChildren(self):
+        try:
+            path = project_checkout(self.source.cache,self.meta,self.source.credential,self.fetch)
+            return [QgsProjectItem(self,self.name(),str(path),'qcloud365')]
+        except Exception as exc:
+            return [QgsErrorItem(self,str(exc),self.path()+'/error')]
+
+
+def members(cache,project):
+    path = Path(project.fileName())
+    if path.parent.parent!=projects(cache):
+        return []
+    meta = json.loads((path.parent/'project.json').read_text())
+    if path.name!='QP-'+revision(meta)+'.qgs' or path.parent.name!=revision(meta):
+        raise ValueError('Project revision mismatch')
+    result = []
+    for spec in meta['layers']:
+        key = str(uuid.UUID(spec['id']))
+        layer = project.mapLayer(spec['mapId'])
+        if (not layer or not layer.isValid() or
+                Path(layer.source().split('|')[0])!=path.parent/(key+'.gpkg')):
+            raise ValueError('Missing project working copy')
+        folder = path.parent/key
+        folder.mkdir(exist_ok=True)
+        result.append((spec,layer,folder))
+    return result

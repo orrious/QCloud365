@@ -4,6 +4,7 @@ import engine
 import journal
 import layers.sync
 import layers.copy
+import layers.projects
 import admin
 import integrations
 from transport import Transport
@@ -176,8 +177,11 @@ class Handler(BaseHTTPRequestHandler):
                 if management:
                     data = admin.handle(self, c)
                 elif self.command == 'GET' and self.path.startswith('/download/'):
-                    device, layer = access.redeem(c, self.path)
-                    if layer:
+                    device, layer, project = access.redeem(c, self.path)
+                    if project:
+                        c.execute("SELECT editable FROM qcloud365.device WHERE id=%s",(device,))
+                        data = layers.projects.get(c,device,c.fetchone()[0],project)
+                    elif layer:
                         c.execute('SELECT editable FROM qcloud365.device WHERE id=%s',(device,))
                         editable = c.fetchone()[0]
                         data = layers.copy.generate(c,layers.copy.describe(layers.resolve(c,device,layer),editable))
@@ -207,6 +211,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, data)  # Only acknowledge committed transactions.
 
     def client_request(self, c, device, actor, editable):
+        if self.command=='GET' and self.path=='/v2/projects':
+            return dict(projects=[m for m,_ in layers.projects.available(c,device,editable)])
+        if self.path.startswith('/v2/projects/'):
+            ref,_,action = self.path[len('/v2/projects/'):].rpartition('/')
+            if ref and (self.command,action) in [('GET','copy'),('POST','tickets')]:
+                return layers.projects.get(c,device,editable,ref,action=='tickets')
         if self.command == 'GET' and self.path == '/v2/layers':
             return dict(layers=[layers.copy.describe(s,editable) for s in layers.catalog(c,device)])
         if self.path.startswith('/v2/layers/'):

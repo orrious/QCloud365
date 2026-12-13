@@ -73,7 +73,7 @@ def local_value(field, value):
     return str(value) if field['storage']=='TEXT' else value
 
 
-def generate(c, spec):
+def generate(c, spec, native=False):
     srid = spec['srid']
     c.execute('SELECT auth_name,auth_srid,srtext FROM public.spatial_ref_sys WHERE srid=%s',(srid,))
     crs = c.fetchone()
@@ -131,6 +131,17 @@ def generate(c, spec):
             db.execute(f"""CREATE TRIGGER qc_{action} AFTER {action} ON features WHEN {ref}.qc_key IS NOT NULL
                 BEGIN INSERT INTO qc365_events({names},kind,changeid)
                 VALUES({values},'{action}',{uuid}); END""")
+        if native:
+            # SQLite rewrites the trigger bodies too. Keep journal columns stable.
+            names = [('fid','_qc_fid'),('qc_key',spec['key'])]+[(f['local'],f['name']) for f in fields]
+            for i,(old,_) in enumerate(names):
+                db.execute(f'ALTER TABLE features RENAME COLUMN "{old}" TO "_qc_tmp_{i}"')
+            for i,(_,new) in enumerate(names):
+                quoted = new.replace('"','""')
+                db.execute(f'ALTER TABLE features RENAME COLUMN "_qc_tmp_{i}" TO "{quoted}"')
+            db.commit()
+            db.execute('VACUUM')
+            return db.serialize()
         db.commit()
         db.execute('VACUUM')
         buf = BytesIO()

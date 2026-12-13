@@ -29,7 +29,7 @@ pg_ctl -D "$work/db" -l "$work/server.log" -o "-k $work -h ''" start || { cat "$
 run_replay() {
 createdb "$PGDATABASE"
 psql -X -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis' -c 'SELECT version(), postgis_lib_version()'
-timeout 180 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/replay.py
+timeout 300 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/replay.py
 }
 
 export ADMIN_PASSWORD="$(openssl rand -hex 24)"

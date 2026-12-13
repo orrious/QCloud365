@@ -10,7 +10,7 @@ from transport import LOCAL, origin
 ROOT = Path(__file__).parent
 PLUGINS = {
     'QCloud365-QGIS.zip': ('qgis/qcloud365', ['__init__.py', 'metadata.txt', 'plugin.py', 'outbox.py', 'registered.py']),
-    'QCloud365-QField.zip': ('qfield', ['main.qml', 'metadata.txt']),
+    'QCloud365-QField.zip': ('qfield', ['main.qml', 'LayerSync.qml', 'metadata.txt']),
 }
 
 
