@@ -1,9 +1,9 @@
 [general]
 name=QCloud365
 qgisMinimumVersion=3.40
-description=Browse and synchronize the QCloud365 loopback demo
-about=Two synthetic points. Completed commands synchronize independently of local saves.
-version=0.2.0
+description=Browse and synchronize QCloud365 layers
+about=Registered layers and demo. Completed commands synchronize independently of local saves.
+version=0.3.0
 author=QCloud365 prototype
 email=demo@example.invalid
 experimental=True

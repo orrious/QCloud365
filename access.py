@@ -29,6 +29,7 @@ def install(c):
             device bigint REFERENCES qcloud365.device(id) NOT NULL,
             expires_at timestamptz NOT NULL
         );
+        ALTER TABLE qcloud365.download ADD COLUMN IF NOT EXISTS layer_id uuid;
         ALTER TABLE qcloud365.conflicts ADD COLUMN IF NOT EXISTS actor text;
     """)
 
@@ -80,26 +81,27 @@ def authenticate(c, headers):
     return row
 
 
-def ticket(c, device):
+def ticket(c, device, layer=None):
     # QField importUrl accepts a URL without custom authorization headers.
     token = secrets.token_urlsafe(32)
     c.execute('DELETE FROM qcloud365.download WHERE expires_at<=now()')
-    c.execute("""INSERT INTO qcloud365.download VALUES (%s,%s,now()+interval '60 seconds')""",
-              (digest(token), device))
-    return dict(path='/download/' + token + '/QCloud365.zip')
+    c.execute("""INSERT INTO qcloud365.download(digest,device,expires_at,layer_id) VALUES (%s,%s,now()+interval '60 seconds',%s)""",
+              (digest(token), device,layer))
+    name = 'QC-'+layer if layer else 'QCloud365'
+    return dict(path='/download/' + token + '/' + name + '.zip')
 
 
 def redeem(c, path):
-    match = re.fullmatch('/download/([A-Za-z0-9_-]{43})/QCloud365[.]zip', path)
+    match = re.fullmatch('/download/([A-Za-z0-9_-]{43})/(QCloud365|QC-[a-f0-9-]{36})[.]zip', path)
     if not match:
         raise Unauthorized()
     c.execute("""DELETE FROM qcloud365.download
-                 WHERE digest=%s AND expires_at>clock_timestamp() RETURNING device""",
+                 WHERE digest=%s AND expires_at>clock_timestamp() RETURNING device,layer_id""",
               (digest(match[1]),))
     row = c.fetchone()
-    if row:
+    if row and match[2] == ('QC-'+row[1] if row[1] else 'QCloud365'):
         c.execute("""SELECT id FROM qcloud365.device WHERE id=%s AND NOT revoked
-                     AND expires_at>clock_timestamp() FOR SHARE""", row)
+                     AND expires_at>clock_timestamp() FOR SHARE""", (row[0],))
         if c.fetchone():
-            return
+            return row
     raise Unauthorized()

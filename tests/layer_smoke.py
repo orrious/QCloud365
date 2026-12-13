@@ -1,6 +1,9 @@
 """Run only against the disposable Compose CI database."""
 import json
 import time
+import io
+import sqlite3
+from zipfile import ZipFile
 from uuid import uuid4
 from contextlib import closing
 import psycopg2
@@ -57,7 +60,8 @@ def run(db):
     point = tables['stations']
     editor = issue([s['id'] for s in layers])
     reader = issue([point['id']], False)
-    assert json.loads(call('/v2/layers',200,bearer=reader))==dict(layers=[point])
+    listed, = json.loads(call('/v2/layers',200,bearer=reader))['layers']
+    assert listed['id']==point['id'] and not listed['editable']
     pull = dict(known={},conflict=0)
     post(point,pull,issue([]),403)
     post(point,dict(edits=[change('1','delete',1)]),reader,403)
@@ -94,6 +98,16 @@ def run(db):
         ('parcels',[[[0,0],[2,0],[2,2],[0,0]]],[[[0,0],[4,0],[4,2],[0,0]]])
     ]:
         spec = tables[name]
+        base = '/v2/layers/'+spec['id']
+        call(base+'/copy',403,bearer=issue([]))
+        ticket = json.loads(call(base+'/tickets',200,{},bearer=editor))['path']
+        with ZipFile(io.BytesIO(call(ticket,200,auth=False))) as z:
+            assert json.loads(z.read('layer.json'))['id']==spec['id']
+            with closing(sqlite3.connect(':memory:')) as local:
+                local.deserialize(z.read('features.gpkg'))
+                assert local.execute("SELECT geometry_type_name,srs_id FROM gpkg_geometry_columns WHERE table_name='features'").fetchone()==(spec['shape'].upper(),spec['srid'])
+                assert local.execute('SELECT count(*) FROM features').fetchone()[0]==int(name=='stations')
+        call(ticket,401,auth=False)
         temp = str(uuid4())
         shape = dict(type=spec['shape'],coordinates=coords)
         edit = change(temp,'insert',0,name='new',shape=shape)

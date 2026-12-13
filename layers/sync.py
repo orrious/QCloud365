@@ -43,7 +43,7 @@ def validate(spec, edits):
         engine.check_revision(edit['rev'])
         if op not in ('insert','update','delete') or (edit['rev']==0)!=(op=='insert'):
             raise ValueError('Inserts require revision zero. Updates and deletes require a base revision.')
-        if not isinstance(patch,dict) or set(patch)-writable or (op=='delete' and patch is None) or (op=='update' and not patch):
+        if not isinstance(patch,dict) or set(patch)-writable or (op=='delete' and patch) or (op=='update' and not patch):
             raise ValueError('Invalid fields')
         if 'expected' in edit and (op=='insert' or not isinstance(edit['expected'],dict)):
             raise ValueError('Invalid local base')

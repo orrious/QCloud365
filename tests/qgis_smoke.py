@@ -21,7 +21,13 @@ index = next(model.index(i,0) for i in range(model.rowCount()) if model.index(i,
 root = model.dataItem(index)
 print('Browser:', root.name(),root.path(),flush=True)
 root.populate(True)
-child = root.children()[0]
+registered = sys.argv[2].startswith('registered-')
+if registered:
+    group = next(item for item in root.children() if item.name()=='client_test.trails')
+    group.populate(True)
+    child = group.children()[0]
+else:
+    child = next(item for item in root.children() if item.name()=='QCloud365 demo')
 print('Project:',child.name(),child.path(),flush=True)
 p = QgsProject.instance()
 assert p.read(child.path())
@@ -35,10 +41,26 @@ def wait_for(check):
         if check():
             return
         time.sleep(.02)
-    raise TimeoutError(f'QGIS synchronization stalled: {plugin.message}, {scan(layer)}')
+    raise TimeoutError(f'QGIS synchronization stalled: {plugin.message}, {plugin.scan(layer)}')
 
 
-if sys.argv[2] == 'offline-test':
+if registered:
+    assert layer.crs().authid()=='EPSG:3857'
+    wait_for(lambda: plugin.message=='Synced')
+    if sys.argv[2]=='registered-write':
+        assert plugin.scan(layer)['17']['name']=='Creek'
+        f = next(layer.getFeatures())
+        assert layer.startEditing()
+        layer.beginEditCommand('Change trail')
+        assert layer.changeAttributeValue(f.id(),layer.fields().indexOf('attr_1'),'Office')
+        layer.endEditCommand()
+        wait_for(lambda: 'edits' not in plugin.outbox.request())
+        assert layer.commitChanges()
+    else:
+        rows = plugin.scan(layer)
+        assert rows['17']['name']=='Field' and rows['17']['path']['coordinates']==[[1,2],[5,8]], rows
+    print('CHECK QGIS registered',flush=True)
+elif sys.argv[2] == 'offline-test':
     assert layer.startEditing()
     for status in ('First offline', 'Second offline'):
         layer.beginEditCommand('Offline change')
@@ -50,7 +72,7 @@ if sys.argv[2] == 'offline-test':
     assert layer.commitChanges()
 else:
     wait_for(lambda: plugin.message == 'Synced' or plugin.message.startswith('Conflicts:'))
-    print('Before',scan(layer),flush=True)
+    print('Before',plugin.scan(layer),flush=True)
     if len(sys.argv)>2 and sys.argv[2] != '-':
         assert layer.startEditing()
         layer.beginEditCommand('Edit status')
@@ -62,8 +84,9 @@ else:
             assert len(local)==36 and server.isdigit()
         assert layer.isModified(), 'Sync must not force a QGIS save'
         assert layer.commitChanges()
-print('After',scan(layer),plugin.message,flush=True)
+print('After',plugin.scan(layer),plugin.message,flush=True)
 plugin.unload()
 p.clear()
+if registered: del group
 del child,layer,root,model,plugin
 app.exitQgis()

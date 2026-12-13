@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 
 
 class Outbox:
-    def __init__(self, folder):
+    def __init__(self, folder, revisions=None):
         self.file = folder / 'sync.sqlite'
         with self.transaction() as db:
             db.executescript("""
@@ -17,7 +17,9 @@ class Outbox:
                 CREATE TABLE IF NOT EXISTS issues(id INTEGER PRIMARY KEY, issue TEXT);
             """)
             old = folder / 'revisions.json'
-            revisions = json.loads(old.read_text()) if old.exists() else {'1':1,'2':1}
+            db.execute('CREATE TABLE IF NOT EXISTS aliases(local TEXT PRIMARY KEY, permanent TEXT UNIQUE)')
+            if revisions is None:
+                revisions = json.loads(old.read_text()) if old.exists() else {'1':1,'2':1}
             db.executemany('INSERT OR IGNORE INTO state VALUES(?,?,0)',revisions.items())
 
     @contextmanager
@@ -57,7 +59,10 @@ class Outbox:
                 if 'rev' not in edits[0]:
                     revisions = dict(db.execute('SELECT uid,rev FROM state'))
                     for edit in edits:
-                        edit['rev'] = revisions[edit['uid']]
+                        alias = db.execute('SELECT permanent FROM aliases WHERE local=?',(edit['uid'],)).fetchone()
+                        if alias:
+                            edit['uid'] = alias[0]
+                        edit['rev'] = 0 if edit['kind']=='insert' else revisions[edit['uid']]
                     db.execute('UPDATE queue SET command=? WHERE seq=?',(json.dumps(edits),head[0]))
                 return dict(client='QGIS',edits=edits)
             known = dict(db.execute('SELECT uid,CASE WHEN refresh THEN 0 ELSE rev END FROM state'))
@@ -79,13 +84,20 @@ class Outbox:
                 db.execute('INSERT INTO receipts VALUES(?,?,?,?)',
                            (edit['id'],server_id,reply['held'],reply['revisions'][key]))
                 rev = edit['rev'] if reply['held'] else reply['revisions'][key]
-                db.execute('UPDATE state SET rev=?,refresh=1 WHERE uid=?',(rev,key))
+                if edit['kind']=='insert':
+                    if reply['held']:
+                        continue
+                    actual = reply['keys'][key]
+                    db.execute('INSERT INTO aliases VALUES(?,?)',(key,actual))
+                    db.execute('DELETE FROM state WHERE uid=? AND rev=0',(key,))
+                    key = actual
+                db.execute('INSERT OR REPLACE INTO state VALUES(?,?,1)',(key,rev))
             db.execute('DELETE FROM queue WHERE seq=?',(head[0],))
 
     def checkpoint(self, reply):
         with self.transaction() as db:
             for uid, row in reply['points'].items():
-                db.execute('UPDATE state SET rev=?,refresh=0 WHERE uid=?',(row['rev'],uid))
+                db.execute('INSERT OR REPLACE INTO state VALUES(?,?,0)',(uid,row['rev']))
             for issue in reply['conflicts']:
                 db.execute('INSERT OR IGNORE INTO issues VALUES(?,?)',(issue['id'],json.dumps(issue)))
             return [json.loads(r[0]) for r in db.execute('SELECT issue FROM issues ORDER BY id')]

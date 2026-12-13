@@ -207,6 +207,33 @@ def run(home):
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
         c.execute("SELECT value->>1 FROM qcloud365.history WHERE uid='1' AND rev>5 ORDER BY rev")
         assert c.fetchall() == [('First offline',),('Second offline',)]
+    # Mount a previously unknown projected line layer for both existing actors.
+    import layers
+    os.environ['QC365_SCHEMAS'] = 'client_test'
+    with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+        c.execute("""CREATE SCHEMA client_test;
+            CREATE TABLE client_test.trails(code integer PRIMARY KEY, name text, path geometry(LineString,3857));
+            INSERT INTO client_test.trails VALUES (17,'Creek',ST_GeomFromText('LINESTRING(1 2,3 4)',3857));""")
+        layers.register(c)
+        spec, = layers.catalog(c)
+        c.execute("SELECT id FROM qcloud365.device WHERE actor IN ('office','field')")
+        for device, in c.fetchall():
+            layers.grant(c,device,[spec['id']])
+    with service():
+        desktop(home,'registered-write')
+        field(home,[
+            ('root.actions && root.actions.count >= 4','welcome.clicked()'),
+            ('root.layerChoices.length===1','root.openLayer(root.layerChoices[0])'),
+            ('root.layerSpec && root.status==="Synced"', '''const row=root.snapshot()["17"]
+                console.log("CHECK registered",row.v.name,JSON.stringify(row.v.path))
+                root.apply("17",row,{name:"Field",path:{type:"LineString",coordinates:[[1,2],[5,8]]}})'''),
+            ('root.layerSpec && root.state().rev["17"]===3','console.log("CHECK registered push")')
+        ], ['CHECK registered Office','CHECK registered push'])
+        desktop(home,'registered-read')
+    with closing(psycopg2.connect('')) as db,db.cursor() as c:
+        c.execute("SELECT name,ST_AsText(path) FROM client_test.trails")
+        assert c.fetchall()==[('Field','LINESTRING(1 2,5 8)')]
+    print('PASS: Catalog, dynamic working copies, office and field edits on a registered LineString.')
     assert LoseFirstReceipt.recovered == {'office','field'}
     print('PASS: Both clients retried the original local UUID and recovered identical QC365 IDs.')
     print('PASS: Both clients, offline restart, direct SQL, merge and move/delete conflict.')

@@ -1,0 +1,183 @@
+"""One offline QGIS project per authorized registered layer."""
+import io
+import json
+import tempfile
+import uuid
+import zipfile
+from pathlib import Path
+from qgis.core import (QgsDataCollectionItem, QgsErrorItem, QgsFeature, QgsGeometry,
+                       QgsProjectItem, QgsVariantUtils)
+from .outbox import Outbox
+
+
+def project_name(spec):
+    return 'QC-'+str(uuid.UUID(spec['id']))+'.qgs'
+
+
+def registry(cache):
+    return cache.parent / (cache.name+'-layers')
+
+
+def choices(cache, token, fetch):
+    root = registry(cache)
+    items = {p.parent.name:json.loads(p.read_text()) for p in root.glob('*/layer.json')}
+    if token:
+        try:
+            result = json.loads(fetch('/v2/layers',token))
+            items = {spec['id']:spec for spec in result['layers']}
+        except OSError as exc:
+            if getattr(exc,'code',None) in (401,403) or not items:
+                raise
+    return list(items.values())
+
+
+def checkout(cache, spec, token, fetch):
+    name = project_name(spec)
+    folder = registry(cache)/spec['id']
+    if not (folder/name).exists():
+        payload = fetch('/v2/layers/'+spec['id']+'/copy', token)
+        folder.parent.mkdir(exist_ok=True,parents=True)
+        with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+            dest = Path(tmp)/'layer'
+            dest.mkdir()
+            with zipfile.ZipFile(io.BytesIO(payload)) as package:
+                for member in (name,'features.gpkg','layer.json'):
+                    (dest/member).write_bytes(package.read(member))
+            if not folder.exists():
+                dest.rename(folder)
+    return folder/name
+
+
+class LayerItem(QgsDataCollectionItem):
+    def __init__(self,parent,provider,spec,fetch):
+        title = spec['schema']+'.'+spec['table']
+        super().__init__(parent,title,'qcloud365:/'+spec['id'],'qcloud365')
+        self.spec,self.source,self.fetch = spec,provider,fetch
+        self.setIconName('mIconDbSchema.svg')
+
+    def createChildren(self):
+        try:
+            project = checkout(self.source.cache,self.spec,self.source.credential,self.fetch)
+            return [QgsProjectItem(self,self.name(),str(project),'qcloud365')]
+        except Exception as exc:
+            return [QgsErrorItem(self,str(exc),self.path()+'/error')]
+
+
+def active(cache, project):
+    path = Path(project.fileName())
+    if path.parent.parent != registry(cache) or not (path.parent/'layer.json').is_file():
+        return None
+    spec = json.loads((path.parent/'layer.json').read_text())
+    if path.name != project_name(spec) or path.parent.name!=spec['id']:
+        return None
+    layer = project.mapLayer('qc_'+spec['id'].replace('-',''))
+    if layer and layer.isValid() and Path(layer.source().split('|')[0])==path.parent/'features.gpkg':
+        return spec,layer,path.parent
+
+
+def attribute(field, value):
+    if QgsVariantUtils.isNull(value):
+        return None
+    if field['type']=='jsonb':
+        return json.loads(value)
+    if field['type']=='bigint':
+        return int(value)
+    if field['type'].startswith('numeric'):
+        return float(value)
+    return value
+
+
+def scan(layer,spec):
+    if layer.subsetString():
+        raise ValueError('Clear the layer filter to synchronize')
+    rows = {}
+    for f in layer.getFeatures():
+        if QgsVariantUtils.isNull(f['qc_key']) or not str(f['qc_key']):
+            raise ValueError('A feature key is required')
+        k = str(f['qc_key'])
+        if k in rows:
+            raise ValueError('Duplicate local feature key')
+        row = {field['name']:attribute(field,f[field['local']]) for field in spec['fields']}
+        row[spec['geometry']] = None if f.geometry().isNull() else json.loads(f.geometry().asJson(17))
+        rows[k] = row
+    return rows
+
+
+def geometry(g):
+    if g is None:
+        return QgsGeometry()
+    def text(coords):
+        if isinstance(coords[0],list):
+            return '('+','.join(text(v) for v in coords)+')'
+        return ' '.join(map(str,coords))
+    body = text(g['coordinates'])
+    geo = QgsGeometry.fromWkt(g['type']+('('+body+')' if g['type']=='Point' else body))
+    if geo.isNull():
+        raise ValueError('Invalid geometry')
+    return geo
+
+
+def apply(layer,spec,changes):
+    existing = {str(f['qc_key']):f for f in layer.getFeatures()}
+    if layer.isEditable() or not layer.startEditing():
+        raise RuntimeError('Working copy busy')
+    try:
+        for key, value in changes.items():
+            f = existing.get(key)
+            if value is None:
+                ok = f is None or layer.deleteFeature(f.id())
+            else:
+                if f is None:
+                    f = QgsFeature(layer.fields())
+                    f['qc_key'] = key
+                for field in spec['fields']:
+                    v = value[field['name']]
+                    if v is not None and field['storage']=='TEXT':
+                        v = json.dumps(v) if field['type']=='jsonb' else str(v)
+                    f[field['local']] = v
+                f.setGeometry(geometry(value[spec['geometry']]))
+                ok = layer.updateFeature(f) if key in existing else layer.addFeature(f)
+            if not ok:
+                raise RuntimeError('Cannot apply registered layer update')
+        if not layer.commitChanges():
+            raise RuntimeError(str(layer.commitErrors()))
+    except Exception:
+        layer.rollBack()
+        raise
+    layer.triggerRepaint()
+
+
+class LayerOutbox(Outbox):
+    def __init__(self, folder, spec, layer):
+        self.spec = spec
+        revisions = {str(f['qc_key']):int(f['qc_rev'] or 0) for f in layer.getFeatures()}
+        super().__init__(folder,revisions)
+
+    def capture(self,before,after,deleted):
+        edits = []
+        writable = {f['name'] for f in self.spec['columns'] if f['writable']}
+        for key in sorted(set(before)|set(after)):
+            old, new = before.get(key),after.get(key)
+            if old == new:
+                continue
+            edit = dict(id=str(uuid.uuid4()),uid=key,changes={})
+            if new is None:
+                if key not in deleted:
+                    raise ValueError('Refusing implicit deletion')
+                edit.update(kind='delete',expected=old)
+            elif old is None:
+                edit.update(kind='insert',changes={k:v for k,v in new.items() if k in writable and v is not None})
+            else:
+                patch = {k:v for k,v in new.items() if old[k]!=v and k in writable}
+                if not patch:
+                    continue
+                edit.update(kind='update',changes=patch,expected={k:old[k] for k in patch})
+            edits.append(edit)
+        if edits:
+            with self.transaction() as db:
+                db.execute('INSERT INTO queue(command) VALUES(?)',(json.dumps(edits),))
+
+    def local_rows(self,features):
+        with self.transaction() as db:
+            mapping = dict(db.execute('SELECT permanent,local FROM aliases'))
+        return {mapping.get(key,key):row for key,row in features.items()}

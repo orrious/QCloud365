@@ -23,6 +23,144 @@ Item {
     property int generation: 0
     property var activeRequest: null
 
+    property var layerSpec: null
+    property var layerChoices: []
+    property var copies: ({})
+    property var pendingLayer: null
+    function listLayers(available) {
+        const result = available.slice()
+        for (const id in copies) {
+            if (!result.some(item=>item.id===id)) result.push(copies[id].spec)
+        }
+        layerChoices = result
+    }
+    function openLayer(spec) {
+        picker.close()
+        const copy = copies[spec.id]
+        if (copy && QfFileUtils.fileExists(copy.path)) {
+            iface.loadFile(copy.path)
+            return
+        }
+        request("/v2/layers/"+spec.id+"/tickets",{},function(ticket) {
+            if (!ticket || !ticket.path.startsWith("/download/")) {
+                report("Layer unavailable")
+                picker.open()
+                return
+            }
+            pendingLayer = spec
+            iface.importUrl(endpoint+ticket.path, "QC-"+spec.id, true)
+        })
+    }
+    function attachLayer() {
+        layerSpec = null
+        const file = qgisProject.fileName
+        const candidates = pendingLayer ? [pendingLayer] : []
+        for (const id in copies) if (copies[id].path === file) candidates.push(copies[id].spec)
+        for (const item of candidates) {
+            const layer = qgisProject.mapLayer("qc_"+item.id.replace(/-/g,""))
+            if (!layer) continue
+            pointsLayer = layer
+            path = file
+            layerSpec = item
+            copies[item.id] = {spec:item,path:path}
+            write("copies",copies)
+            pendingLayer = null
+            report("Connecting")
+            soon.restart()
+            return true
+        }
+        return false
+    }
+    function geojson(feature) {
+        const text = feature.geometry.asWkt(17)
+        if (!text || /empty|null/i.test(text)) return null
+        const number = "([-+0-9.eE]+)"
+        const raw = text.slice(text.indexOf("(")).replace(/\(/g,"[").replace(/\)/g,"]")
+            .replace(new RegExp(number+"\\s+"+number,"g"),"[$1,$2]")
+        let coords = JSON.parse(raw)
+        if (layerSpec.shape === "Point") coords = coords[0]
+        if (layerSpec.shape === "MultiPoint" && coords.length && Array.isArray(coords[0][0]))
+            coords = coords.map(p=>p[0])
+        return {type:layerSpec.shape,coordinates:coords}
+    }
+    function coordinatesText(coords) {
+        if (!Array.isArray(coords[0])) return coords.join(" ")
+        return "("+coords.map(c=>coordinatesText(c)).join(",")+")"
+    }
+    function values(feature) {
+        const result = {}
+        for (const f of layerSpec.fields) {
+            let v = feature.attribute(f.local)
+            if (v == null) v = null
+            else if (f.type==="jsonb") v = JSON.parse(v)
+            else if (f.type==="bigint" || f.type.startsWith("numeric")) v = Number(v)
+            else if (f.type==="boolean") v = !!v
+            result[f.name] = v
+        }
+        result[layerSpec.geometry] = geojson(feature)
+        return result
+    }
+    function equalRows(a,b) {
+        if (!a || !b || !layerSpec) return JSON.stringify(a)===JSON.stringify(b)
+        return Object.keys(a).length===Object.keys(b).length &&
+            Object.keys(a).every(k=>JSON.stringify(a[k])===JSON.stringify(b[k]))
+    }
+    function applyLayer(uid,row,value) {
+        if (!value) {
+            if (row && !QfLayerUtils.deleteFeature(qgisProject,pointsLayer,row.feature.id,true)) throw Error("Delete failed")
+        } else {
+            const g = value[layerSpec.geometry]
+            const coords = g ? coordinatesText(g.coordinates) : ""
+            const geom = QfGeometryUtils.createGeometryFromWkt(g ? g.type+(g.type==="Point" ? "("+coords+")" : coords) : "")
+            const feature = row ? row.feature : QfFeatureUtils.createFeature(pointsLayer,geom)
+            if (!feature.setAttribute("qc_key",uid)) throw Error("Cannot set key")
+            for (const field of layerSpec.fields) {
+                let v = value[field.name]
+                if (v != null && field.storage==="TEXT") v = field.type==="jsonb" ? JSON.stringify(v) : String(v)
+                if (!feature.setAttribute(field.local,v)) throw Error("Cannot set "+field.name)
+            }
+            editor.currentLayer = pointsLayer
+            editor.feature = feature
+            if ((g && !editor.changeGeometry(geom)) || !(row ? editor.save() : editor.create()))
+                throw Error("Local layer write failed")
+        }
+        pointsLayer.triggerRepaint()
+    }
+    function initialState() {
+        const s = {seq:0,rev:{},refresh:{},seen:{},aliases:{},conflict:0,issues:[],applying:null}
+        const it = QfLayerUtils.createFeatureIterator(qgisProject.mapLayer("qc365_events"))
+        try {
+            while (it.hasNext()) {
+                const f = it.next()
+                if (String(f.attribute("kind"))!=="base") continue
+                const key = String(f.attribute("qc_key"))
+                s.seq = Math.max(s.seq,Number(f.id))
+                s.rev[key] = Number(f.attribute("qc_rev"))
+                s.seen[key] = values(f)
+            }
+        } finally { it.close() }
+        return s
+    }
+    function layerEdit(s,e,prior) {
+        const uid = s.aliases[e.uid] || e.uid
+        const v = e.value
+        const patch = {}
+        const expected = {}
+        if (!v && !prior) return null
+        for (const col of layerSpec.columns) {
+            const k = col.name
+            if (!col.writable) continue
+            if (v && (!prior ? v[k]!=null : JSON.stringify(v[k])!==JSON.stringify(prior[k]))) {
+                patch[k] = v[k]
+                if (prior) expected[k] = prior[k]
+            }
+        }
+        if (prior && v && !Object.keys(patch).length) return null
+        const edit = {id:e.id,uid:uid,kind:!v?"delete":(prior?"update":"insert"),rev:prior?s.rev[uid]:0,changes:patch}
+        if (prior) edit.expected = v ? expected : prior
+        return edit
+    }
+
     function read(key, fallback) {
         let value = fallback
         db.readTransaction(function(tx) {
@@ -39,6 +177,7 @@ Item {
     function attach() {
         generation++
         editing = false
+        if (attachLayer()) return
         pointsLayer = (importingDemo || (cached && cached === qgisProject.fileName))
             ? qgisProject.mapLayer("qcloud365_demo_points") || null : null
         importingDemo = false
@@ -82,6 +221,9 @@ Item {
     function browse() {
         picker.open()
         if (!credential) { report("Enter your device token to sync"); return }
+        request("/v2/layers",null,function(reply) {
+            if (reply) listLayers(reply.layers)
+        })
         request("/projects", null, function(items) {
             projects = items || []
             if (!items) report("Offline · retrying")
@@ -106,11 +248,16 @@ Item {
         }
     }
     function snapshot() {
-        const rows = {"1":null, "2":null}
+        const rows = layerSpec ? {} : {"1":null, "2":null}
         const it = QfLayerUtils.createFeatureIterator(pointsLayer)
         try {
             while (it.hasNext()) {
                 const f = it.next()
+                if (layerSpec) {
+                    const key = String(f.attribute("qc_key"))
+                    rows[key] = {feature:f,v:values(f)}
+                    continue
+                }
                 const uid = String(f.attribute("uid"))
                 if ((uid !== "1" && uid !== "2") || rows[uid]) throw Error("Only the two demo points are supported")
                 const coords = f.geometry.asWkt(17).match(/[-+0-9.eE]+/g)
@@ -123,6 +270,7 @@ Item {
         return rows
     }
     function apply(uid, row, v) {
+        if (layerSpec) return applyLayer(uid,row,v)
         if (!v) {
             if (!QfLayerUtils.deleteFeature(qgisProject, pointsLayer, row.feature.id, true)) throw Error("Delete failed")
         } else {
@@ -142,6 +290,13 @@ Item {
         return editing || (form && form.visible) || (mode && mode.state === "digitize")
     }
     function state() {
+        if (layerSpec) {
+            const saved = read("sync2:"+path,null)
+            if (saved) return saved
+            const initial = initialState()
+            checkpoint(initial,[])
+            return initial
+        }
         return read("sync2:"+path, {seq:0, rev:{"1":1,"2":1}, refresh:{},
             seen:{"1":["Alex","Open",1,1],"2":["Alex","Open",2,1]},
             conflict:0, issues:[], applying:null})
@@ -191,11 +346,15 @@ Item {
                 const f = it.next()
                 const seq = Number(f.id)
                 if (seq <= s.seq || seq > limit) continue
-                const uid = String(f.attribute("uid"))
-                if (uid !== "1" && uid !== "2") throw Error("Unsupported point ID")
+                const uid = String(f.attribute(layerSpec ? "qc_key" : "uid"))
+                if (!layerSpec && uid !== "1" && uid !== "2") throw Error("Unsupported point ID")
                 if (events[uid] && events[uid].seq > seq) continue
                 const id = String(f.attribute("changeid"))
                 const kind = String(f.attribute("kind"))
+                if (layerSpec) {
+                    events[uid] = {id:id,seq:seq,uid:uid,value:kind==="delete"?null:values(f)}
+                    continue
+                }
                 const xy = f.geometry.asWkt(17).match(/[-+0-9.eE]+/g)
                 const value = kind === "delete" ? null :
                     [f.attribute("owner"),f.attribute("status"),Number(xy[0]),Number(xy[1])]
@@ -213,10 +372,14 @@ Item {
                 const k = e.uid
                 const prior = s.seen[k]
                 const v = e.value
-                if (s.applying && s.applying.uid === k && JSON.stringify(s.applying.v) === JSON.stringify(v)) {
-                    s.rev[k] = s.applying.rev
-                    delete s.refresh[k]
+                if (s.applying && s.applying.uid === k && equalRows(s.applying.v,v)) {
+                    const remoteKey = layerSpec ? (s.aliases[k] || k) : k
+                    s.rev[remoteKey] = s.applying.rev
+                    delete s.refresh[remoteKey]
                     s.applying = null
+                } else if (layerSpec) {
+                    const change = layerEdit(s,e,prior)
+                    if (change) edits.push(change)
                 } else if (JSON.stringify(prior) !== JSON.stringify(v)) {
                     if (!prior) throw Error("New features are outside this demo")
                     const patch = {}
@@ -246,8 +409,14 @@ Item {
             for (const e of sent.body.edits) {
                 const number = reply.ack[e.id]
                 if (typeof number !== "string" || !/^[0-9]+$/.test(number)) throw Error("Unexpected QC365 receipt")
-                if (!reply.held) s.rev[e.uid] = reply.revisions[e.uid]
-                s.refresh[e.uid] = true
+                let key = e.uid
+                if (layerSpec && e.kind==="insert" && !reply.held) {
+                    key = reply.keys[e.uid]
+                    if (!key) throw Error("Missing permanent key")
+                    s.aliases[e.uid] = key
+                }
+                if (!reply.held) s.rev[key] = reply.revisions[e.uid]
+                s.refresh[key] = true
                 receipts.push({id:e.id,ephemeral:number,rev:reply.revisions[e.uid],held:reply.held})
             }
             checkpoint(s,receipts)
@@ -256,10 +425,15 @@ Item {
         }
         if (nextEvents(s).length) { soon.restart(); return }
         const rows = snapshot()
-        for (const k in reply.points) {
-            const row = reply.points[k]
+        const incoming = layerSpec ? reply.features : reply.points
+        for (const remoteKey in incoming) {
+            let k = remoteKey
+            if (layerSpec) {
+                for (const local in s.aliases) if (s.aliases[local]===remoteKey) k = local
+            }
+            const row = incoming[remoteKey]
             const current = rows[k] ? rows[k].v : null
-            if (JSON.stringify(current) !== JSON.stringify(row.v)) {
+            if (!equalRows(current,row.v)) {
                 if (blocked()) { report("Return to browse mode to receive changes"); return }
                 s.applying = {uid:k,v:row.v,rev:row.rev}
                 checkpoint(s,[])
@@ -268,13 +442,13 @@ Item {
                 soon.restart()
                 return
             }
-            s.rev[k] = row.rev
+            s.rev[remoteKey] = row.rev
             s.seen[k] = current
-            delete s.refresh[k]
+            delete s.refresh[remoteKey]
         }
         for (const issue of reply.conflicts) {
             s.conflict = issue.id
-            s.issues.push("Point "+issue.uid+" · "+issue.fields.join(", "))
+            s.issues.push((layerSpec?"Feature ":"Point ")+issue.uid+" · "+issue.fields.join(", "))
         }
         checkpoint(s,[])
         issues = s.issues.join("\n")
@@ -287,7 +461,8 @@ Item {
             const sent = prepare(s)
             const session = generation
             busy = true
-            activeRequest = request("/v2/sync", sent.body, function(reply) {
+            const route = layerSpec ? "/v2/layers/"+layerSpec.id+"/sync" : "/v2/sync"
+            activeRequest = request(route, sent.body, function(reply) {
                 busy = false
                 timeout.stop()
                 if (!pointsLayer || generation !== session || editing) return
@@ -377,6 +552,20 @@ Item {
                     root.browse()
                 }
             }
+            ListView {
+                id: registeredList
+                visible: count > 0
+                height: Math.min(152,count*50)
+                width: parent.width
+                clip: true
+                model: root.layerChoices
+                delegate: Button {
+                    width: registeredList.width
+                    height: 48
+                    text: modelData.schema+"."+modelData.table+(root.copies[modelData.id]?" · cached":"")
+                    onClicked: root.openLayer(modelData)
+                }
+            }
             Button {
                 id: openButton
                 text: root.cached ? "Open QCloud365 demo · cached" : (root.projects.length ? root.projects[0].name : "Waiting for service")
@@ -400,6 +589,8 @@ Item {
         db.transaction(tx => tx.executeSql("CREATE TABLE IF NOT EXISTS checkpoint (k TEXT PRIMARY KEY, data TEXT)"))
         db.transaction(tx => tx.executeSql("CREATE TABLE IF NOT EXISTS receipts (local_id TEXT PRIMARY KEY, ephemeral_id TEXT, rev INTEGER, held INTEGER)"))
         cached = read("cached","")
+        copies = read("copies",{})
+        listLayers([])
         actions = iface.findItemByObjectName("welcomeActionsContainer")
         if (actions) actions.insertItem(1,welcome)
         iface.addItemToPluginsToolbar(toolbar)

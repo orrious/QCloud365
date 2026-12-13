@@ -1,5 +1,7 @@
 """QGIS 3.40 Browser integration and synchronization for the demo working copy."""
 import io
+import uuid
+from . import registered
 import json
 from .outbox import Outbox
 from pathlib import Path
@@ -58,7 +60,10 @@ class Projects(QgsDataCollectionItem):
     def createChildren(self):
         try:
             path = checkout(self.source.cache, self.source.credential)
-            return [QgsProjectItem(self, 'QCloud365 demo', str(path), 'qcloud365')]
+            items = [QgsProjectItem(self, 'QCloud365 demo', str(path), 'qcloud365')]
+            for spec in registered.choices(self.source.cache,self.source.credential,fetch):
+                items.append(registered.LayerItem(self,self.source,spec,fetch))
+            return items
         except Exception as e:
             return [QgsErrorItem(self, 'Check local service and refresh: '+str(e), 'qcloud365:/error')]
 
@@ -134,6 +139,7 @@ class QCloud365:
         self.message = ''
         self.generation = 0
         self.bound = None
+        self.spec = None
 
     def sign_in(self):
         value, ok = QInputDialog.getText(self.iface.mainWindow(), 'QCloud365',
@@ -167,14 +173,28 @@ class QCloud365:
 
     def layer(self):
         p = QgsProject.instance()
+        if self.spec:
+            item = registered.active(self.cache,p)
+            return item[1] if item and item[0]==self.spec else None
         if Path(p.fileName()) == self.cache / 'QCloud365.qgs':
             layer = p.mapLayer(LAYER_ID)
             if layer and layer.isValid() and Path(layer.source().split('|')[0]) == self.cache / 'points.gpkg':
                 return layer
 
+    def scan(self, layer):
+        return registered.scan(layer,self.spec) if self.spec else scan(layer)
+
+    def added(self, fid):
+        if self.applying or not self.spec:
+            return
+        layer = self.bound
+        if self.spec['automatic']:
+            layer.changeAttributeValue(fid,layer.fields().indexOf('qc_key'),str(uuid.uuid4()))
+        self.schedule()
+
     def signals(self):
         layer = self.bound
-        return [(layer.editCommandEnded,self.changed),
+        return [(layer.editCommandEnded,self.changed), (layer.featureAdded,self.added),
                 (layer.featureDeleted,self.deleted),
                 (layer.undoStack().indexChanged,self.schedule),
                 (layer.editingStopped,self.schedule),
@@ -193,9 +213,11 @@ class QCloud365:
     def attach(self, *_):
         self.generation += 1
         self.disconnect()
+        active = registered.active(self.cache,QgsProject.instance())
+        self.spec = active[0] if active else None
         self.bound = self.layer()
         if self.bound is not None:
-            self.outbox = Outbox(self.cache)
+            self.outbox = registered.LayerOutbox(active[2],self.spec,self.bound) if active else Outbox(self.cache)
             self.applying = False
             self.removed = set()
             self.observe()
@@ -204,8 +226,8 @@ class QCloud365:
             self.report('QCloud365 active. Completed edits synchronize immediately.')
 
     def observe(self):
-        self.seen = scan(self.bound)
-        self.fids = {f.id():f['uid'] for f in self.bound.getFeatures()}
+        self.seen = self.scan(self.bound)
+        self.fids = {f.id():str(f['qc_key' if self.spec else 'uid']) for f in self.bound.getFeatures()}
         self.removed.clear()
 
     def deleted(self, fid):
@@ -223,7 +245,7 @@ class QCloud365:
         if self.applying or not layer or layer is not self.bound or layer.isEditCommandActive():
             return
         try:
-            now = scan(layer)
+            now = self.scan(layer)
             if now != self.seen:
                 self.outbox.capture(self.seen, now, self.removed)
                 self.observe()
@@ -247,13 +269,14 @@ class QCloud365:
             return
         try:
             sent = self.outbox.request()
-            if 'known' in sent and (layer.isModified() or scan(layer) != self.seen):
+            if 'known' in sent and (layer.isModified() or self.scan(layer) != self.seen):
                 return
         except Exception as e:
             self.report(str(e))
             return
         token = self.generation
-        req = QNetworkRequest(QUrl(URL + '/v2/sync'))
+        route = '/v2/layers/'+self.spec['id']+'/sync' if self.spec else '/v2/sync'
+        req = QNetworkRequest(QUrl(URL + route))
         req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy)
         req.setRawHeader(b'Authorization', ('Bearer '+self.provider.credential).encode())
         req.setRawHeader(b'Content-Type', b'application/json')
@@ -284,17 +307,25 @@ class QCloud365:
                     return
                 if layer.isModified() or layer.isEditCommandActive() or self.outbox.request() != sent:
                     return
-                current = scan(layer)
+                current = self.scan(layer)
                 if current != self.seen:
                     return
-                changes = {k:r['v'] for k,r in response['points'].items() if current[k] != r['v']}
+                if self.spec:
+                    response['points'] = response['features']
+                    rows = self.outbox.local_rows(response['features'])
+                else:
+                    rows = response['points']
+                changes = {k:r['v'] for k,r in rows.items() if current.get(k) != r['v']}
                 if changes:
                     if layer.isEditable():
                         self.report('Exit edit mode to apply incoming updates.')
                         return
                     self.applying = True
                     try:
-                        apply_updates(layer, changes)
+                        if self.spec:
+                            registered.apply(layer,self.spec,changes)
+                        else:
+                            apply_updates(layer,changes)
                         self.observe()
                     finally:
                         self.applying = False

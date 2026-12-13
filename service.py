@@ -3,6 +3,7 @@ import access
 import engine
 import journal
 import layers.sync
+import layers.copy
 import admin
 import integrations
 from transport import Transport
@@ -175,9 +176,14 @@ class Handler(BaseHTTPRequestHandler):
                 if management:
                     data = admin.handle(self, c)
                 elif self.command == 'GET' and self.path.startswith('/download/'):
-                    access.redeem(c, self.path)
-                    c.execute('SELECT package FROM qcloud365.project')
-                    data = journal.augment(bytes(c.fetchone()[0]))
+                    device, layer = access.redeem(c, self.path)
+                    if layer:
+                        c.execute('SELECT editable FROM qcloud365.device WHERE id=%s',(device,))
+                        editable = c.fetchone()[0]
+                        data = layers.copy.generate(c,layers.copy.describe(layers.resolve(c,device,layer),editable))
+                    else:
+                        c.execute('SELECT package FROM qcloud365.project')
+                        data = journal.augment(bytes(c.fetchone()[0]))
                 else:
                     device, actor, editable = access.authenticate(c, self.headers)
                     data = self.client_request(c, device, actor, editable)
@@ -202,7 +208,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def client_request(self, c, device, actor, editable):
         if self.command == 'GET' and self.path == '/v2/layers':
-            return dict(layers=layers.catalog(c,device))
+            return dict(layers=[layers.copy.describe(s,editable) for s in layers.catalog(c,device)])
+        if self.path.startswith('/v2/layers/'):
+            if self.command=='GET' and self.path.endswith('/copy'):
+                spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/copy')])
+                return layers.copy.generate(c,layers.copy.describe(spec,editable))
+            if self.command=='POST' and self.path.endswith('/tickets'):
+                spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/tickets')])
+                return access.ticket(c,device,spec['id'])
         if self.command == 'POST' and self.path.startswith('/v2/layers/') and self.path.endswith('/sync'):
             size = int(self.headers.get('Content-Length','0'))
             if not 0 < size <= 65536:
