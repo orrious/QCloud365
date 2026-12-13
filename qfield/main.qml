@@ -225,7 +225,10 @@ Item {
                         if (v[1] !== prior[1]) patch.status = v[1]
                         if (v[2] !== prior[2] || v[3] !== prior[3]) patch.geometry = v.slice(2)
                     }
-                    edits.push({uid:k,id:e.id,rev:s.rev[k],kind:v ? "update" : "delete",changes:patch})
+                    const original = {owner:prior[0],status:prior[1],geometry:prior.slice(2)}
+                    const expected = {}
+                    for (const name in (v ? patch : original)) expected[name] = original[name]
+                    edits.push({uid:k,id:e.id,rev:s.rev[k],kind:v ? "update" : "delete",changes:patch,expected:expected})
                 }
                 s.seq = Math.max(s.seq,e.seq)
                 s.seen[k] = v

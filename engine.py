@@ -56,7 +56,7 @@ def apply(c, edits, client, actor, merge):
     ids = []
     keys = []
     for edit in edits:
-        if not isinstance(edit,dict) or set(edit) != {'id','uid','rev','kind','changes'}:
+        if not isinstance(edit,dict) or set(edit) - {'expected'} != {'id','uid','rev','kind','changes'}:
             raise ValueError('Malformed change')
         if not isinstance(edit['id'],str) or str(UUID(edit['id'])) != edit['id']:
             raise ValueError('Expected a canonical UUID')
@@ -90,10 +90,22 @@ def apply(c, edits, client, actor, merge):
         local = proposal(base[0],edit)
         c.execute('SELECT rev,value FROM qcloud365.history WHERE uid=%s ORDER BY rev DESC LIMIT 1',(uid,))
         rev, remote = c.fetchone()
-        value, fields = merge(base[0],local,remote)
+        # A previous queued edit can merge remote fields the user has never
+        # seen. A subsequent edit must compare those fields to its local base.
+        observed = base[0]
+        if 'expected' in edit:
+            expected = edit['expected']
+            keys_needed = set(edit['changes']) if local is not None else {'owner','status','geometry'}
+            if not isinstance(expected,dict) or set(expected) != keys_needed:
+                raise ValueError('Expected values must match the edited fields')
+            observed = proposal(observed,dict(kind='update',changes=expected))
+        value, fields = merge(observed,local,remote)
         staged.append((edit, rev, remote, local, value, fields))
 
     held = any(item[-1] for item in staged)
+    if held:
+        # Conflict IDs are a pull cursor. Allocate them in commit order.
+        c.execute('SELECT pg_advisory_xact_lock(365,2)')
     result = dict(ack={}, held=held, revisions={})
     c.execute("SELECT set_config('qcloud365.client',%s,true)", (actor,))
     for edit, rev, remote, local, value, fields in staged:

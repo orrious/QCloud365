@@ -31,6 +31,12 @@ try:
     delta = post(dict(known=known,conflict=0))['points']
     assert list(delta)==['1'] and delta['1']['v'][:2]==['Office','Direct']
     assert delta['1']['rev']==known['1']+2 and delta['1']['ephemeral_id']!=replies[0]['ack'][a['id']]
+    # A second queued patch must not overwrite a field merged from another
+    # editor just because the first acknowledgment advanced the revision.
+    stale = change('1',delta['1']['rev'],status='Stale')
+    stale['expected'] = dict(status='Open')
+    assert post(dict(edits=[stale]))['held']
+    assert post(poll)['points']['1'] == delta['1']
     group = dict(edits=[change('1',known['1'],owner='Stale'),change('2',known['2'])])
     assert post(group)['held'] and post(group)['held']
     assert post(poll)['points']['2']==points['2']
@@ -42,7 +48,7 @@ try:
     assert deleted['v'] is None and deleted['ephemeral_id']==results[0]['ack'][deletion['edits'][0]['id']]
     with db, db.cursor() as c:
         c.execute("SELECT count(*) FROM qcloud365.conflicts WHERE actor='sync-test'")
-        assert c.fetchone()==(2,)
+        assert c.fetchone()==(3,)
         c.execute("SELECT actor FROM qcloud365.history WHERE ephemeral_id=%s",(replies[0]['ack'][a['id']],))
         assert c.fetchall()==[('sync-test',)]
     db.close()

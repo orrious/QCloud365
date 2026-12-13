@@ -107,6 +107,7 @@ def sync(c, payload, *, actor, editable, client_labels=DEMO_CLIENTS):
             raise access.Forbidden()
         value, fields = merge(original[0], item['v'], remote)
         if fields:
+            c.execute('SELECT pg_advisory_xact_lock(365,2)')
             args = (uid, item['rev'], rev, Json(item['v']), fields, client, actor)
             c.execute('''INSERT INTO qcloud365.conflicts(uid,base_rev,server_rev,proposal,fields,client,actor)
                          SELECT %s,%s,%s,%s,%s,%s,%s WHERE NOT EXISTS (

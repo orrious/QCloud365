@@ -78,8 +78,6 @@ def field(home, actions, expected, launch=False):
     with ZipFile(io.BytesIO(archive('QCloud365-QField.zip', Transport.environment().origin))) as z:
         source = z.read('qcloud365/main.qml').decode().rstrip()[:-1]
     source = source.replace('property string credential: ""', 'property string credential: "' + os.environ['FIELD_TOKEN'] + '"')
-    source = source.replace('write("boundary:', 'console.log("EVENT boundary",boundary,end); write("boundary:')
-    source = source.replace("const number = reply.ack[e.id]", 'console.log("ACK",JSON.stringify(sent), JSON.stringify(reply)); const number = reply.ack[e.id]')
     # Wait for a state transition, never advance merely because time elapsed.
     source += """
     Timer {
@@ -129,7 +127,7 @@ def field(home, actions, expected, launch=False):
                     raise RuntimeError("QField did not stop")
         if "REPLAY_DONE" not in trace:
             raise TimeoutError("QField never reached the expected state\n" + trace[-3000:])
-    print('\n'.join(s for s in trace.splitlines() if 'QCloud365' in s or 'CHECK' in s or 'EVENT' in s or 'ACK' in s),flush=True)
+    print('\n'.join(s for s in trace.splitlines() if 'QCloud365' in s or 'CHECK' in s),flush=True)
     for item in expected:
         if item not in trace:
             raise AssertionError('Missing '+item+'\n'+trace[-2500:])
@@ -182,9 +180,16 @@ def run(home):
         c.execute("UPDATE qcloud365.points SET status='Closed' WHERE uid='1'")
         c.execute("DELETE FROM qcloud365.points WHERE uid='2'")
     with service():
+        with closing(psycopg2.connect('')) as db, db.cursor() as c:
+            c.execute("SELECT change_id,ephemeral_id FROM qcloud365.receipt WHERE actor='field'")
+            first_pair, = c.fetchall()
         field(home,[('root.pointsLayer && root.issues.length > 0','''const rows=root.snapshot()
+              root.db.readTransaction(function(tx) {
+                  const r = tx.executeSql("SELECT local_id,ephemeral_id FROM receipts").rows
+                  for (let i=0;i<r.length;i++) console.log("CHECK pair",r.item(i).local_id,r.item(i).ephemeral_id)
+              })
               console.log("CHECK receipts",root.receiptCount()); console.log("CHECK merged", JSON.stringify(rows["1"].v),rows["2"]===null,root.issues)''')],
-              ['CHECK receipts 3', 'CHECK merged ["Sam","Closed",1.25,1.15] true Point 2 · deletion'],True)
+              ['CHECK pair %s %s' % first_pair, 'CHECK receipts 3', 'CHECK merged ["Sam","Closed",1.25,1.15] true Point 2 · deletion'],True)
         text = desktop(home,'-')
         assert "'Sam', 'Closed', 1.25, 1.15" in text and "'2': None" in text
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:

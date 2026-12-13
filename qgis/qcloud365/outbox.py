@@ -42,7 +42,9 @@ class Outbox:
                     for name, i in [('owner',0),('status',1),('geometry',slice(2,4))]:
                         if prev[i] != value[i]:
                             patch[name] = value[i]
-                edits.append(dict(id=str(uuid.uuid4()),uid=uid,changes=patch,
+                original = dict(owner=prev[0],status=prev[1],geometry=prev[2:])
+                expected = {k:original[k] for k in patch} if value is not None else original
+                edits.append(dict(id=str(uuid.uuid4()),uid=uid,changes=patch,expected=expected,
                                   kind='delete' if value is None else 'update'))
             if edits:
                 db.execute('INSERT INTO queue(command) VALUES(?)',(json.dumps(edits),))

@@ -25,11 +25,11 @@ Push one completed command at a time. The example changes only the status.
 ```json
 {"client":"QGIS","edits":[
   {"id":"a2742e56-894c-4ce3-ab4a-5bb24d33e1b2","uid":"1","rev":2,
-   "kind":"update","changes":{"status":"Reviewed"}}
+   "kind":"update","changes":{"status":"Reviewed"},"expected":{"status":"Open"}}
 ]}
 ```
 
-The service supports owner, status and geometry (a longitude and latitude pair). A deletion requires `"kind":"delete","changes":{}`. An explicitly grouped command has at most one change per feature. QC365 locks the affected rows in key order. A conflict holds the whole command. Separate commands can proceed independently.
+Clients send the locally observed values of edited fields in `expected` so that a queued edit cannot silently overwrite an unseen field merged by a preceding command. The service supports owner, status and geometry (a longitude and latitude pair). A deletion requires `"kind":"delete","changes":{}`. An explicitly grouped command has at most one change per feature. QC365 locks the affected rows in key order. A conflict holds the whole command. Separate commands can proceed independently.
 
 ```json
 {"ack":{"a2742e56-894c-4ce3-ab4a-5bb24d33e1b2":"742"},"held":false,"revisions":{"1":3}}
