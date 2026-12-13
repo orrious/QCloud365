@@ -36,6 +36,7 @@ jobs:
       - run: docker compose exec -T app python3 tests/admin_smoke.py
       - run: docker compose exec -T app python3 -m unittest discover -s tests -v
       - run: docker compose exec -T app python3 tests/plugin_smoke.py
+      - run: docker compose exec -T app python3 tests/sync_smoke.py
       - run: curl -fsS http://127.0.0.1:8765/ready
       - if: always()
         run: docker compose down

@@ -146,7 +146,7 @@ def run(home):
             ('root.pointsLayer && root.status === "Synced"', '''const r=root.snapshot()["1"]
                       console.log("CHECK office", JSON.stringify(r.v))
                       root.apply("1", r, ["Robin",r.v[1],1.25,1.15])'''),
-            ('root.read(root.path,{})["1"] === 3', 'console.log("CHECK rev",root.read(root.path,{})["1"])')
+            ('root.state().rev["1"] === 3 && root.receiptCount() === 1', 'console.log("CHECK rev",root.state().rev["1"])')
         ], ['CHECK office ["Alex","Reviewed",1,1]', 'CHECK rev 3'])
         assert "'Robin', 'Reviewed', 1.25, 1.15" in desktop(home,'-')
     field(home, [
@@ -159,7 +159,7 @@ def run(home):
         c.execute("UPDATE qcloud365.points SET status='Closed' WHERE uid='1'")
         c.execute("DELETE FROM qcloud365.points WHERE uid='2'")
     with service():
-        field(home,[('root.pointsLayer && root.issues.length > 0','''const rows=root.snapshot()
+        field(home,[('root.pointsLayer && root.issues.length > 0 && root.receiptCount() === 3','''const rows=root.snapshot()
               console.log("CHECK merged", JSON.stringify(rows["1"].v),rows["2"]===null,root.issues)''')],
               ['CHECK merged ["Sam","Closed",1.25,1.15] true Point 2 · deletion'],True)
         text = desktop(home,'-')

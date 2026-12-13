@@ -45,10 +45,11 @@ if len(sys.argv)>2 and sys.argv[2] != '-':
     layer.beginEditCommand('Edit status')
     assert layer.changeAttributeValue(1,layer.fields().indexOf('status'),sys.argv[2])
     layer.endEditCommand()
-    checkpoint = plugin.cache / 'revisions.json'
-    wait_for(lambda: not layer.isModified() and checkpoint.exists()
-             and json.loads(checkpoint.read_text())['1'] >= 2)
-    assert not layer.isModified()
+    wait_for(lambda: 'edits' not in plugin.outbox.request())
+    with plugin.outbox.transaction() as db:
+        local, server = db.execute('SELECT local_id, ephemeral_id FROM receipts').fetchone()
+        assert len(local)==36 and server.isdigit()
+    assert layer.isModified(), 'Sync must not force a QGIS save'
     assert layer.commitChanges()
 print('After',scan(layer),plugin.message,flush=True)
 plugin.unload()

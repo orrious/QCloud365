@@ -17,7 +17,7 @@ def call(path, code, body=None, auth=True, origin=base, bearer=None):
         headers['Authorization'] = 'Basic ' + token
     if bearer:
         headers['Authorization'] = 'Bearer ' + bearer
-    if path == '/sync':
+    if path in ('/sync','/v2/sync'):
         headers['X-QCloud365'] = 'demo'
     req = Request(base+path, headers=headers, data=None if body is None else json.dumps(body).encode())
     try:
@@ -61,7 +61,8 @@ if __name__ == '__main__':
     call(path,401,bearer=key)
     assert key.encode() not in call(path,200)
     ticket = json.loads(call('/tickets',200,{},bearer=key))['path']
-    assert call(ticket,200,auth=False) == call('/QCloud365.zip',200,bearer=key)
+    assert call(ticket,200,auth=False).startswith(b'PK')
+    call('/QCloud365.zip',200,bearer=key)
     call(ticket,401,auth=False)
     ticket = json.loads(call('/tickets',200,{},bearer=key))['path']
     sample = dict(client='QGIS',points={str(i):dict(rev=1,v=['Alex','Open',i,1]) for i in (1,2)})

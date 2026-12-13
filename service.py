@@ -1,5 +1,7 @@
 """Local, synthetic-data experiment only. Never bind this server externally."""
 import access
+import engine
+import journal
 import admin
 import integrations
 from transport import Transport
@@ -40,6 +42,7 @@ def install(template, *, reuse=False):
             c.execute('INSERT INTO qcloud365.project (name, package) VALUES (%s,%s)', ('QCloud365 demo', package.getvalue()))
         entries = integrations.load(ROOT / 'extensions')
         access.install(c)
+        engine.install(c)
         integrations.install(c, entries)
         return bool(entries)
 
@@ -171,10 +174,12 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.command == 'GET' and self.path.startswith('/download/'):
                     access.redeem(c, self.path)
                     c.execute('SELECT package FROM qcloud365.project')
-                    data = bytes(c.fetchone()[0])
+                    data = journal.augment(bytes(c.fetchone()[0]))
                 else:
                     device, actor, editable = access.authenticate(c, self.headers)
                     data = self.client_request(c, device, actor, editable)
+        except engine.ReusedID:
+            return self.send(409, dict(error='Change ID already in use'))
         except Paused:
             return self.send(503, dict(error='Synchronization paused'))
         except access.Unauthorized:
@@ -189,14 +194,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, data)  # Only acknowledge committed transactions.
 
     def client_request(self, c, device, actor, editable):
-        if self.command == 'POST' and self.path == '/sync':
+        if self.command == 'POST' and self.path in ('/sync','/v2/sync'):
             n = int(self.headers.get('Content-Length','0'))
             if not 0 < n <= 65536 or self.headers.get('X-QCloud365') != 'demo':
                 raise ValueError('Invalid sync request')
             c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
             if not c.fetchone()[0]:
                 raise Paused()
-            return sync(c, json.loads(self.rfile.read(n)), actor=actor, editable=editable)
+            payload = json.loads(self.rfile.read(n))
+            if self.path == '/v2/sync':
+                return engine.exchange(c, payload, actor, editable, DEMO_CLIENTS, merge)
+            return sync(c, payload, actor=actor, editable=editable)
         if self.command == 'POST' and self.path == '/tickets':
             return access.ticket(c, device)
         if self.command == 'GET' and self.path == '/projects':
@@ -204,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
             return [dict(name=name, path='/QCloud365.zip') for name, in c.fetchall()]
         if self.command == 'GET' and self.path == '/QCloud365.zip':
             c.execute('SELECT package FROM qcloud365.project')
-            return bytes(c.fetchone()[0])
+            return journal.augment(bytes(c.fetchone()[0]))
         raise ValueError('Unknown route')
 
     do_POST = do_GET = dispatch

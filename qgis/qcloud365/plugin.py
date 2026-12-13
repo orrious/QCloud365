@@ -1,7 +1,7 @@
 """QGIS 3.40 Browser integration and synchronization for the demo working copy."""
 import io
 import json
-import os
+from .outbox import Outbox
 from pathlib import Path
 import tempfile
 import urllib.request
@@ -172,10 +172,20 @@ class QCloud365:
             if layer and layer.isValid() and Path(layer.source().split('|')[0]) == self.cache / 'points.gpkg':
                 return layer
 
+    def signals(self):
+        layer = self.bound
+        return [(layer.editCommandEnded,self.changed),
+                (layer.featureDeleted,self.deleted),
+                (layer.undoStack().indexChanged,self.schedule),
+                (layer.editingStopped,self.schedule),
+                (layer.attributeValueChanged,self.schedule),
+                (layer.geometryChanged,self.schedule)]
+
     def disconnect(self):
         if self.bound is not None:
             try:
-                self.bound.editCommandEnded.disconnect(self.schedule_commit)
+                for signal,slot in self.signals():
+                    signal.disconnect(slot)
             except (RuntimeError, TypeError):
                 pass
             self.bound = None
@@ -185,20 +195,41 @@ class QCloud365:
         self.disconnect()
         self.bound = self.layer()
         if self.bound is not None:
-            self.bound.editCommandEnded.connect(self.schedule_commit)
-            self.report('Demo active. Edit commands are saved automatically.')
+            self.outbox = Outbox(self.cache)
+            self.applying = False
+            self.removed = set()
+            self.observe()
+            for signal,slot in self.signals():
+                signal.connect(slot)
+            self.report('QCloud365 active. Completed edits synchronize immediately.')
 
-    def schedule_commit(self):
-        token = self.generation
-        QTimer.singleShot(0, lambda: self.commit(token))
+    def observe(self):
+        self.seen = scan(self.bound)
+        self.fids = {f.id():f['uid'] for f in self.bound.getFeatures()}
+        self.removed.clear()
 
-    def commit(self, token):
+    def deleted(self, fid):
+        if not self.applying and fid in self.fids:
+            self.removed.add(self.fids[fid])
+            self.schedule()
+
+    def schedule(self, *_):
+        if not self.applying:
+            token = self.generation
+            QTimer.singleShot(0, lambda: self.changed() if token == self.generation else None)
+
+    def changed(self, *_):
         layer = self.layer()
-        if token == self.generation and layer is self.bound and layer and layer.isModified() and not layer.isEditCommandActive():
-            if layer.commitChanges(False):
+        if self.applying or not layer or layer is not self.bound or layer.isEditCommandActive():
+            return
+        try:
+            now = scan(layer)
+            if now != self.seen:
+                self.outbox.capture(self.seen, now, self.removed)
+                self.observe()
                 self.tick()
-            else:
-                self.report('Local commit failed. Check pending edits.')
+        except Exception as exc:
+            self.report(str(exc))
 
     def report(self, message):
         if message != self.message:
@@ -212,24 +243,23 @@ class QCloud365:
         if not self.provider.credential:
             return
         layer = self.layer()
-        if not layer or self.reply is not None or layer.isModified() or layer.isEditCommandActive():
+        if not layer or layer is not self.bound or self.reply is not None or layer.isEditCommandActive():
             return
-        checkpoint = self.cache / 'revisions.json'
         try:
-            current = scan(layer)
-            revs = json.loads(checkpoint.read_text()) if checkpoint.exists() else {'1':1,'2':1}
-            sent = {k: dict(rev=revs[k], v=v) for k,v in current.items()}
+            sent = self.outbox.request()
+            if 'known' in sent and (layer.isModified() or scan(layer) != self.seen):
+                return
         except Exception as e:
             self.report(str(e))
             return
         token = self.generation
-        req = QNetworkRequest(QUrl(URL + '/sync'))
+        req = QNetworkRequest(QUrl(URL + '/v2/sync'))
         req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy)
         req.setRawHeader(b'Authorization', ('Bearer '+self.provider.credential).encode())
         req.setRawHeader(b'Content-Type', b'application/json')
         req.setRawHeader(b'X-QCloud365', b'demo')
         req.setTransferTimeout(5000)
-        data = json.dumps(dict(client='QGIS',points=sent)).encode()
+        data = json.dumps(sent).encode()
         reply = QgsNetworkAccessManager.instance().post(req, data)
         self.reply = reply
 
@@ -247,21 +277,29 @@ class QCloud365:
                 return
             try:
                 response = json.loads(bytes(reply.readAll()))
-                if layer.isModified() or layer.isEditCommandActive() or current != scan(layer):
+                if 'edits' in sent:
+                    self.outbox.acknowledge(sent['edits'],response)
+                    self.report('Change acknowledged')
+                    QTimer.singleShot(0,self.tick)
                     return
-                rows = response['points']
-                changes = {k: r['v'] for k,r in rows.items() if current[k] != r['v']}
+                if layer.isModified() or layer.isEditCommandActive() or self.outbox.request() != sent:
+                    return
+                current = scan(layer)
+                if current != self.seen:
+                    return
+                changes = {k:r['v'] for k,r in response['points'].items() if current[k] != r['v']}
                 if changes:
                     if layer.isEditable():
                         self.report('Exit edit mode to apply incoming updates.')
                         return
-                    apply_updates(layer, changes)
-                next_revs = {k: r['rev'] for k,r in rows.items()}
-                if revs != next_revs:
-                    tmp = checkpoint.with_suffix('.tmp')
-                    tmp.write_text(json.dumps(next_revs))
-                    os.replace(tmp, checkpoint)
-                issues = ['Point {} ({})'.format(c['uid'], ', '.join(c['fields'])) for c in response['conflicts']]
+                    self.applying = True
+                    try:
+                        apply_updates(layer, changes)
+                        self.observe()
+                    finally:
+                        self.applying = False
+                conflicts = self.outbox.checkpoint(response)
+                issues = ['Point {} ({})'.format(c['uid'], ', '.join(c['fields'])) for c in conflicts]
                 self.report('Conflicts: ' + ', '.join(issues) if issues else 'Synced')
             except Exception as e:
                 self.report(str(e))

@@ -141,44 +141,128 @@ Item {
         const mode = iface.findItemByObjectName("stateMachine")
         return editing || (form && form.visible) || (mode && mode.state === "digitize")
     }
-    function tick() {
-        if (!credential || !pointsLayer || busy) return
-        if (editing) return
+    function state() {
+        return read("sync2:"+path, {seq:0, rev:{"1":1,"2":1}, refresh:{},
+            seen:{"1":["Alex","Open",1,1],"2":["Alex","Open",2,1]},
+            conflict:0, issues:[], applying:null})
+    }
+    function checkpoint(s, receipt) {
+        db.transaction(function(tx) {
+            if (receipt) tx.executeSql("INSERT INTO receipts VALUES(?,?,?,?)",
+                [receipt.id,receipt.ephemeral,receipt.rev,receipt.held ? 1 : 0])
+            tx.executeSql("INSERT OR REPLACE INTO checkpoint VALUES(?,?)",["sync2:"+path,JSON.stringify(s)])
+        })
+    }
+    function receiptCount() {
+        let count = 0
+        db.readTransaction(tx => { count = tx.executeSql("SELECT count(*) AS n FROM receipts").rows.item(0).n })
+        return count
+    }
+    function nextEvent(s) {
+        const journal = qgisProject.mapLayer("qc365_events")
+        if (!journal) throw Error("Older cache · preserve edits and upgrade the working copy")
+        const it = QfLayerUtils.createFeatureIterator(journal)
+        let event = null
         try {
-            const rows = snapshot()
-            const revs = read(path, {"1":1,"2":1})
-            const sent = {}
-            for (const k of ["1","2"]) sent[k] = {rev:revs[k], v:rows[k] ? rows[k].v : null}
+            while (it.hasNext()) {
+                const f = it.next()
+                const seq = Number(f.id)
+                if (seq <= s.seq || (event && seq >= event.seq)) continue
+                const hex = String(f.attribute("changeid"))
+                const id = hex.slice(0,8)+"-"+hex.slice(8,12)+"-"+hex.slice(12,16)+"-"+hex.slice(16,20)+"-"+hex.slice(20)
+                const kind = String(f.attribute("kind"))
+                const uid = String(f.attribute("uid"))
+                const xy = f.geometry.asWkt(17).match(/[-+0-9.eE]+/g)
+                const value = kind === "delete" ? null :
+                    [f.attribute("owner"),f.attribute("status"),Number(xy[0]),Number(xy[1])]
+                event = {id:id,seq:seq,uid:uid,value:value}
+            }
+        } finally { it.close() }
+        return event
+    }
+    function prepare(s) {
+        for (;;) {
+            const e = nextEvent(s)
+            if (!e) break
+            const k = e.uid
+            const prior = s.seen[k]
+            if (s.applying && s.applying.uid === k && JSON.stringify(s.applying.v) === JSON.stringify(e.value)) {
+                // Incoming edits also fire GeoPackage triggers. Consume the exact echo.
+                s.rev[k] = s.applying.rev
+                delete s.refresh[k]
+                s.applying = null
+            } else if (JSON.stringify(prior) !== JSON.stringify(e.value)) {
+                if (!prior) throw Error("New features are outside this demo")
+                const patch = {}
+                const v = e.value
+                if (v) {
+                    if (v[0] !== prior[0]) patch.owner = v[0]
+                    if (v[1] !== prior[1]) patch.status = v[1]
+                    if (v[2] !== prior[2] || v[3] !== prior[3]) patch.geometry = v.slice(2)
+                }
+                return {event:e,body:{client:"QField",edits:[{uid:k,id:e.id,rev:s.rev[k],
+                        kind:v ? "update" : "delete",changes:patch}]}}
+            }
+            s.seq = e.seq
+            s.seen[k] = e.value
+            checkpoint(s,null)
+        }
+        const known = Object.assign({},s.rev)
+        for (const k in s.refresh) known[k] = 0
+        return {body:{client:"QField",known:known,conflict:s.conflict}}
+    }
+    function receive(s, sent, reply) {
+        if (sent.event) {
+            const e = sent.event
+            const number = reply.ack[e.id]
+            if (typeof number !== "string" || !/^[0-9]+$/.test(number)) throw Error("Unexpected QC365 receipt")
+            if (!reply.held) s.rev[e.uid] = reply.revisions[e.uid]
+            s.refresh[e.uid] = true
+            s.seq = e.seq
+            s.seen[e.uid] = e.value
+            checkpoint(s,{id:e.id,ephemeral:number,rev:reply.revisions[e.uid],held:reply.held})
+            soon.restart()
+            return
+        }
+        if (nextEvent(s)) { soon.restart(); return }
+        const rows = snapshot()
+        for (const k in reply.points) {
+            const row = reply.points[k]
+            const current = rows[k] ? rows[k].v : null
+            if (JSON.stringify(current) !== JSON.stringify(row.v)) {
+                if (blocked()) { report("Return to browse mode to receive changes"); return }
+                s.applying = {uid:k,v:row.v,rev:row.rev}
+                checkpoint(s,null)
+                apply(k,rows[k],row.v)
+                // Wait for the journal before advancing the revision.
+                soon.restart()
+                return
+            }
+            s.rev[k] = row.rev
+            s.seen[k] = current
+            delete s.refresh[k]
+        }
+        for (const issue of reply.conflicts) {
+            s.conflict = issue.id
+            s.issues.push("Point "+issue.uid+" · "+issue.fields.join(", "))
+        }
+        checkpoint(s,null)
+        issues = s.issues.join("\n")
+        report(issues ? "Conflict recorded" : "Synced")
+    }
+    function tick() {
+        if (!credential || !pointsLayer || busy || editing) return
+        try {
+            const s = state()
+            const sent = prepare(s)
             const session = generation
             busy = true
-            activeRequest = request("/sync", {client:"QField",points:sent}, function(reply) {
+            activeRequest = request("/v2/sync", sent.body, function(reply) {
                 busy = false
                 timeout.stop()
                 if (!pointsLayer || generation !== session || editing) return
                 if (!reply) { report("Offline or rejected · retrying"); return }
-                try {
-                    // Outbound committed values can sync during digitizing.
-                    // Wait to apply remote changes until the form is closed.
-                    const current = snapshot()
-                    let deferred = false
-                    for (const k of ["1","2"]) {
-                        const now = JSON.stringify(current[k] ? current[k].v : null)
-                        if (now !== JSON.stringify(sent[k].v)) continue
-                        const next = reply.points[k]
-                        if (now !== JSON.stringify(next.v)) {
-                            if (blocked()) { deferred = true; continue }
-                            apply(k,current[k],next.v)
-                            console.log("QCloud365 applied", k, next.rev)
-                        }
-                        if (revs[k] !== next.rev) {
-                            revs[k] = next.rev
-                            write(path, revs)
-                        }
-                    }
-                    issues = reply.conflicts.map(c => "Point "+c.uid+" · "+c.fields.join(", ")).join("\n")
-                    if (deferred) { report("Return to browse mode to receive changes"); return }
-                    report(issues ? "Conflict recorded" : "Synced")
-                } catch(e) { report(String(e)) }
+                try { receive(s,sent,reply) } catch(e) { report(String(e)) }
             })
             timeout.restart()
         } catch(e) { busy = false; report(String(e)) }
@@ -283,6 +367,7 @@ Item {
     Component.onCompleted: {
         db = LocalStorage.openDatabaseSync("QCloud365_demo","1.0","Revisions",1000000)
         db.transaction(tx => tx.executeSql("CREATE TABLE IF NOT EXISTS checkpoint (k TEXT PRIMARY KEY, data TEXT)"))
+        db.transaction(tx => tx.executeSql("CREATE TABLE IF NOT EXISTS receipts (local_id TEXT PRIMARY KEY, ephemeral_id TEXT, rev INTEGER, held INTEGER)"))
         cached = read("cached","")
         actions = iface.findItemByObjectName("welcomeActionsContainer")
         if (actions) actions.insertItem(1,welcome)

@@ -2,6 +2,8 @@
 !service.py
 !admin.py
 !access.py
+!engine.py
+!journal.py
 !schema.sql
 !package.py
 !integrations/

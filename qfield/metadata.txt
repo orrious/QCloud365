@@ -2,4 +2,4 @@
 name=QCloud365
 description=Open and synchronize the local QCloud365 point demo
 author=QCloud365 prototype
-version=0.1.0
+version=0.2.0

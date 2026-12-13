@@ -16,7 +16,7 @@ if [[ -z "${QFIELD_APPIMAGE:-}" ]]; then
 fi
 container=$(docker run -d --platform linux/amd64 "$image" sleep 1800)
 docker exec "$container" mkdir /project
-tar --exclude='__pycache__' -cf - ci deploy dist tests seed qgis qfield service.py access.py admin.py transport.py package.py integrations web schema.sql |
+tar --exclude='__pycache__' -cf - ci deploy dist tests seed qgis qfield service.py journal.py engine.py access.py admin.py transport.py package.py integrations web schema.sql |
   docker cp - "$container:/project"
 docker cp "$app" "$container:/tmp/QField.AppImage"
 docker exec "$container" chown -R ubuntu:ubuntu /project /tmp/QField.AppImage
