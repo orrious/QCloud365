@@ -28,7 +28,10 @@ root = model.dataItem(index)
 print('Browser:', root.name(),root.path(),flush=True)
 root.populate(True)
 label = 'client_test.trails' if registered else 'QCloud365 demo'
-child = next(item for item in root.children() if item.name()==label)
+children = [model.index(i,0,index) for i in range(model.rowCount(index))]
+print('Catalog:',[i.data() for i in children],flush=True)
+child_index = next(i for i in children if i.data()==label)
+child = model.dataItem(child_index)
 print('Project:',child.name(),child.path(),flush=True)
 p = QgsProject.instance()
 assert p.read(child.path())
