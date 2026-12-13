@@ -1,11 +1,13 @@
 """Check admin authentication and settings against the disposable demo stack."""
 import base64
+from io import BytesIO
+from zipfile import ZipFile
 import json
 import os
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-base = 'http://127.0.0.1:8765'
+base = os.getenv('PUBLIC_URL', 'http://127.0.0.1:8765').rstrip('/')
 token = base64.b64encode(('admin:' + os.environ['ADMIN_PASSWORD']).encode()).decode()
 
 
@@ -30,6 +32,11 @@ if __name__ == '__main__':
     call('/',401,auth=False)
     call(path,401,auth=False)
     assert b'Project settings' in call('/',200)
+    for plugin in ('QField','QGIS'):
+        route = '/plugins/QCloud365-' + plugin + '.zip'
+        call(route,401,auth=False)
+        with ZipFile(BytesIO(call(route,200))) as z:
+            assert base.encode() in b''.join(z.read(f) for f in z.namelist())
     old = json.loads(call(path,200))
     pause = dict(name='Temporary catalog',enabled=False)
     call(path,400,pause,origin='https://example.invalid')

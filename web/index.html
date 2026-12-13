@@ -15,7 +15,7 @@ h2{font-size:18px;margin:0 0 18px}section{padding:23px;border:1px solid #dce4e8;
 .metrics{grid-template-columns:repeat(3,1fr)}b{display:block;font-size:32px;font-weight:600}
 aside{display:grid;gap:18px;min-width:0}p,th,small{color:#566f7c}nav small{color:#b0cad2}
 button,input{font:inherit;border-radius:7px;border:1px solid #becdd4;padding:10px 14px;background:white;color:inherit}
-button{cursor:pointer;font-weight:600}button[type=submit]{background:#076957;color:white;border:none;width:100%}
+a{color:#076957;font-weight:600}button{cursor:pointer;font-weight:600}button[type=submit]{background:#076957;color:white;border:none;width:100%}
 input[type=text]{display:block;width:100%;margin:6px 0 16px}input[type=checkbox]{accent-color:#076957;width:17px;height:17px;vertical-align:middle}
 #state{padding:6px 13px;border-radius:18px;background:#fff1d8;color:#865000}
 #state.live{color:#065944;background:#d2f4e8}table{width:100%;border-collapse:collapse;font-size:14px}
@@ -39,10 +39,13 @@ td,th{padding:12px 5px;text-align:left;border-bottom:1px solid #edf1f3;overflow-
 <label><input type="checkbox" id="enabled"> Enable synchronization</label>
 <p>Pausing stops client sync. Direct PostGIS edits still enter history.</p>
 <button type="submit">Save settings</button></form></section>
+<section><h2>Client plugins</h2><p>Configured for <span id="origin"></span></p>
+<div class="row"><a href="/plugins/QCloud365-QGIS.zip" download>QGIS ZIP</a><a href="/plugins/QCloud365-QField.zip" download>QField ZIP</a></div></section>
 <section><h2>Recent conflicts</h2><div id="issues"></div></section></aside>
 </div></main>
 <script>
 const el=id=>document.getElementById(id)
+el('origin').textContent=location.origin
 let dirty=false,busy=false
 el('settings').oninput=()=>{dirty=true;el('msg').textContent='Unsaved settings'}
 async function load(save=false){

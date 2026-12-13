@@ -5,4 +5,4 @@ apt-get -o Acquire::Retries=3 update
 apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
   python3-qgis python3-psycopg2 postgresql postgresql-18-postgis-3 \
   xvfb xauth fonts-dejavu-core libxkbcommon-x11-0 libxcb-cursor0 \
-  libpulse0 libgl1-mesa-dri libnss3 libasound2t64 libfuse2t64 libegl1 libopengl0 ca-certificates curl
+  libpulse0 libgl1-mesa-dri libnss3 libasound2t64 libfuse2t64 libegl1 libopengl0 ca-certificates curl openssl nginx

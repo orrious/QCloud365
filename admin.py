@@ -49,7 +49,7 @@ def handle(handler, cursor):
         raise ValueError('Unknown route')
     if handler.command == 'POST':
         size = int(handler.headers.get('Content-Length','0'))
-        if (handler.headers.get('Origin') != 'http://127.0.0.1:8765'
+        if (handler.headers.get('Origin') != handler.server.transport.origin
                 or handler.headers.get('X-QCloud365') != 'admin' or not 0 < size <= 2048):
             raise ValueError('Invalid settings request')
         update(cursor, json.loads(handler.rfile.read(size)))

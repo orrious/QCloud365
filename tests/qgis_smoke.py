@@ -2,8 +2,9 @@
 from pathlib import Path
 import json
 import sys
+import os
 import time
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'qgis'))
+sys.path.insert(0, os.environ.get('TEST_PLUGIN',str(Path(__file__).resolve().parents[1] / 'qgis')))
 from qgis.core import QgsApplication, QgsBrowserModel, QgsProject
 from qcloud365.plugin import QCloud365, scan
 

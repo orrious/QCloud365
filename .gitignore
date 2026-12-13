@@ -3,3 +3,9 @@ __pycache__/
 *.gpkg-wal
 *.gpkg-shm
 .env
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+.env.*

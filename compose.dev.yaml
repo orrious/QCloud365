@@ -2,6 +2,7 @@ services:
   app:
     volumes:
       - ./service.py:/app/service.py:ro
+      - ./transport.py:/app/transport.py:ro
       - ./admin.py:/app/admin.py:ro
       - ./web:/app/web:ro
       - ./schema.sql:/app/schema.sql:ro

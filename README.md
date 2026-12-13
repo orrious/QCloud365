@@ -4,7 +4,13 @@
 
 [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
 
-## Run the container stack
+## HTTPS with Docker Compose
+
+**[Use an existing Nginx reverse proxy](deploy/README.md)** by setting `PUBLIC_URL=https://gis.example.org` in `.env` and including [the proxy location](deploy/nginx.conf) in your TLS server block. Your certificates stay on Nginx. For direct HTTPS, [mount your certificate chain and key](deploy/README.md#direct-https-with-mounted-pem-files) with `compose.tls.yaml`.
+
+Use the plugin ZIPs from the authenticated management dashboard for HTTPS. The files in `dist/` target the loopback demo. Restrict the prototype to a trusted network until the project and sync endpoints support authentication.
+
+## Run the local HTTP demo
 
 Use Docker with Compose v2 on Linux. Start in the repository root. No host Python or database installation is needed.
 
@@ -17,7 +23,7 @@ Run the configuration script once. It generates separate passwords in a local, i
 
 Open [QCloud365 management](http://127.0.0.1:8765/) and sign in as **admin** using `ADMIN_PASSWORD` from `.env`. Inspect the latest changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
 
-**Local proof of concept only.** Use synthetic data and disposable profiles. The dashboard uses HTTP Basic authentication on loopback. Other local processes can access the unauthenticated demo sync API. Do not expose this stack to the internet. Production deployments still need TLS, user authentication and database permission mapping.
+**Local proof of concept only.** Use synthetic data and disposable profiles. The local demo uses HTTP Basic authentication on loopback. Other local processes can access the unauthenticated demo sync API. Do not expose this stack to the internet. Production deployments still need TLS, user authentication and database permission mapping.
 
 ## Try the clients
 

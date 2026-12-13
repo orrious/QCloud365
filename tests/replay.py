@@ -1,5 +1,7 @@
 """Linux end-to-end replay. Needs a fresh *_test database with PostGIS and DISPLAY."""
 import os
+import io
+from zipfile import ZipFile
 from pathlib import Path
 import sys
 import tempfile
@@ -11,11 +13,15 @@ import psycopg2
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
+from transport import Transport
+from package import archive
 from service import DEMO_CLIENTS, Handler, ThreadingHTTPServer, install, sync
 
 @contextmanager
 def service():
-    with ThreadingHTTPServer(('127.0.0.1',8765),Handler) as http:
+    endpoint = Transport.environment()
+    with ThreadingHTTPServer(('127.0.0.1',8766 if endpoint.proxy else 8765),Handler) as http:
+        endpoint.configure(http)
         thread = Thread(target=http.serve_forever,daemon=True)
         thread.start()
         try:
@@ -28,7 +34,8 @@ def service():
 def desktop(home, status):
     text = subprocess.check_output([sys.executable, str(ROOT/'tests/qgis_smoke.py'),
                                     str(home/'office'),status], text=True,
-                                   env=dict(os.environ,HOME=str(home),QT_QPA_PLATFORM='offscreen'),
+                                   env=dict(os.environ,HOME=str(home),QT_QPA_PLATFORM='offscreen',
+                                            TEST_PLUGIN=str(home/'qgis')),
                                    timeout=45)
     print(text, flush=True)
     return text
@@ -46,7 +53,8 @@ def field(home, actions, expected, launch=False):
         conf.write_text('[General]\nenableInfoCollection=false\nwidth=410\nheight=720\n'
                         '[QField]\nCollectionFormShownV2=true\n[qfield]\n'
                         +key+'uuid=qcloud365\n'+key+'userEnabled=true\n'+key+'permissionGranted=true\n')
-    source = (ROOT/'qfield/main.qml').read_text().rstrip()[:-1]
+    with ZipFile(io.BytesIO(archive('QCloud365-QField.zip', Transport.environment().origin))) as z:
+        source = z.read('qcloud365/main.qml').decode().rstrip()[:-1]
     # Wait for a state transition, never advance merely because time elapsed.
     source += """
     Timer {
@@ -120,9 +128,12 @@ def check_external_client():
 
 
 def run(home):
+    with ZipFile(io.BytesIO(archive('QCloud365-QGIS.zip', Transport.environment().origin))) as z:
+        z.extractall(home/'qgis')
     install(ROOT/'seed')
     check_external_client()
     with service():
+        subprocess.run([sys.executable, str(ROOT/'tests/admin_smoke.py')], check=True, timeout=15)
         assert 'Reviewed' in desktop(home,'Reviewed')
         field(home, [
             ('root.actions && root.actions.count >= 4', 'welcome.clicked()'),

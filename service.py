@@ -1,5 +1,7 @@
 """Local, synthetic-data experiment only. Never bind this server externally."""
 import admin
+from transport import Transport
+from package import PLUGINS, archive
 import argparse
 import os
 import io
@@ -131,11 +133,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def dispatch(self):
-        if self.headers.get('Host') != '127.0.0.1:8765':
+        if not self.server.transport.accepts(self.headers):
             return self.send(403, {})
-        management = self.path in ('/', '/admin/settings')
+        plugin = self.path.removeprefix('/plugins/') if self.path.startswith('/plugins/') else ''
+        management = self.path in ('/', '/admin/settings') or plugin in PLUGINS
         if management and not admin.authorized(self.headers.get('Authorization','')):
             return self.send(401, {})
+        if plugin in PLUGINS and self.command == 'GET':
+            return self.send(200, archive(plugin, self.server.transport.origin))
         try:
             with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
                 if management:
@@ -172,5 +177,8 @@ if __name__ == '__main__':
     p.parse_args()
     if not os.environ.get('ADMIN_PASSWORD'):
         raise SystemExit('ADMIN_PASSWORD required')
+    transport = Transport.environment()
     install(ROOT / 'seed', reuse=True)
-    ThreadingHTTPServer(('0.0.0.0',8765), Handler).serve_forever()
+    with ThreadingHTTPServer(('0.0.0.0',8765), Handler) as server:
+        transport.configure(server)
+        server.serve_forever()

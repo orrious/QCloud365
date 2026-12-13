@@ -1,5 +1,5 @@
 # QCloud365 GIS synchronization service
-Working requirements · Draft 45
+Working requirements · Draft 46
 
 **Goal** — Office and field staff share the same projects and layers. They can work through connectivity loss, see other users’ committed changes and reconcile conflicting edits without silently losing work.
 
@@ -227,3 +227,7 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 **Agreed.** Develop, package, test and deploy QCloud365 using containers. Provide a web interface for management and configuration. Keep stock QField on Ubuntu as the client acceptance gate.
 
 **Prototype scope.** Docker Compose runs PostGIS and the service, including the local management UI. Administrators can inspect activity, edit the project catalog name and pause or resume client synchronization. The QGIS and QField plugins install into their respective applications.
+
+## Decision 44 · TLS termination
+
+**Agreed.** Prefer TLS termination at an existing Nginx reverse proxy. Also support terminating TLS in the application with read-only certificate and private key mounts. Use the configured external HTTPS origin for client downloads and dashboard requests. Keep plain HTTP confined to local development and the protected upstream hop.

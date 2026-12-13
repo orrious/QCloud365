@@ -20,17 +20,18 @@ services:
       db:
         condition: service_healthy
     environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8765}
       PGHOST: db
       PGUSER: qcloud365_app
       PGDATABASE: qcloud365
       PGPASSWORD: ${APP_PASSWORD:?Generate .env first}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Generate .env first}
     ports:
-      - "127.0.0.1:8765:8765"
+      - "127.0.0.1:${HOST_PORT:-8765}:8765"
     read_only: true
     cap_drop: [ALL]
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/projects',timeout=2)"]
+      test: ["CMD", "python3", "transport.py"]
       interval: 5s
       timeout: 3s
       retries: 12

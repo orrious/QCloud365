@@ -9,6 +9,7 @@ unset PYTHONOPTIMIZE
 work=$(mktemp -d)
 export PGHOST="$work" PGDATABASE=qcloud365_test
 cleanup() {
+  if [[ -n "${proxy_pid:-}" ]]; then kill "$proxy_pid" || true; fi
   if [[ -e "$work/db/postmaster.pid" ]]; then
     pg_ctl -D "$work/db" -m fast stop
   fi
@@ -24,6 +25,22 @@ python3 -c 'from qgis.core import Qgis; print("QGIS",Qgis.QGIS_VERSION)'
 python3 -m unittest discover -s tests -v
 initdb -D "$work/db" --auth-local=peer --auth-host=reject --locale=C.UTF-8 >/dev/null
 pg_ctl -D "$work/db" -l "$work/server.log" -o "-k $work -h ''" start || { cat "$work/server.log"; exit 1; }
+run_replay() {
 createdb "$PGDATABASE"
 psql -X -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis' -c 'SELECT version(), postgis_lib_version()'
 timeout 180 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/replay.py
+}
+
+export ADMIN_PASSWORD="$(openssl rand -hex 24)"
+export PUBLIC_URL=https://127.0.0.1:8765
+export TLS_CERT=/tmp/test-tls/server.crt TLS_KEY=/tmp/test-tls/server.key
+echo "Testing direct HTTPS"
+run_replay
+
+unset TLS_CERT TLS_KEY
+export PGDATABASE=qcloud365_proxy_test
+sed 's/127.0.0.1:8765/127.0.0.1:8766/' deploy/nginx.conf >/tmp/test-location.conf
+nginx -c "$PWD/ci/proxy.conf" -g 'daemon off;' &
+proxy_pid=$!
+echo "Testing Nginx TLS termination"
+run_replay

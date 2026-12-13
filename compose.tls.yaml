@@ -1,0 +1,20 @@
+# Direct TLS. Use compose.yaml alone for TLS terminated at your existing proxy.
+services:
+  app:
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?Set the external HTTPS origin}
+      TLS_CERT: /run/tls/fullchain.pem
+      TLS_KEY: /run/tls/privkey.pem
+    volumes:
+      - type: bind
+        source: ${CERT_FILE:?Set the host certificate chain path}
+        target: /run/tls/fullchain.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${KEY_FILE:?Set the host private key path}
+        target: /run/tls/privkey.pem
+        read_only: true
+        bind:
+          create_host_path: false
