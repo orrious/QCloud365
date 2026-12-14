@@ -142,6 +142,11 @@ class Paused(Exception):
     pass
 
 
+class RequestServer(ThreadingHTTPServer):
+    # Let Nginx queue short bursts while workers accept connections.
+    request_queue_size = 128
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 15
 
@@ -179,6 +184,12 @@ class Handler(BaseHTTPRequestHandler):
         if plugin in PLUGINS and self.command == 'GET':
             return self.send(200, archive(plugin, self.server.transport.origin))
         try:
+            # Consume bounded sync uploads before competing for a database lease.
+            if self.command=="POST" and self.path.startswith("/v2/layers/") and self.path.endswith("/sync"):
+                size = int(self.headers.get("Content-Length","0"))
+                if not 0 < size <= 65536:
+                    raise ValueError("Invalid command size")
+                self.sync_payload = self.rfile.read(size)
             with layers.pool.requests.borrow() as db, db, db.cursor() as c:
                 c.execute("SET LOCAL statement_timeout = '10s'")
                 c.execute("SET LOCAL lock_timeout = '3s'")
@@ -260,15 +271,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.command=='POST' and self.path.endswith('/tickets'):
                 spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/tickets')])
                 return access.ticket(c,device,spec['id'])
-        if self.command == 'POST' and self.path.startswith('/v2/layers/') and self.path.endswith('/sync'):
-            size = int(self.headers.get('Content-Length','0'))
-            if not 0 < size <= 65536:
-                raise ValueError('Invalid command size')
+        if self.command == "POST" and self.path.startswith("/v2/layers/") and self.path.endswith("/sync"):
             c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
             if not c.fetchone()[0]:
                 raise Paused()
             spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/sync')])
-            return layers.sync.exchange(c,spec,json.loads(self.rfile.read(size)),actor,editable)
+            return layers.sync.exchange(c,spec,json.loads(self.sync_payload),actor,editable)
         if self.command == 'POST' and self.path in ('/sync','/v2/sync'):
             n = int(self.headers.get('Content-Length','0'))
             if not 0 < n <= 65536 or self.headers.get('X-QCloud365') != 'demo':
@@ -302,6 +310,6 @@ if __name__ == '__main__':
     transport = Transport.environment()
     plugins = install(ROOT / 'seed', reuse=True)
     layers.events.start(integrations.start() if plugins else None)
-    with ThreadingHTTPServer(('0.0.0.0',8765), Handler) as server:
+    with RequestServer(('0.0.0.0',8765), Handler) as server:
         transport.configure(server)
         server.serve_forever()

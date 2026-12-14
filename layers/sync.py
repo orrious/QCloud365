@@ -16,10 +16,11 @@ def pull(c, layer, body):
     for r in known.values():
         engine.check_revision(r)
     engine.check_revision(body['conflict'])
-    c.execute("""SELECT uid,rev,value,ephemeral_id FROM (
-             SELECT DISTINCT ON (uid) uid,rev,value,ephemeral_id FROM qcloud365.feature_history
-             WHERE layer=%s ORDER BY uid,rev DESC) latest
-             WHERE rev>coalesce((%s::jsonb->>uid)::integer,0)""",(layer,Json(known)))
+    # Revisions only increase per key. Discard known rows before sorting.
+    c.execute("""SELECT DISTINCT ON (uid) uid,rev,value,ephemeral_id
+             FROM qcloud365.feature_history
+             WHERE layer=%s AND rev>coalesce((%s::jsonb->>uid)::integer,0)
+             ORDER BY uid,rev DESC""",(layer,Json(known)))
     features = {k:dict(rev=r,v=v,ephemeral_id=str(n)) for k,r,v,n in c.fetchall()}
     c.execute("""SELECT id,uid,fields,ephemeral_id FROM qcloud365.feature_conflict
                  WHERE layer=%s AND NOT EXISTS (SELECT FROM qcloud365.decision d WHERE d.proposal=(feature_conflict.proposal->>'id')::uuid) ORDER BY id""",(layer,))

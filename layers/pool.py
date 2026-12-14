@@ -15,7 +15,7 @@ class Busy(psycopg2.OperationalError):
 
 
 class Pool:
-    def __init__(self, size, timeout=2):
+    def __init__(self, size, timeout=3.5):
         if not 1 <= size <= 256:
             raise ValueError('QC365_POOL_SIZE must be between 1 and 256')
         self.timeout = timeout
