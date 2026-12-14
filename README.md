@@ -6,7 +6,7 @@
 
 ## Native server components
 
-The [C++20 sync engine and WebSocket event loop](native/README.md) build inside the app image. Rebuild with `docker compose up -d --build` after changing native code. The HTTP host, project services, administration and plugin orchestration still run in Python.
+The [C++20 access checks, layer registry, sync engine and WebSocket event loop](native/README.md) build inside the app image. Rebuild with `docker compose up -d --build` after changing native code. The HTTP host, project services, administration and plugin orchestration still run in Python.
 
 ## Live synchronization
 

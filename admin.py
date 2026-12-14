@@ -2,8 +2,7 @@
 import access
 import integrations
 import layers.events
-import base64
-import hmac
+import _qc365
 import json
 import os
 from pathlib import Path
@@ -12,11 +11,7 @@ PAGE = Path(__file__).with_name('web') / 'index.html'
 
 
 def authorized(header):
-    password = os.getenv('ADMIN_PASSWORD')
-    if not password:
-        return False
-    expected = b'Basic ' + base64.b64encode(('admin:' + password).encode())
-    return hmac.compare_digest(header.encode(), expected)
+    return _qc365.admin_authorized(header, os.getenv("ADMIN_PASSWORD", ""))
 
 
 def update(cursor, payload):

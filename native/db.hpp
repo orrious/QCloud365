@@ -33,6 +33,10 @@ public:
             throw DatabaseError(p ? PQresultErrorField(p, PG_DIAG_SQLSTATE) : nullptr);
     }
     int size() const { return PQntuples(result.get()); }
+    bool is_null(int row, int col) const {
+        require(row>=0 && row<size() && col>=0 && col<PQnfields(result.get()), "Missing database result");
+        return PQgetisnull(result.get(),row,col);
+    }
     string at(int row = 0, int col = 0) const {
         require(row < size() && col < PQnfields(result.get()), "Missing database result");
         return PQgetisnull(result.get(), row, col) ? "null" : PQgetvalue(result.get(), row, col);

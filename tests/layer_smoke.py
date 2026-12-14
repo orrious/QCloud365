@@ -64,6 +64,8 @@ def run(db):
     assert listed['id']==point['id'] and not listed['editable']
     pull = dict(known={},conflict=0)
     post(point,pull,issue([]),403)
+    post(dict(point,id="0"*36),pull,editor,403)
+    post(dict(point,id="00000000-0000-0000-0000-000000000000"),pull,editor,403)
     post(point,dict(edits=[change('1','delete',1)]),reader,403)
     baseline = post(point,pull,reader)['features']
     assert baseline['1']['rev']==1 and baseline['1']['v']['name']=='initial'

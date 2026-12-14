@@ -1,3 +1,4 @@
+#include "access.hpp"
 #include "db.hpp"
 #include <pybind11/pybind11.h>
 #include "events.hpp"
@@ -9,6 +10,19 @@ void resolve_change(uintptr_t,const string&,const string&,int,const string&);
 
 PYBIND11_MODULE(_qc365, module) {
     bind_events(module);
+    py::register_exception<Unauthorized>(module,"Unauthorized");
+    using Release = py::call_guard<py::gil_scoped_release>;
+    module.def("admin_authorized",&admin_authorized);
+    module.def("authenticate",&authenticate,Release());
+    module.def("manage",&manage,Release());
+    module.def("devices",&devices,Release());
+    module.def("package_name",&package_name);
+    module.def("ticket",&ticket,Release());
+    module.def("redeem",&redeem,Release());
+    module.def("catalog",&catalog,Release());
+    module.def("resolve",&resolve,Release());
+    module.def("grant",&grant,Release());
+    module.def("register_layers",&register_layers,Release());
     py::register_exception<Reused>(module,"Reused");
     py::register_exception<Forbidden>(module,"Forbidden");
     py::register_exception_translator([](std::exception_ptr ptr) {

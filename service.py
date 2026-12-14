@@ -177,7 +177,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,(ROOT/'web/timeline.html').read_text())
         plugin = self.path.removeprefix('/plugins/') if self.path.startswith('/plugins/') else ''
         management = self.path == '/' or self.path.startswith('/admin/') or plugin in PLUGINS
-        if management and not admin.authorized(self.headers.get('Authorization','')):
+        if management and (len(self.headers.get_all("Authorization", [])) != 1 or
+                           not admin.authorized(self.headers["Authorization"])):
             return self.send(401, {})
         if self.command=='GET' and self.path in ('/v2/events','/admin/events'):
             return layers.events.dashboard(self) if management else layers.events.websocket(self)
@@ -199,13 +200,10 @@ class Handler(BaseHTTPRequestHandler):
                 if management:
                     data = admin.handle(self, c)
                 elif self.command == 'GET' and self.path.startswith('/download/'):
-                    device, layer, project = access.redeem(c, self.path)
+                    device, layer, project, editable = access.redeem(c, self.path)
                     if project:
-                        c.execute("SELECT editable FROM qcloud365.device WHERE id=%s",(device,))
-                        data = layers.projects.get(c,device,c.fetchone()[0],project)
+                        data = layers.projects.get(c,device,editable,project)
                     elif layer:
-                        c.execute('SELECT editable FROM qcloud365.device WHERE id=%s',(device,))
-                        editable = c.fetchone()[0]
                         data = layers.copy.generate(c,layers.copy.describe(layers.resolve(c,device,layer),editable))
                     else:
                         c.execute('SELECT package FROM qcloud365.project')

@@ -1,6 +1,6 @@
 # QC365 native server components
 
-The application container builds a C++20 extension with pybind11, libpq and
+The application container builds a C++20 extension with pybind11, libpq, OpenSSL and
 nlohmann/json. Rebuild the app image after changes to native code, including
 when using the development Compose override. No extra service, database
 migration, port or client upgrade is required. The runtime image omits the
@@ -8,10 +8,17 @@ compiler and development headers.
 
 ## Request boundary
 
-The HTTP host authenticates the device, checks the pause switch, verifies
-the live schema and grants, and locks the layer. It hands the raw request to
-C++ while holding an exclusive pool lease. Both sides must link to the same
-system libpq. Do not substitute a psycopg2 wheel with a bundled libpq.
+The HTTP host owns the connection lease, pause switch and transaction.
+C++ verifies bearer credentials and download tickets and checks the live
+layer definition, triggers and grants before and after locking the table.
+Each sync lookup scopes discovery to the registered PostgreSQL relation.
+Catalog listing and automatic registration still scan approved schemas.
+The extension and psycopg2 must use the same system libpq. Do not install a
+psycopg2 wheel with its own bundled libpq.
+
+The current credential adapter preserves existing token digests and device
+grants for compatibility. It does not implement OpenID Connect or enforce
+per-user PostgreSQL roles. Registration still excludes RLS-enabled tables.
 
 The native exchange releases the Python GIL during validation, PostgreSQL
 queries, conflict handling, mutation and receipt creation. It never retains

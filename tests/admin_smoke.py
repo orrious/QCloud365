@@ -50,6 +50,21 @@ if __name__ == '__main__':
     call(device,400,issue,origin='https://example.invalid')
     import psycopg2
     from contextlib import closing
+    # A token issued by the previous implementation must survive the upgrade.
+    import hashlib
+    import secrets
+    previous = secrets.token_urlsafe(32)
+    with closing(psycopg2.connect('')) as db, db, db.cursor() as cursor:
+        cursor.execute("""INSERT INTO qcloud365.device(digest,actor,editable,expires_at)
+                          VALUES (%s,'previous',false,now()+interval '1 hour') RETURNING id""",
+                       (hashlib.sha256(previous.encode()).digest(),))
+        previous_id, = cursor.fetchone()
+    call('/projects',200,bearer=previous)
+    call(device,200,dict(action='revoke',id=previous_id))
+    call('/projects',401,bearer=previous)
+    call(device,400,dict(issue,editable=1))
+    call(device,400,dict(issue,layers=["not-registered"],actor="invalid-grant"))
+    assert all(d["actor"]!="invalid-grant" for d in json.loads(call(path,200))["devices"])
     expired = json.loads(call(device,200,issue))
     with closing(psycopg2.connect('')) as db, db, db.cursor() as cursor:
         cursor.execute("UPDATE qcloud365.device SET expires_at=now()-interval '1 second' WHERE id=%s",
@@ -61,6 +76,7 @@ if __name__ == '__main__':
     call(path,401,bearer=key)
     assert key.encode() not in call(path,200)
     ticket = json.loads(call('/tickets',200,{},bearer=key))['path']
+    call(ticket.replace("QCloud365.zip","QC-"+"0"*36+".zip"),401,auth=False)
     assert call(ticket,200,auth=False).startswith(b'PK')
     call('/QCloud365.zip',200,bearer=key)
     call(ticket,401,auth=False)
