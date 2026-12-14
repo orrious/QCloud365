@@ -143,7 +143,8 @@ def exchange(c,device,actor,editable,pid,body):
             held = True
             base = meta['bases'][mid][key]
         c.execute("SELECT nextval('qcloud365.change_number')")
-        reply = dict(ack={change:str(c.fetchone()[0])},base=base,held=held)
+        reply = dict(ack={change:str(c.fetchone()[0])},base=base,held=held,
+                     merged=not held and body['base']!=meta['bases'][mid][key])
         engine.record(c,[change],actor,request,reply)
         c.execute("""INSERT INTO qcloud365.project_history
             (change_id,project,layer_id,section,before_xml,after_xml,held)

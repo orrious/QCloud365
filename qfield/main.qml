@@ -101,8 +101,17 @@ Item {
     function revision(meta) { return meta.id+"-"+meta.version }
     function listProjects(items) {
         const result = items.slice()
+        const last = {}
         for (const key in savedProjects) {
-            if (!result.some(item=>revision(item)===key)) result.push(Object.assign({},savedProjects[key].meta,{cachedOnly:true}))
+            const copy = savedProjects[key]
+            if (!QfFileUtils.fileExists(copy.path)) continue
+            const id = copy.meta.id
+            if (!last[id] || (copy.opened || 0)>=(last[id].opened || 0)) last[id] = copy
+        }
+        for (const id in last) {
+            const index = result.findIndex(item=>item.id===id)
+            if (index<0) result.push(last[id].meta)
+            else result[index] = last[id].meta
         }
         shared = result
     }
@@ -148,8 +157,9 @@ Item {
             report("Missing project layers")
             return false
         }
-        savedProjects[revision(meta)] = {path:file,meta:meta}
+        savedProjects[revision(meta)] = {path:file,meta:meta,opened:Date.now()}
         write("shared",savedProjects)
+        listProjects(shared)
         const extra = []
         for (let i=0;i<meta.layers.length;i++) {
             const spec = meta.layers[i]
@@ -386,7 +396,7 @@ Item {
                     width: registeredList.width
                     height: 48
                     text: modelData.version
-                        ? modelData.name+" · "+modelData.version.slice(0,8)+(modelData.cachedOnly?" · cached":" · current")
+                        ? modelData.name
                         : modelData.schema+"."+modelData.table+(root.copies[modelData.id]?" · cached":"")
                     onClicked: modelData.version ? root.openProject(modelData) : root.openLayer(modelData)
                 }

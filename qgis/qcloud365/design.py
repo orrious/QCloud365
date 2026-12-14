@@ -29,6 +29,7 @@ class Design:
         self.path = Path(project.fileName())
         self.meta = json.loads((self.path.parent/'project.json').read_text())
         self.route = '/v2/projects/'+self.meta['id']+'/sync'
+        (self.path.parent/'last-opened').touch()
         self.file = self.path.parent/'design.sqlite'
         self.sending = False
         self.observed = self.snapshot(project)
@@ -121,4 +122,6 @@ class Design:
                        (number,result['held'],body['id']))
             if not result['held']:
                 db.execute('UPDATE baseline SET digest=? WHERE layer=? AND section=?',
-                           (result['base'],body['layer'],body['section']))
+                           # After a merge our on-screen XML can still lack another author's
+                           # edits. Keep three-way comparison enabled until the reload.
+                           ('' if result.get('merged') else result['base'],body['layer'],body['section']))

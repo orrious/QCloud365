@@ -196,16 +196,24 @@ def revision(meta):
 
 
 def project_choices(cache,token,fetch):
+    # Reopen the last working copy first, even when a newer definition is
+    # available. It may contain unsent work in a layer removed upstream.
     result = {}
     if token:
         try:
             for item in json.loads(fetch('/v2/projects',token))['projects']:
-                result[revision(item)] = item
+                result[item['id']] = item
         except OSError:
             pass
+    latest = {}
     for path in projects(cache).glob('*/project.json'):
         item = json.loads(path.read_text())
-        result.setdefault(revision(item),dict(item,cachedOnly=True))
+        marker = path.parent/'last-opened'
+        stamp = (marker if marker.exists() else path).stat().st_mtime_ns
+        if (stamp>latest.get(item['id'],-1) and
+                (path.parent/('QP-'+revision(item)+'.qgs')).is_file()):
+            latest[item['id']] = stamp
+            result[item['id']] = item
     return result.values()
 
 
@@ -242,9 +250,7 @@ def project_checkout(cache,meta,token,fetch):
 
 class SharedProject(QgsDataCollectionItem):
     def __init__(self,parent,provider,meta,fetch):
-        suffix = ' · cached' if meta.get('cachedOnly') else ' · current'
-        super().__init__(parent,meta['name']+' · '+meta['version'][:8]+suffix,
-                         'qcloud365:/projects/'+revision(meta),'qcloud365')
+        super().__init__(parent,meta['name'],'qcloud365:/projects/'+meta['id'],'qcloud365')
         self.meta,self.source,self.fetch = meta,provider,fetch
         self.setIconName('mIconDbSchema.svg')
 

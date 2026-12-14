@@ -6,7 +6,7 @@
 
 ## Multi-layer projects
 
-[Set up PostgreSQL project synchronization](layers/PROJECTS.md). Open the same version in QGIS and QField with its symbology, forms, relationships and settings. Authorized QGIS authors can publish individual design sections. Each layer synchronizes edits independently. Clients automatically open a new project revision after pending edits have synchronized and editing has stopped.
+[Set up PostgreSQL project synchronization](layers/PROJECTS.md). Open the same version in QGIS and QField with its symbology, forms, relationships and settings. Authorized design edits sync automatically from QGIS. [Any authorized REST client](layers/PROJECTS.md#rest-integration) can read changes and submit edits with retry protection. Each layer synchronizes edits independently. Clients automatically open a new project revision after pending edits have synchronized and editing has stopped.
 
 ## Registered PostGIS layers
 

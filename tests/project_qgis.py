@@ -159,6 +159,8 @@ def upgrade(p):
         raise TimeoutError((plugin.message,trail.message,p.isDirty(),trail.outbox.request()))
     assert path.exists() and 'edits' not in trail.outbox.request()
     assert p.readEntry('Survey','/season')[0]=='spring'
+    chosen, = registered.project_choices(plugin.cache,None,fetch)
+    assert registered.revision(chosen)==Path(p.fileName()).parent.name
     assert next(p.mapLayersByName('trails')[0].getFeatures())['name']=='Replayed office'
     plugin.unload()
     print('PASS: QGIS replayed offline edits before automatic project update')

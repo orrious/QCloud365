@@ -321,7 +321,7 @@ def run(home):
             env=dict(os.environ,TEST_PLUGIN=str(home/'qgis'),HOME=str(home),QT_QPA_PLATFORM='offscreen'))
         field(home,[
             ('root.actions && root.shared.length===1','root.openProject(root.shared[0])'),
-            ('root.workers.length===1 && Object.keys(root.savedProjects).length===2 && root.status==="Synced"', '''
+            ('root.workers.length===1 && Object.keys(root.savedProjects).length===2 && root.shared.length===1 && root.shared[0].version===root.activeProject.version && root.status==="Synced"', '''
                 for (const w of [primary,root.workers[0]]) {
                     const key = w.layerSpec.table==="trails" ? "17" : "5"
                     console.log("CHECK updated",w.snapshot()[key].v.name)
