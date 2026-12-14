@@ -115,3 +115,9 @@ docker compose down
 ```
 
 The Ubuntu test container runs the actual QGIS Browser model, native edit commands and stock QField using a temporary plugin copy. The Compose CI job tests the dashboard API, access controls and synchronization settings. The installed plugins run inside their respective GIS clients.
+
+## Checking a commit before pushing
+
+Run `bash ci/preflight.sh` to test HEAD in a temporary checkout. This runs the same Compose and Ubuntu QField suites as GitHub Actions. It uses a separate database, temporary credentials and a dynamically allocated port. Set `QFIELD_APPIMAGE` to an absolute path to reuse a local QField 4.4.1 AppImage. The Ubuntu test verifies its checksum.
+
+To enable the optional pre-push check in a clone without existing hooks, run `git config --local core.hooksPath ci`. The hook checks each outgoing branch tip and reuses the result when the exact commit already passed locally. If you already have a pre-push hook, integrate `ci/pre-push` into it instead. GitHub runs both jobs independently on every push.

@@ -14,11 +14,11 @@ app=${QFIELD_APPIMAGE:-$work/QField.AppImage}
 if [[ -z "${QFIELD_APPIMAGE:-}" ]]; then
   curl -fLsS --retry 3 https://github.com/opengisch/QField/releases/download/v4.4.1/qfield-v4.4.1-linux-x64.AppImage -o "$app"
 fi
-container=$(docker run -d --platform linux/amd64 "$image" sleep 1800)
+container=$(docker run -d --tmpfs /tmp:exec,size=1536m --tmpfs /var/cache/apt/archives:size=1024m --tmpfs /var/lib/apt/lists:size=512m --platform linux/amd64 "$image" sleep 1800)
 docker exec "$container" mkdir /project
 tar --exclude='__pycache__' -cf - ci deploy dist tests seed qgis qfield service.py journal.py engine.py access.py admin.py transport.py package.py layers integrations web schema.sql |
   docker cp - "$container:/project"
-docker cp "$app" "$container:/tmp/QField.AppImage"
+docker exec -i "$container" sh -c 'cat > /tmp/QField.AppImage' < "$app"
 docker exec "$container" chown -R ubuntu:ubuntu /project /tmp/QField.AppImage
 docker exec -w /project "$container" bash ci/dependencies.sh
 docker exec -w /project "$container" bash ci/test-cert.sh

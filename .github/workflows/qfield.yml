@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Test stock QField in Ubuntu 26.04
@@ -16,33 +16,18 @@ jobs:
         run: |
           set -o pipefail
           bash ci/ubuntu.sh 2>&1 | tee ubuntu.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: qfield-ubuntu-log
           path: ubuntu.log
   compose:
-    env:
-      COMPOSE_FILE: compose.yaml:compose.plugins.yaml
-      QC365_SCHEMAS: survey_test
-      QC365_PROJECT_SCHEMAS: survey_test
-      QC365_PROJECT_EDITORS: office,integration
     name: Container stack and management API
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sh ci/config.sh
-      - run: docker compose up --build --wait --wait-timeout 180 -d
-      - run: docker compose exec -T app python3 tests/admin_smoke.py
-      - run: docker compose exec -T app python3 -m unittest discover -s tests -v
-      - run: docker compose exec -T app python3 tests/plugin_smoke.py
-      - run: docker compose exec -T app python3 tests/sync_smoke.py
-      - run: docker compose exec -T app python3 tests/layer_smoke.py
-      - run: docker compose exec -T app python3 tests/project_smoke.py
-      - run: docker compose exec -T app python3 tests/socket_smoke.py
-      - run: curl -fsS http://127.0.0.1:8765/ready
-      - if: always()
-        run: docker compose down
+      - name: Run isolated Compose integration tests
+        run: bash ci/compose.sh
