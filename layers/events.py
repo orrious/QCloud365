@@ -38,8 +38,10 @@ def install(c):
                     PERFORM pg_notify('qc365','project:'||md5(TG_TABLE_SCHEMA)||md5(NEW.name));
                 END IF;
                 RETURN NULL;
-            ELSIF topic='settings' AND OLD.enabled IS NOT DISTINCT FROM NEW.enabled THEN
-                topic := 'demo';
+            ELSIF topic='settings' THEN
+                IF OLD.enabled IS NOT DISTINCT FROM NEW.enabled THEN
+                    topic := 'demo';
+                END IF;
             ELSIF topic='layer' THEN topic := 'layer:'||NEW.layer::text;
             ELSIF topic='device' THEN topic := 'device:'||COALESCE(NEW.id,OLD.id)::text;
             ELSIF topic='grant' THEN topic := 'device:'||COALESCE(NEW.device,OLD.device)::text;
