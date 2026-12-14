@@ -1,0 +1,43 @@
+# QC365 container audit log
+
+The application container writes newline-delimited JSON to stdout. To follow
+the records locally, run the command below from the Compose project directory.
+
+```sh
+docker compose logs --no-log-prefix --no-color --follow app
+```
+
+Each record includes a UTC timestamp in `time`, `level`, `service` and `event`.
+Use `request_id` to join HTTP, administration and WebSocket events. A
+WebSocket retains its request ID until it closes. The current compatibility
+API records a credential's assigned actor and device ID. The actor label is
+not an independently verified human identity.
+
+| Event | Meaning |
+| --- | --- |
+| `server.ready` | The HTTP listener is ready. |
+| `http.request` | The server selected a response status. Includes a route template and method. The optional `held` flag identifies held commands. |
+| `admin.authenticated` | The administrator authenticated to the dashboard. Each Basic request is independently verified. |
+| `auth.failed`, `access.denied` | Authentication or authorization failed. An expired or revoked bearer credential is identified when presented. |
+| `session.opened`, `session.closed` | A scoped WebSocket session opened or ended. Expiry is recorded on close. |
+| `credential.issued`, `credential.revoked` | The administration transaction committed. Issuance includes the approved layer IDs and write flag. |
+| `plugin.enable`, `plugin.disable`, `plugin.run`, `settings.updated`, `layers.scanned` | An administrative change or request committed. A queued plugin run may still fail. |
+| `database.error`, `request.error`, `http.protocol_error`, `service.message` | Operational events, including listener and plugin warnings. |
+
+The log omits credential values, HTTP headers, raw URLs, query strings, request
+bodies and feature data. Keep nginx download URLs out of access logs as in
+the supplied proxy configuration. Protect access to container logs because
+they contain actor names, grant information and identifiers.
+
+## Coverage and retention
+
+Docker's configured log driver controls rotation and retention. Forward stdout
+to a restricted collector for long-term storage. Stdout alone cannot guarantee
+delivery across crashes or provide tamper-proof retention.
+
+Direct PostgreSQL logins, role edits, password resets and changes at an
+external identity provider take place outside this HTTP process. Collect those
+events at the database and provider. Use their security event records, never
+raw password-bearing statements. QC365 does not yet ingest these feeds or
+schedule notifications for dormant credentials reaching expiry. Data edits
+made directly in PostGIS remain tracked by registered-layer history triggers.

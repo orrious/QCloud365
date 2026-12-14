@@ -8,6 +8,10 @@
 
 The [C++20 access checks, layer registry, sync engine and WebSocket event loop](native/README.md) build inside the app image. Rebuild with `docker compose up -d --build` after changing native code. The HTTP host, project services, administration and plugin orchestration still run in Python.
 
+## Audit logging
+
+[Follow the application log](deploy/AUDIT.md) for JSON records on stdout, event definitions and coverage limits.
+
 ## Live synchronization
 
 [WebSocket notifications and upgrade instructions](layers/NOTIFICATIONS.md) cover PostgreSQL triggers, Nginx and integration clients. The server tracks each connection’s active workspace. Clients receive notifications for the open project and its layers and catch up after reconnecting. Existing deployments need the updated proxy include for WebSocket upgrades.

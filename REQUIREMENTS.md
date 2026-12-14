@@ -96,6 +96,12 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 **Agreed.** Support both existing PostgreSQL usernames and passwords and OpenID Connect single sign-on through the service. Map verified identities to authorized PostgreSQL roles. Both methods follow the same data permissions and row-level security rules in Decision 11.
 
+### Security event logging
+
+**Agreed.** Emit structured security and operational events to container stdout. Cover successful and failed sign-ins, access denials, session and credential lifecycle, changes to user roles and permissions, direct PostgreSQL login grants and removals, password changes and expiry. Include the time, actor, target, action and outcome when known. Never log passwords, token values or private keys.
+
+**Integration needed.** Collect events from the authority that performs each action. External provider and direct database changes require their own audit sources. Distinguish an actual expiry event from the later rejection of an expired credential.
+
 ## Decision 13 · Offline authentication
 
 **Agreed.** If a session expires while offline, allow continued editing for an administrator-configurable period, defaulting to 30 days. After that period, pause further editing until reauthentication. Always preserve unsynchronized edits. Revalidate identity and current permissions before synchronizing.
