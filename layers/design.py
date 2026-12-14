@@ -12,7 +12,7 @@ def install(c):
     c.execute("""CREATE TABLE IF NOT EXISTS qcloud365.project_history (
         change_id uuid PRIMARY KEY REFERENCES qcloud365.receipt(change_id),
         project uuid NOT NULL, layer_id text NOT NULL, section text NOT NULL,
-        before_xml text, proposed_xml text, held boolean NOT NULL
+        before_xml text, after_xml text, held boolean NOT NULL
     )""")
 
 
@@ -130,9 +130,15 @@ def exchange(c,device,actor,editable,pid,body):
             raise projects.Conflict()
         original = lookup(ET.fromstring(xml),mid).find(key)
         held = False
+        after = original
         try:
             result = projects.publish(c,device,actor,editable,pid,body,(meta,xml,table,blob))
             base = result['base']
+            # Record what every reader sees after the merge, without native database URIs.
+            changed = next(projects.available(c,device,editable,editing=pid),None)
+            if not changed:
+                raise ValueError('Change would make the project unreadable')
+            after = lookup(ET.fromstring(changed[1]),mid).find(key)
         except projects.Conflict:
             held = True
             base = meta['bases'][mid][key]
@@ -142,6 +148,6 @@ def exchange(c,device,actor,editable,pid,body):
         c.execute("""INSERT INTO qcloud365.project_history
             (change_id,project,layer_id,section,before_xml,after_xml,held)
             VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-            (change,pid,mid,key,text(original),body['xml'],held))
+            (change,pid,mid,key,text(original),text(after),held))
         return reply
     raise access.Forbidden()
