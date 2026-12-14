@@ -112,12 +112,15 @@ el('rescan').onclick=async()=>{
   el('accessMsg').textContent='Schema scan complete'
  }catch(e){el('accessMsg').textContent=e.message}
 }
-function showDevices(devices){
+function showDevices(devices,connected){
  el('devices').replaceChildren()
  for(const d of devices){
   const row=document.createElement('p')
   row.className='row'
   row.textContent='#'+d.id+' · '+d.actor+' · '+(d.editable?'Editor':'Reader')+' · expires '+new Date(d.expires).toLocaleDateString()
+  for(const session of connected.filter(s=>s.device===d.id)){
+   row.append(' · Online · '+session.name)
+  }
   if(d.layers.length)row.append(' · '+d.layers.length+' additional layer(s)')
   const btn=document.createElement('button')
   btn.textContent='Revoke'
@@ -201,7 +204,7 @@ async function load(save=false){
   el('issues').append(div)
  }
  showLayers(data.layers)
- showDevices(data.devices)
+ showDevices(data.devices,data.connected)
  showPlugins(data.plugins)
  el('updated').textContent='Updated '+new Date().toLocaleTimeString()
  }catch(e){el('state').textContent='Unavailable';el('state').className='';el('msg').className='error';el('msg').textContent=e.message}

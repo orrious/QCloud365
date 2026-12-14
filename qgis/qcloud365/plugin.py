@@ -268,6 +268,7 @@ class QCloud365:
             self.iface.addPluginToMenu('QCloud365',self.choose)
         QgsApplication.dataItemProviderRegistry().addProvider(self.provider)
         QgsProject.instance().readProject.connect(self.attach)
+        QgsProject.instance().aboutToBeCleared.connect(self.disconnect)
         self.attach()
 
     def unload(self):
@@ -283,6 +284,7 @@ class QCloud365:
             self.reply.abort()
         self.disconnect()
         QgsProject.instance().readProject.disconnect(self.attach)
+        QgsProject.instance().aboutToBeCleared.disconnect(self.disconnect)
         QgsApplication.dataItemProviderRegistry().removeProvider(self.provider)
 
     def layer(self):
@@ -312,7 +314,10 @@ class QCloud365:
 
     def signals(self):
         layer = self.bound
-        return [(layer.editCommandEnded,self.changed), (layer.featureAdded,self.added),
+        design = self.parent_sync
+        signals = [(layer.styleChanged,design.design_changed),
+                   (layer.configChanged,design.design_changed)] if design else []
+        return signals+[(layer.editCommandEnded,self.changed), (layer.featureAdded,self.added),
                 (layer.featureDeleted,self.deleted),
                 (layer.undoStack().indexChanged,self.schedule),
                 (layer.editingStopped,self.schedule),(layer.editingStopped,self.resume),
@@ -503,8 +508,6 @@ class QCloud365:
                     child.bind(item)
                 self.design = Design(project)
                 self.design_signals = [project.dirtySet,project.projectSaved,project.relationManager().changed]
-                for child in self.sessions:
-                    self.design_signals.extend([child.bound.styleChanged,child.bound.configChanged])
                 for signal in self.design_signals:
                     signal.connect(self.design_changed)
                 self.subscribe()

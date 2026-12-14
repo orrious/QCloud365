@@ -130,6 +130,13 @@ def start(wake_jobs=None):
         raise RuntimeError('Could not establish PostgreSQL LISTEN')
 
 
+def connected():
+    with _lock:
+        return [dict(device=s.device,project=s.project,name=s.name,
+                     layers=sorted(t[6:] for t in s.topics if t.startswith('layer:')))
+                for s in _streams if isinstance(s,Subscription)]
+
+
 def dashboard(handler):
     mailbox = queue.Queue(maxsize=64)
     mailbox.overflow = False
@@ -165,10 +172,14 @@ class Subscription:
         self.pending = set()
         self.topics = set()
         self.project = None
+        self.name = None
 
     def close(self):
         with _lock:
+            registered = self in _streams
             _streams.discard(self)
+        if registered:
+            broadcast('admin')
         self.reader.close()
         self.writer.close()
 
@@ -190,16 +201,20 @@ class Subscription:
                 self.refresh(c)
             elif set(request)=={'token','layer'} and isinstance(request['layer'],str):
                 spec = resolve(c,self.device,request['layer'])
+                self.name = spec['schema']+'.'+spec['table']
                 self.topics.add('layer:'+spec['id'])
             elif set(request)=={'token','demo'} and request['demo'] is True:
+                self.name = 'QCloud365 demo'
                 self.topics.add('demo')
             else:
                 raise access.Forbidden()
             with _lock:
                 _streams.add(self)
+        broadcast('admin')
 
     def refresh(self,c):
         for meta,_,topic in projects.available(c,self.device,self.editable,subscription=self.project):
+            self.name = meta['name']
             self.version = meta['version']
             self.project_topic = topic
             with _lock:

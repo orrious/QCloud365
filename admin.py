@@ -1,7 +1,7 @@
 """Local administration for a single demo project."""
 import access
 import integrations
-import layers
+import layers.events
 import base64
 import hmac
 import json
@@ -42,7 +42,7 @@ def dashboard(cursor):
     conflicts = cursor.fetchall()
     cursor.execute('SELECT count(*) FROM qcloud365.conflicts')
     return dict(name=name,enabled=enabled,points=points,revisions=revisions,history=history,
-                conflicts=conflicts,total=cursor.fetchone()[0], plugins=integrations.catalog(cursor), devices=access.devices(cursor), layers=layers.catalog(cursor))
+                conflicts=conflicts,total=cursor.fetchone()[0], plugins=integrations.catalog(cursor), devices=access.devices(cursor), connected=layers.events.connected(), layers=layers.catalog(cursor))
 
 
 def handle(handler, cursor):
