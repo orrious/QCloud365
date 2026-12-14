@@ -274,4 +274,5 @@ def publish(c,device,actor,editable,pid,body,locked=None):
     c.execute(sql.SQL("""UPDATE {} SET content=%s,
         metadata=metadata || jsonb_build_object('last_modified_time',now(),'last_modified_user',%s::text)
         WHERE name=%s""").format(table),(out.getvalue(),actor,meta['name']))
+    c.execute("SELECT pg_notify('qc365','projects')")
     return dict(base=digest(replacement))

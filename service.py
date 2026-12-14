@@ -6,6 +6,7 @@ import layers.sync
 import layers.copy
 import layers.projects
 import layers.design
+import layers.events
 import admin
 import integrations
 from transport import Transport
@@ -50,6 +51,7 @@ def install(template, *, reuse=False):
         layers.install(c)
         layers.design.install(c)
         integrations.install(c, entries)
+        layers.events.install(c)
         return bool(entries)
 
 
@@ -167,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
         management = self.path == '/' or self.path.startswith('/admin/') or plugin in PLUGINS
         if management and not admin.authorized(self.headers.get('Authorization','')):
             return self.send(401, {})
+        if self.command=='GET' and self.path in ('/v2/events','/admin/events'):
+            return layers.events.stream(self,management)
         if plugin in PLUGINS and self.command == 'GET':
             return self.send(200, archive(plugin, self.server.transport.origin))
         try:
@@ -281,9 +285,8 @@ if __name__ == '__main__':
     if not os.environ.get('ADMIN_PASSWORD'):
         raise SystemExit('ADMIN_PASSWORD required')
     transport = Transport.environment()
-    if install(ROOT / 'seed', reuse=True):
-        integrations.start()
-    layers.start()
+    plugins = install(ROOT / 'seed', reuse=True)
+    layers.events.start(integrations.start() if plugins else None)
     with ThreadingHTTPServer(('0.0.0.0',8765), Handler) as server:
         transport.configure(server)
         server.serve_forever()

@@ -18,6 +18,9 @@ Item {
     function reset() {
         synced = false
         generation++
+        pending = false
+        soon.stop()
+        retry.stop()
         pointsLayer = null
         editing = false
         boundary = -1
@@ -27,7 +30,11 @@ Item {
         busy = false
         issues = ""
     }
-    function start() { soon.restart() }
+    property bool pending: false
+    function start() {
+        if (busy || editing || host.upgrading) pending = true
+        else soon.restart()
+    }
     property var pointsLayer: null
     property string path: ""
     property string issues: ""
@@ -339,10 +346,14 @@ Item {
         checkpoint(s,[])
         issues = s.issues.join("\n")
         synced = true
+        host.reconsiderUpdate()
         report(issues ? "Conflict recorded" : "Synced")
     }
     function tick() {
-        if (!credential || !pointsLayer || busy || editing || host.upgrading) return
+        if (!credential || !pointsLayer) return
+        if (busy || editing || host.upgrading) { pending = true; return }
+        pending = false
+        retry.stop()
         synced = false
         try {
             const s = state()
@@ -354,7 +365,8 @@ Item {
                 busy = false
                 timeout.stop()
                 if (!pointsLayer || generation !== session || editing) return
-                if (!reply) { report("Offline or rejected · retrying"); return }
+                if (!reply) { retry.restart(); report("Offline or rejected · retrying"); return }
+                if (pending) soon.restart()
                 try { receive(s,sent,reply) } catch(e) { report(String(e)) }
             })
             timeout.restart()
@@ -365,10 +377,29 @@ Item {
     Timer { id: timeout; interval: 5000; onTriggered: {
         if (root.activeRequest) root.activeRequest.abort()
         root.busy = false
+        retry.restart()
         root.report("Offline · retrying")
     } }
     Timer { id: soon; interval: 80; onTriggered: root.tick() }
-    Timer { interval: 900; running: !!root.pointsLayer; repeat: true; onTriggered: root.tick() }
+    Timer { id: retry; interval: 1500; onTriggered: root.start() }
+    Connections {
+        target: iface.findItemByObjectName("featureForm")
+        function onVisibleChanged() {
+            if (!target.visible) {
+                if (!root.synced && root.pointsLayer) root.start()
+                host.reconsiderUpdate()
+            }
+        }
+    }
+    Connections {
+        target: iface.findItemByObjectName("stateMachine")
+        function onStateChanged() {
+            if (target.state!=="digitize") {
+                if (!root.synced && root.pointsLayer) root.start()
+                host.reconsiderUpdate()
+            }
+        }
+    }
     Connections {
         target: root.pointsLayer
         function onEditingStarted() { root.editing = true; root.boundary = root.journalEnd() }

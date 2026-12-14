@@ -210,5 +210,6 @@ async function load(save=false){
 el('settings').onsubmit=e=>{e.preventDefault();load(true)}
 el('refresh').onclick=()=>load()
 load()
-setInterval(()=>load(),10000)
+const events = new EventSource('/admin/events')
+events.onmessage = () => load()
 </script></html>

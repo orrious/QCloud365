@@ -1,9 +1,6 @@
 """Registration by relation identity, restricted to operator-approved schemas."""
-from contextlib import closing
 import logging
 import os
-import threading
-import time
 import psycopg2
 from pathlib import Path
 from psycopg2 import sql
@@ -102,23 +99,6 @@ def install(c):
     c.execute(Path(__file__).with_name('schema.sql').read_text())
     c.execute("SET LOCAL lock_timeout = '3s'")
     register(c)
-
-
-def start():
-    if not os.getenv('QC365_SCHEMAS','').strip():
-        return
-
-    def poll():
-        while True:
-            time.sleep(30)
-            try:
-                with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
-                    c.execute("SET LOCAL lock_timeout = '3s'")
-                    register(c)
-            except psycopg2.Error as exc:
-                logging.warning('Layer registration failed (%s)',exc.pgcode)
-
-    threading.Thread(target=poll, name='layer-discovery', daemon=True).start()
 
 
 def catalog(c, device=None):

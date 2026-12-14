@@ -156,6 +156,8 @@ def run(home):
     with ZipFile(io.BytesIO(archive('QCloud365-QGIS.zip', Transport.environment().origin))) as z:
         z.extractall(home/'qgis')
     install(ROOT/'seed')
+    import layers.events
+    layers.events.start()
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
         for name in ('field', 'office'):
             os.environ[name.upper() + '_TOKEN'] = access.manage(c, dict(action='issue', actor=name, editable=True))['token']
@@ -288,6 +290,8 @@ def run(home):
             layers.grant(c,device,[stop['id']])
     with service():
         for action in ('publish','verify'):
+            if action=='verify':
+                layers.events.scan()
             subprocess.run([sys.executable,ROOT/'tests/project_qgis.py',action],check=True,timeout=35,
                 env=dict(os.environ,TEST_PLUGIN=str(home/'qgis'),HOME=str(home),QT_QPA_PLATFORM='offscreen'))
         field(home,[

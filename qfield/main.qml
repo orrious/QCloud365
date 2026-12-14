@@ -42,11 +42,64 @@ Item {
             root.updateTarget = null
         }
     }
-    Timer {
-        interval: 200
-        repeat: true
-        running: root.updated && !root.upgrading && !!root.credential
-        onTriggered: root.tryUpdate()
+    property var stream: null
+    Timer { id: reconnect; interval: 1500; onTriggered: root.subscribe() }
+    Timer { id: watchdog; interval: 25000; onTriggered: root.subscribe() }
+    Timer { id: switchWhenReady; interval: 100; onTriggered: root.tryUpdate() }
+    onCredentialChanged: Qt.callLater(subscribe)
+    onPointsLayerChanged: Qt.callLater(subscribe)
+    onUpdateTargetChanged: if (updateTarget) switchWhenReady.restart()
+    function subscribe() {
+        watchdog.stop()
+        reconnect.stop()
+        const old = stream
+        stream = null
+        if (old) old.abort()
+        if (!credential || !pointsLayer) return
+        const xhr = new XMLHttpRequest()
+        stream = xhr
+        let offset = 0
+        xhr.onreadystatechange = function() {
+            if (root.stream!==xhr) return
+            if (xhr.readyState===XMLHttpRequest.LOADING && xhr.status===200) {
+                watchdog.restart()
+                const text = xhr.responseText
+                let end
+                while ((end=text.indexOf("\n\n",offset))>=0) {
+                    const frame = text.slice(offset,end)
+                    offset = end+2
+                    if (frame.startsWith("data: ")) root.notified(JSON.parse(frame.slice(6)))
+                }
+                // Qt keeps the complete response in memory. Bound it per connection.
+                if (offset>262144) Qt.callLater(root.subscribe)
+            } else if (xhr.readyState===XMLHttpRequest.DONE) {
+                watchdog.stop()
+                root.stream = null
+                if (xhr.status===401 || xhr.status===403) {
+                    root.credential = ""
+                    root.report("Access denied · sign in again")
+                } else {
+                    root.report("Offline · reconnecting")
+                    reconnect.restart()
+                }
+            }
+        }
+        xhr.open("GET",endpoint+"/v2/events")
+        xhr.setRequestHeader("Authorization","Bearer "+credential)
+        xhr.send()
+        watchdog.restart()
+    }
+    function notified(event) {
+        const all = event.type==="ready" || event.type==="settings"
+        if (activeProject && (all || event.type==="projects" || event.type==="catalog"))
+            checkProjects()
+        for (const w of [primary].concat(workers)) {
+            if (all || (event.type==="demo" && !w.layerSpec) ||
+                    (event.type==="layer" && w.layerSpec && w.layerSpec.id===event.layer)) w.start()
+        }
+    }
+    function reconsiderUpdate() {
+        if (updateTarget) switchWhenReady.restart()
     }
     function safeToSwitch() {
         return activeProject && !pendingProject && !pendingLayer && !importingDemo && !picker.visible &&
@@ -81,13 +134,6 @@ Item {
             updateTarget = null
             iface.importUrl(endpoint+ticket.path,"QP-"+key,true)
         })
-    }
-    Timer {
-        interval: 5000
-        running: !!root.activeProject && !!root.credential
-        repeat: true
-        triggeredOnStart: true
-        onTriggered: root.checkProjects()
     }
     function checkProjects() {
         const seq = ++catalogRequest
@@ -168,7 +214,6 @@ Item {
             worker.path = file+"#"+spec.id
             worker.pointsLayer = qgisProject.mapLayer(spec.mapId)
             if (i>0) extra.push(worker)
-            worker.start()
         }
         workers = extra
         activeProject = meta
@@ -217,7 +262,6 @@ Item {
             write("copies",copies)
             pendingLayer = null
             report("Connecting")
-            primary.start()
             return true
         }
         return false
@@ -247,7 +291,6 @@ Item {
             cached = path
             write("cached", path)
             status = "Connecting"
-            primary.start()
         }
     }
     function report(message) {
@@ -353,6 +396,7 @@ Item {
     }
     Popup {
         id: picker
+        onClosed: root.reconsiderUpdate()
         parent: toolbar.Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(340, parent ? parent.width - 24 : 340)
@@ -418,6 +462,11 @@ Item {
                 onClicked: picker.close()
             }
         }
+    }
+    Component.onDestruction: {
+        const old = stream
+        stream = null
+        if (old) old.abort()
     }
     Component.onCompleted: {
         db = LocalStorage.openDatabaseSync("QCloud365_demo","1.0","Revisions",1000000)

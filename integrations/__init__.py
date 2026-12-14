@@ -183,6 +183,7 @@ def process(db, send=invoke):
 
 
 def start():
+    pending = threading.Event()
     def loop():
         from time import sleep
         while True:
@@ -190,8 +191,10 @@ def start():
                 with closing(psycopg2.connect('')) as db:
                     while not db.closed:
                         if not process(db):
-                            sleep(1)
+                            pending.wait()
+                            pending.clear()
             except psycopg2.Error:
                 logging.warning('Plugin dispatcher reconnecting')
                 sleep(3)
     threading.Thread(target=loop,name='plugins',daemon=True).start()
+    return pending.set

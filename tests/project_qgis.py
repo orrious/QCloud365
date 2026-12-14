@@ -66,6 +66,7 @@ def verify(p):
         raise TimeoutError('Project edits did not synchronize')
     trails = p.mapLayersByName('trails')[0]
     plugin.provider.credential = None
+    plugin.subscribe()
     trails.renderer().symbol().setColor(QColor('#da3045'))
     p.writeEntry('Survey','/season','winter')
     for _ in range(180):
@@ -83,6 +84,7 @@ def verify(p):
     assert plugin.design.next()==first
     queue = plugin.design
     plugin.provider.credential = os.environ['OFFICE_TOKEN']
+    plugin.subscribe()
     for _ in range(600):
         app.processEvents()
         if not queue.blocked() and not plugin.checking:
@@ -125,6 +127,7 @@ def upgrade(p):
     assert p.read(str(path))
     # Receive the field team's last online edits before working offline.
     plugin.provider.credential = token
+    plugin.subscribe()
     for _ in range(500):
         app.processEvents()
         if all(s.synced for s in plugin.sessions):
@@ -133,6 +136,7 @@ def upgrade(p):
     else:
         raise TimeoutError('Office could not establish a common baseline')
     plugin.provider.credential = None
+    plugin.subscribe()
     trail = next(s for s in plugin.sessions if s.spec['table']=='trails')
     layer = trail.bound
     assert next(layer.getFeatures())['name']=='Field trails'
@@ -149,7 +153,7 @@ def upgrade(p):
     fetch('/v2/projects/'+meta['id']+'/publish',token,dict(layer='',section='properties',
         base=meta['bases']['']['properties'],xml=ET.tostring(properties,encoding='unicode')))
     plugin.provider.credential = token
-    plugin.check_version()
+    plugin.subscribe()
     for _ in range(700):
         app.processEvents()
         if p.fileName()!=str(path):

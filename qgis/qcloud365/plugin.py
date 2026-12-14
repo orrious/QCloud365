@@ -153,7 +153,19 @@ class QCloud365:
         self.cache = Path(QgsApplication.qgisSettingsDirPath()).resolve() / 'qcloud365-demo'
         self.provider = Browser(self.cache)
         self.timer = QTimer()
+        self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.tick)
+        self.pending = False
+        self.stream = None
+        self.parent_sync = None
+        self.reconnect = QTimer()
+        self.reconnect.setSingleShot(True)
+        self.reconnect.timeout.connect(self.subscribe)
+        self.design_timer = QTimer()
+        self.design_timer.setSingleShot(True)
+        self.design_timer.timeout.connect(self.sync_design)
+        self.design_signals = []
+        self.check_again = False
         self.reply = None
         self.message = ''
         self.generation = 0
@@ -163,9 +175,6 @@ class QCloud365:
         self.member = None
         self.design = None
         self.synced = False
-        self.version_check = QTimer()
-        self.version_check.setInterval(5000)
-        self.version_check.timeout.connect(self.check_version)
         self.checking = False
         self.update = None
 
@@ -177,7 +186,7 @@ class QCloud365:
             for child in self.sessions:
                 child.synced = False
             self.provider.credential = value.strip()
-            self.check_version()
+            self.subscribe()
             self.report('Refresh QCloud365 in Browser')
 
     def choices(self):
@@ -228,12 +237,15 @@ class QCloud365:
             reply.deleteLater()
             if reply.error():
                 if self.design is design:
+                    self.design_timer.start(2000)
                     self.report('Project edit queued. Check connectivity and design permissions.')
                 return
             try:
                 result = json.loads(bytes(reply.readAll()))
                 design.acknowledge(body,result)
                 if self.design is design:
+                    if design.next():
+                        self.design_timer.start(0)
                     if result['held']:
                         self.report('Project conflict in '+body['section']+'. Local edit retained.')
                     elif not design.blocked():
@@ -252,7 +264,6 @@ class QCloud365:
             self.iface.addPluginToMenu('QCloud365',self.choose)
         QgsApplication.dataItemProviderRegistry().addProvider(self.provider)
         QgsProject.instance().readProject.connect(self.attach)
-        self.timer.start(900)
         self.attach()
 
     def unload(self):
@@ -300,12 +311,77 @@ class QCloud365:
         return [(layer.editCommandEnded,self.changed), (layer.featureAdded,self.added),
                 (layer.featureDeleted,self.deleted),
                 (layer.undoStack().indexChanged,self.schedule),
-                (layer.editingStopped,self.schedule),
+                (layer.editingStopped,self.schedule),(layer.editingStopped,self.resume),
                 (layer.attributeValueChanged,self.schedule),
                 (layer.geometryChanged,self.schedule)]
 
+    def subscribe(self):
+        self.reconnect.stop()
+        if self.stream is not None:
+            old,self.stream = self.stream,None
+            old.abort()
+        if not self.provider.credential or not (self.sessions or self.bound):
+            return
+        req = QNetworkRequest(QUrl(URL+'/v2/events'))
+        req.setAttribute(QNetworkRequest.RedirectPolicyAttribute,QNetworkRequest.ManualRedirectPolicy)
+        req.setRawHeader(b'Authorization',('Bearer '+self.provider.credential).encode())
+        req.setTransferTimeout(25000)
+        reply = QgsNetworkAccessManager.instance().get(req)
+        self.stream = reply
+        buffer = bytearray()
+
+        def incoming():
+            if self.stream is not reply:
+                return
+            buffer.extend(bytes(reply.readAll()))
+            while b'\n\n' in buffer:
+                frame,_,rest = buffer.partition(b'\n\n')
+                buffer[:] = rest
+                if frame.startswith(b'data: '):
+                    self.notified(json.loads(frame[6:]))
+
+        def closed():
+            reply.deleteLater()
+            if self.stream is not reply:
+                return
+            self.stream = None
+            if reply.attribute(QNetworkRequest.HttpStatusCodeAttribute) in (401,403):
+                self.provider.credential = None
+                self.report('Access denied. Sign in again.')
+            elif self.provider.credential:
+                self.report('Offline. Reconnecting to notifications.')
+                self.reconnect.start(1500)
+        reply.readyRead.connect(incoming)
+        reply.finished.connect(closed)
+
+    def notified(self,event):
+        kind = event['type']
+        if kind in ('ready','settings'):
+            self.check_version()
+            self.tick()
+        elif kind in ('projects','catalog'):
+            self.check_version()
+        elif kind=='demo' and self.bound and not self.spec:
+            self.tick()
+        elif kind=='layer':
+            for worker in self.sessions or [self]:
+                if worker.spec and worker.spec['id']==event['layer']:
+                    worker.tick()
+
+    def design_changed(self,*_):
+        if self.design:
+            self.design_timer.start(100)
+
+    def resume(self,*_):
+        self.timer.start(0)
+        if self.parent_sync:
+            QTimer.singleShot(0,self.parent_sync.try_update)
+
     def check_version(self):
-        if not self.sessions or self.checking or not self.provider.credential:
+        if self.checking:
+            self.check_again = True
+            return
+        if not self.sessions or not self.provider.credential:
             return
         path = Path(self.sessions[0].member)
         if path!=Path(QgsProject.instance().fileName()):
@@ -322,6 +398,9 @@ class QCloud365:
 
         def finished():
             self.checking = False
+            if self.check_again:
+                self.check_again = False
+                QTimer.singleShot(0,self.check_version)
             reply.deleteLater()
             if token!=self.generation or reply.error() or self.provider.credential!=credential:
                 return
@@ -378,7 +457,19 @@ class QCloud365:
     def disconnect(self):
         self.design = None
         self.update = None
-        self.version_check.stop()
+        self.reconnect.stop()
+        self.timer.stop()
+        self.design_timer.stop()
+        self.pending = False
+        for signal in self.design_signals:
+            try:
+                signal.disconnect(self.design_changed)
+            except (RuntimeError,TypeError):
+                pass
+        self.design_signals.clear()
+        if self.stream is not None:
+            old,self.stream = self.stream,None
+            old.abort()
         for child in self.sessions:
             child.generation += 1
             child.disconnect()
@@ -405,17 +496,23 @@ class QCloud365:
                     child = QCloud365(self.iface)
                     child.provider = self.provider
                     child.member = project.fileName()
+                    child.parent_sync = self
                     self.sessions.append(child)
                     child.bind(item)
                 self.design = Design(project)
-                self.version_check.start()
-                self.check_version()
+                self.design_signals = [project.dirtySet,project.projectSaved,project.relationManager().changed]
+                for child in self.sessions:
+                    self.design_signals.extend([child.bound.styleChanged,child.bound.configChanged])
+                for signal in self.design_signals:
+                    signal.connect(self.design_changed)
+                self.subscribe()
                 return
         except Exception as error:
             self.disconnect()
             self.report(str(error))
             return
         self.bind(registered.active(self.cache,project))
+        self.subscribe()
 
     def bind(self,active):
         self.spec = active[0] if active else None
@@ -475,7 +572,10 @@ class QCloud365:
         if not self.provider.credential:
             return
         layer = self.layer()
-        if not layer or layer is not self.bound or self.reply is not None or layer.isEditCommandActive():
+        if self.reply is not None:
+            self.pending = True
+            return
+        if not layer or layer is not self.bound or layer.isEditCommandActive():
             return
         try:
             self.synced = False
@@ -496,6 +596,7 @@ class QCloud365:
         data = json.dumps(sent).encode()
         reply = QgsNetworkAccessManager.instance().post(req, data)
         self.reply = reply
+        self.pending = False
 
         def finished():
             self.reply = None
@@ -507,14 +608,17 @@ class QCloud365:
                 self.report('Access denied. Check device permissions and sign in again.')
                 return
             if reply.error():
+                self.timer.start(1500)
                 self.report('Offline or rejected. Retrying.')
                 return
             try:
+                if self.pending:
+                    self.timer.start(0)
                 response = json.loads(bytes(reply.readAll()))
                 if 'edits' in sent:
                     self.outbox.acknowledge(sent['edits'],response)
                     self.report('Change acknowledged')
-                    QTimer.singleShot(0,self.tick)
+                    self.timer.start(0)
                     return
                 if layer.isModified() or layer.isEditCommandActive() or self.outbox.request() != sent:
                     return
@@ -542,6 +646,8 @@ class QCloud365:
                         self.applying = False
                 conflicts = self.outbox.checkpoint(response)
                 self.synced = not conflicts
+                if self.parent_sync:
+                    QTimer.singleShot(0,self.parent_sync.try_update)
                 issues = ['Point {} ({})'.format(c['uid'], ', '.join(c['fields'])) for c in conflicts]
                 self.report('Conflicts: ' + ', '.join(issues) if issues else 'Synced')
             except Exception as e:
