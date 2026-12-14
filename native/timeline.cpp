@@ -144,7 +144,7 @@ string finish_decision(uintptr_t conn, const string& actor, const string& reques
     Transaction db(conn);
     auto cmd = Json::parse(request).at("resolution");
     string id = cmd.at("id"), choice = cmd.at("choice");
-    require(!ids.empty() && ids.front()==cmd.at("proposal"),"Invalid proposal group");
+    require(!ids.empty() && ids.front()==cmd.at("proposal").get<string>(),"Invalid proposal group");
     auto reply = acknowledge(db,id,actor,request,{{"resolved",ids}});
     db(R"(INSERT INTO oneqgis.decision(proposal,resolution,choice)
           SELECT value::uuid,$2::uuid,$3 FROM jsonb_array_elements_text($1::jsonb))",
