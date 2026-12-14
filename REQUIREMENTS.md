@@ -90,6 +90,10 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 ## Decision 12 · Authentication
 
+**Agreed.** Authenticate the person using QC365. A device identifies a session and must not own user permissions or authorship. Support any standards-compliant OpenID Connect provider.
+
+**Proposed implementation.** Use the system browser and Authorization Code with PKCE for native clients. Map the verified issuer and subject together to an internal user ID. Use this stable ID for authorship and offline retry ownership. Allow a user to revoke an individual session. Bind pending changes to their original author across sign-outs and account switches.
+
 **Agreed.** Support both existing PostgreSQL usernames and passwords and OpenID Connect single sign-on through the service. Map verified identities to authorized PostgreSQL roles. Both methods follow the same data permissions and row-level security rules in Decision 11.
 
 ## Decision 13 · Offline authentication
@@ -181,6 +185,10 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 ## Decision 33 · User identity across databases
 
 **Agreed.** Allow one authenticated QCloud365 identity to map to a different approved PostgreSQL role on each registered server. Users sign in once. Each database enforces its own grants and row-level security for the mapped role.
+
+**Agreed.** Support direct user mappings and identity-provider group mappings on each database server. Combine all approved permissions through PostgreSQL role memberships.
+
+**Proposed implementation.** Provision a dedicated NOLOGIN role for each user on each server. A separate provisioning process reconciles its inherited memberships from approved direct grants and verified group claims. Reject unapproved roles and privileged membership paths. Never use an identity claim directly as a SQL role name. Keep membership administration out of the request login. Fail closed when membership information is stale, and ensure revocations apply before accepting offline work. Test PostgreSQL policy composition, including restrictive policies, under the resulting user role.
 
 ## Decision 34 · Restricted layers
 
