@@ -1,6 +1,6 @@
 # oneQGIS native server components
 
-The application container builds a C++20 extension with pybind11, libpq, OpenSSL and
+The application container builds a C++20 extension with Boost.Beast, pybind11, libpq, OpenSSL and
 nlohmann/json. Rebuild the app image after changes to native code, including
 when using the development Compose override. Use a fresh oneQGIS database
 and matching plugins. The runtime image omits the
@@ -10,8 +10,19 @@ compiler and development headers.
 
 The native router matches methods and paths, extracts project and layer
 references, and supplies redacted audit labels, upload limits, authentication
-challenges and response headers. Python handles socket I/O, TLS, HTTP parsing
-and application dispatch. Bounded command uploads finish before the host
+challenges and response headers. The C++ listener uses Boost.Beast for HTTP
+headers and OpenSSL for direct TLS 1.2 or newer. Behind nginx it checks the
+configured Host and forwarded HTTPS scheme. C++ dispatches a fixed set of
+application callbacks and releases the GIL during network I/O. The existing
+Python entry point loads the extension and supplies database transaction,
+XML, packaging, plugin and WebSocket protocol callbacks.
+
+Each listener allows 256 concurrent connections, including WebSockets and
+dashboard streams. At capacity it closes additional connections. Each HTTP
+response closes the connection. Handshakes and request headers share a
+15-second deadline and a command body gets a separate 15 seconds. Request
+headers are limited to 32 KiB. Send command uploads with Content-Length.
+Chunked uploads are unsupported. Bounded command uploads finish before the host
 borrows a database connection. Registered layer sync resolves the authorized
 layer and executes the command in one native call.
 

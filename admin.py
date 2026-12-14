@@ -4,14 +4,9 @@ import integrations
 import layers.events
 import _oneqgis
 import json
-import os
 from pathlib import Path
 
 PAGE = Path(__file__).with_name('web') / 'index.html'
-
-
-def authorized(header):
-    return _oneqgis.admin_authorized(header, os.getenv("ADMIN_PASSWORD", ""))
 
 
 def update(cursor, payload):

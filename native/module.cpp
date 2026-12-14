@@ -7,11 +7,13 @@
 
 namespace py = pybind11;
 namespace qc {
+void bind_server(py::module_&);
 string exchange(uintptr_t, const string&, const string&, const string&, bool);
 void resolve_group(uintptr_t,const string&,const string&,const string&);
 
 PYBIND11_MODULE(_oneqgis, module) {
     bind_events(module);
+    bind_server(module);
     py::class_<Route>(module,"Route")
         .def_readonly("endpoint",&Route::endpoint)
         .def_readonly("ref",&Route::ref)
@@ -23,7 +25,6 @@ PYBIND11_MODULE(_oneqgis, module) {
     module.def("route",&route);
     py::register_exception<Unauthorized>(module,"Unauthorized");
     using Release = py::call_guard<py::gil_scoped_release>;
-    module.def("admin_authorized",&admin_authorized);
     module.def("dashboard",&dashboard,Release());
     module.def("update_settings",&update_settings,py::arg("conn"),py::arg("name"),
                py::arg("enabled").noconvert(),Release());

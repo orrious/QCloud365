@@ -80,15 +80,16 @@ public:
             }
             double wake = std::min({expires,heartbeat,deadline.value_or(heartbeat)});
             pollfd fds[] = {{socket,POLLIN,0},{fd,POLLIN,0}};
+            bool buffered = peer.attr("buffered")().cast<bool>();
             int rc;
             {
                 py::gil_scoped_release unlocked;
-                rc = poll(fds,2,std::max(0,int(std::ceil((wake-start)*1000))));
+                rc = poll(fds,2,buffered ? 0 : std::max(0,int(std::ceil((wake-start)*1000))));
                 if (rc<0 && errno!=EINTR) throw std::system_error(errno,std::generic_category());
             }
             if (rc<0) continue;
             if (now()>=expires || !peer.attr("listening")().cast<bool>()) return;
-            if (fds[0].revents && !peer.attr("receive")().cast<bool>()) return;
+            if ((buffered || fds[0].revents) && !peer.attr("receive")().cast<bool>()) return;
             if (fds[1].revents && !peer.attr("dispatch")(take()).cast<bool>()) return;
             if (deadline && now()>=*deadline) {
                 for (auto& topic : due(now(),peer.attr("topics").cast<Topics>()))

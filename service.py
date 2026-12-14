@@ -22,7 +22,8 @@ import math
 from layers import audit
 import zipfile
 from contextlib import closing
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from email.message import Message
+from functools import partial
 from pathlib import Path
 
 import psycopg2
@@ -143,20 +144,23 @@ class Paused(Exception):
     pass
 
 
-class RequestServer(ThreadingHTTPServer):
-    # Let Nginx queue short bursts while workers accept connections.
-    request_queue_size = 128
+class Handler:
+    """Per-request callbacks for the native listener."""
 
-    def handle_error(self, request, client_address):
-        audit.emit("request.error", warning=True)
+    def __init__(self, transport, channel, method, path, fields, route):
+        self.transport = transport
+        self.connection = channel
+        self.command, self.path, self.route = method, path, route
+        self.headers = Message()
+        for name, value in fields:
+            self.headers[name] = value
+        self.status = 200
+        audit.begin(self)
 
-
-class Handler(BaseHTTPRequestHandler):
-    timeout = 15
-
-    def log_message(self, format, *args):
-        # BaseHTTPRequestHandler may include entire request lines in errors.
-        audit.emit("http.protocol_error", warning=True)
+    def admin_authenticated(self):
+        self.context.update(actor="admin",auth="basic")
+        if self.route.endpoint == 'home':
+            audit.emit("admin.authenticated", **self.context)
 
     def log_request(self, code="-", size="-"):
         fields = getattr(self, "context", {})
@@ -168,67 +172,35 @@ class Handler(BaseHTTPRequestHandler):
         binary = isinstance(data, bytes) and not isinstance(data, layers.sync.Response)
         html = isinstance(data, str)
         body = data if isinstance(data, bytes) else (data if html else json.dumps(data, allow_nan=False)).encode()
-        self.send_response(status)
+        self.log_request(status)
         kind = 'html' if html else 'zip' if binary else 'json'
-        for name, value in self.route.headers(status,kind,len(body)):
-            self.send_header(name,value)
-        self.end_headers()
-        self.wfile.write(body)
+        self.connection.respond(status,self.route,kind,body)
 
-    def dispatch(self):
-        self.route = _oneqgis.route(self.command, self.path, tuple(PLUGINS))
-        audit.begin(self)
-        endpoint = self.route.endpoint
-        if not self.server.transport.accepts(self.headers):
-            return self.send(403, {})
-        if endpoint == 'timeline_page':
-            return self.send(200,(ROOT/'web/timeline.html').read_text())
-        management = self.route.management
-        if management and (len(self.headers.get_all("Authorization", [])) != 1 or
-                           not admin.authorized(self.headers["Authorization"])):
-            return self.send(401, {})
-        if management:
-            self.context.update(actor="admin", auth="basic")
-            if endpoint == 'home':
-                audit.emit("admin.authenticated", **self.context)
-        if endpoint == 'dashboard_events':
-            return layers.events.dashboard(self)
-        if endpoint == 'client_events':
-            return layers.events.websocket(self)
-        if endpoint == 'archive':
-            return self.send(200, archive(self.route.ref, self.server.transport.origin))
+    def on_timeline_page(self):
+        self.send(200,(ROOT/'web/timeline.html').read_text())
+
+    def on_dashboard_events(self):
+        layers.events.dashboard(self)
+
+    def on_client_events(self):
+        layers.events.websocket(self)
+
+    def on_archive(self):
+        self.send(200,archive(self.route.ref,self.transport.origin))
+
+    def transaction(self, operation):
         try:
-            # Never hold a database lease while waiting for an upload.
-            size = self.route.body_size(self.headers.get_all('Content-Length',[]),
-                                        'Transfer-Encoding' in self.headers,
-                                        self.headers.get_all('Origin',[]),
-                                        self.headers.get_all('X-oneQGIS',[]),
-                                        self.server.transport.origin)
-            self.payload = self.rfile.read(size) if size else b''
-            if len(self.payload) != size:
-                raise ValueError('Incomplete request body')
             with layers.pool.requests.borrow() as db, db, db.cursor() as c:
                 c.execute("SET LOCAL statement_timeout = '10s'")
                 c.execute("SET LOCAL lock_timeout = '3s'")
-                if endpoint == 'ready':
-                    c.execute('SELECT 1 FROM oneqgis.project LIMIT 1')
-                    return self.send(200 if c.fetchone() else 503, {})
-                if management:
-                    data = admin.handle(self, c)
-                elif endpoint == 'download':
-                    device, layer, project, editable = access.redeem(c, self.route.ref)
-                    self.context.update(device=device, auth="ticket")
-                    if project:
-                        data = layers.projects.get(c,device,editable,project)
-                    elif layer:
-                        data = layers.copy.generate(c,layers.copy.describe(layers.resolve(c,device,layer),editable))
-                    else:
-                        c.execute('SELECT package FROM oneqgis.project')
-                        data = journal.augment(bytes(c.fetchone()[0]))
-                else:
-                    device, actor, editable = access.authenticate(c, self.headers)
-                    self.context.update(device=device, actor=actor, auth="bearer")
-                    data = self.client_request(c, device, actor, editable)
+                if not self.route.management and self.route.endpoint not in ('ready','download'):
+                    self.device,self.actor,self.editable = access.authenticate(c,self.headers)
+                    self.context.update(device=self.device,actor=self.actor,auth="bearer")
+                if self.route.guarded:
+                    c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
+                    if not c.fetchone()[0]:
+                        raise Paused()
+                data = operation(c)
             audit.committed(self)
             if isinstance(data, dict) and isinstance(data.get("held"), bool):
                 self.context["held"] = data["held"]
@@ -256,55 +228,93 @@ class Handler(BaseHTTPRequestHandler):
         except psycopg2.Error as exc:
             audit.emit("database.error", warning=True, sqlstate=exc.pgcode, **self.context)
             return self.send(503, dict(error='Database unavailable'))
-        self.send(200, data)  # Only acknowledge committed transactions.
+        self.send(self.status,data)
 
-    def client_request(self, c, device, actor, editable):
-        endpoint, ref = self.route.endpoint, self.route.ref
-        if self.route.guarded:
-            c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
-            if not c.fetchone()[0]:
-                raise Paused()
-        if endpoint == 'projects':
-            items = [m for m,_ in layers.projects.available(c,device,editable)]
-            return dict(projects=items,pending=layers.timeline.pending(c,items,actor))
-        if endpoint in ('project_copy','project_tickets'):
-            return layers.projects.get(c,device,editable,ref,endpoint=='project_tickets')
-        if endpoint in ('project_sync','project_publish','project_timeline','project_resolve'):
-            body = json.loads(self.payload)
-            if endpoint in ('project_timeline','project_resolve'):
-                if not isinstance(body,dict):
-                    raise ValueError('Expected an object')
-                method = layers.timeline.read if endpoint=='project_timeline' else layers.timeline.decide
-                return method(c,device,actor,editable,ref,body)
-            if endpoint=='project_sync':
-                return layers.design.exchange(c,device,actor,editable,ref,body)
-            return dict(base=layers.projects.publish(c,device,actor,editable,ref,body)['base'])
-        if endpoint == 'layers':
-            return dict(layers=[layers.copy.describe(s,editable) for s in layers.catalog(c,device)])
-        if endpoint == 'layer_copy':
-            spec = layers.resolve(c,device,ref)
+    def on_ready(self,c):
+        c.execute('SELECT 1 FROM oneqgis.project LIMIT 1')
+        self.status = 200 if c.fetchone() else 503
+        return {}
+
+    def on_management(self,c):
+        return admin.handle(self,c)
+
+    def on_download(self,c):
+        device,layer,project,editable = access.redeem(c,self.route.ref)
+        self.context.update(device=device,auth="ticket")
+        if project:
+            return layers.projects.get(c,device,editable,project)
+        if layer:
+            spec = layers.resolve(c,device,layer)
             return layers.copy.generate(c,layers.copy.describe(spec,editable))
-        if endpoint == 'layer_tickets':
-            spec = layers.resolve(c,device,ref)
-            return access.ticket(c,device,spec['id'])
-        if endpoint == 'layer_sync':
-            return layers.sync.exchange(c,device,ref,self.payload,actor,editable)
-        if endpoint in ('demo_sync','demo_exchange'):
-            payload = json.loads(self.payload)
-            if endpoint == 'demo_exchange':
-                return engine.exchange(c, payload, actor, editable, DEMO_CLIENTS, merge)
-            return sync(c, payload, actor=actor, editable=editable)
-        if endpoint == 'demo_ticket':
-            return access.ticket(c, device)
-        if endpoint == 'demo_projects':
-            c.execute('SELECT name FROM oneqgis.project')
-            return [dict(name=name, path='/oneQGIS.zip') for name, in c.fetchall()]
-        if endpoint == 'demo_copy':
-            c.execute('SELECT package FROM oneqgis.project')
-            return journal.augment(bytes(c.fetchone()[0]))
+        return self.on_demo_copy(c)
+
+    def on_projects(self,c):
+        items = [m for m,_ in layers.projects.available(c,self.device,self.editable)]
+        return dict(projects=items,pending=layers.timeline.pending(c,items,self.actor))
+
+    def on_project_copy(self,c):
+        return layers.projects.get(c,self.device,self.editable,self.route.ref)
+
+    def on_project_tickets(self,c):
+        return layers.projects.get(c,self.device,self.editable,self.route.ref,True)
+
+    def project_body(self):
+        body = json.loads(self.payload)
+        if not isinstance(body,dict):
+            raise ValueError('Expected an object')
+        return body
+
+    def on_project_sync(self,c):
+        return layers.design.exchange(c,self.device,self.actor,self.editable,self.route.ref,self.project_body())
+
+    def on_project_publish(self,c):
+        result = layers.projects.publish(c,self.device,self.actor,self.editable,self.route.ref,self.project_body())
+        return dict(base=result['base'])
+
+    def on_project_timeline(self,c):
+        return layers.timeline.read(c,self.device,self.actor,self.editable,self.route.ref,self.project_body())
+
+    def on_project_resolve(self,c):
+        return layers.timeline.decide(c,self.device,self.actor,self.editable,self.route.ref,self.project_body())
+
+    def on_layers(self,c):
+        return dict(layers=[layers.copy.describe(s,self.editable) for s in layers.catalog(c,self.device)])
+
+    def on_layer_copy(self,c):
+        spec = layers.resolve(c,self.device,self.route.ref)
+        return layers.copy.generate(c,layers.copy.describe(spec,self.editable))
+
+    def on_layer_tickets(self,c):
+        spec = layers.resolve(c,self.device,self.route.ref)
+        return access.ticket(c,self.device,spec['id'])
+
+    def on_layer_sync(self,c):
+        return layers.sync.exchange(c,self.device,self.route.ref,self.payload,self.actor,self.editable)
+
+    def on_demo_sync(self,c):
+        return sync(c,json.loads(self.payload),actor=self.actor,editable=self.editable)
+
+    def on_demo_exchange(self,c):
+        return engine.exchange(c,json.loads(self.payload),self.actor,self.editable,DEMO_CLIENTS,merge)
+
+    def on_demo_ticket(self,c):
+        return access.ticket(c,self.device)
+
+    def on_demo_projects(self,c):
+        c.execute('SELECT name FROM oneqgis.project')
+        return [dict(name=name,path='/oneQGIS.zip') for name, in c.fetchall()]
+
+    def on_demo_copy(self,c):
+        c.execute('SELECT package FROM oneqgis.project')
+        return journal.augment(bytes(c.fetchone()[0]))
+
+    def on_unknown(self,c):
         raise ValueError('Unknown route')
 
-    do_POST = do_GET = dispatch
+
+def listener(address,port,transport,handler=Handler):
+    return _oneqgis.Server(address,port,transport,os.environ.get('ADMIN_PASSWORD',''),
+                           tuple(PLUGINS),partial(handler,transport),audit.emit)
 
 
 if __name__ == '__main__':
@@ -317,7 +327,6 @@ if __name__ == '__main__':
     transport = Transport.environment()
     plugins = install(ROOT / 'seed', reuse=True)
     layers.events.start(integrations.start() if plugins else None)
-    with RequestServer(('0.0.0.0',8765), Handler) as server:
-        transport.configure(server)
-        audit.emit("server.ready")
-        server.serve_forever()
+    server = listener('0.0.0.0',8765,transport)
+    audit.emit("server.ready")
+    server.serve_forever()

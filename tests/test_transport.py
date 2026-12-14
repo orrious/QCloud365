@@ -1,6 +1,5 @@
 import io
 import unittest
-from email.message import Message
 from zipfile import ZipFile
 
 from package import archive, PLUGINS
@@ -17,16 +16,6 @@ class TransportTest(unittest.TestCase):
             Transport('https://example', 'cert', '')
         with self.assertRaises(ValueError):
             Transport(cert='cert', key='key')
-
-    def test_proxy_requires_exact_host_and_https(self):
-        endpoint = Transport('https://GIS.example:443/')
-        headers = Message()
-        headers['Host'] = 'gis.example'
-        self.assertFalse(endpoint.accepts(headers))
-        headers['X-Forwarded-Proto'] = 'https'
-        self.assertTrue(endpoint.accepts(headers))
-        headers['Host'] = 'another.example'
-        self.assertFalse(endpoint.accepts(headers))
 
     def test_both_clients_match_config(self):
         for name in PLUGINS:

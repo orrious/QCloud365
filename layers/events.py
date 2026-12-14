@@ -153,20 +153,18 @@ def dashboard(handler):
     with _lock:
         _streams.add(mailbox)
     try:
-        handler.send_response(200)
-        handler.send_header('Content-Type','text/event-stream')
-        handler.send_header('Cache-Control','no-store')
-        handler.send_header('X-Accel-Buffering','no')
-        handler.end_headers()
+        handler.log_request(200)
+        handler.connection.write(b'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n'
+                                 b'Cache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n')
         while not mailbox.overflow:
-            handler.wfile.write(b'data: refresh\n\n')
+            handler.connection.write(b'data: refresh\n\n')
             while True:
                 try:
                     if mailbox.get(timeout=8)=='disconnect':
                         return
                     break
                 except queue.Empty:
-                    handler.wfile.write(b': keepalive\n\n')
+                    handler.connection.write(b': keepalive\n\n')
     except OSError:
         pass
     finally:
@@ -251,17 +249,20 @@ class Subscription:
             message['layer'] = layer
         if kind == 'projects':
             message['project'] = self.project
-        self.handler.wfile.write(self.ws.send(TextMessage(data=json.dumps(message))))
+        self.handler.connection.write(self.ws.send(TextMessage(data=json.dumps(message))))
 
     def heartbeat(self):
         if self.ping:
             return False
         self.ping = os.urandom(8)
-        self.handler.wfile.write(self.ws.send(Ping(payload=self.ping)))
+        self.handler.connection.write(self.ws.send(Ping(payload=self.ping)))
         return True
 
+    def buffered(self):
+        return self.handler.connection.pending()
+
     def receive(self):
-        data = self.handler.rfile.read1(4096)
+        data = self.handler.connection.read1(4096)
         if not data:
             return False
         self.ws.receive_data(data)
@@ -269,7 +270,7 @@ class Subscription:
             if isinstance(event,Pong) and event.payload==self.ping:
                 self.ping = None
             elif isinstance(event,(Ping,CloseConnection)):
-                self.handler.wfile.write(self.ws.send(event.response()))
+                self.handler.connection.write(self.ws.send(event.response()))
                 if isinstance(event,CloseConnection):
                     return False
             else:
@@ -305,9 +306,8 @@ def websocket(handler):
         return handler.send(503,{})
     if handler.headers.get('Upgrade','').lower()!='websocket':
         return handler.send(426,{})
-    if handler.headers.get('Origin') not in (None,'',handler.server.transport.origin):
+    if handler.headers.get('Origin') not in (None,'',handler.transport.origin):
         return handler.send(403,{})
-    handler.close_connection = True
     sub = Subscription()
     ws = WSConnection(ConnectionType.SERVER)
     try:
@@ -315,11 +315,11 @@ def websocket(handler):
         ws.initiate_upgrade_connection(headers,handler.path)
         if not isinstance(next(ws.events()),Request):
             return
-        handler.wfile.write(ws.send(AcceptConnection()))
+        handler.connection.write(ws.send(AcceptConnection()))
         handler.connection.settimeout(8)
         message = ''
         while True:
-            data = handler.rfile.read1(4096)
+            data = handler.connection.read1(4096)
             if not data:
                 return
             ws.receive_data(data)
@@ -336,7 +336,7 @@ def websocket(handler):
         reason = str(exc) if str(exc) in ("expired","revoked") else "invalid"
         audit.emit(event, warning=True, reason=reason, **handler.context)
         try:
-            handler.wfile.write(ws.send(CloseConnection(code=1008,reason='Access denied')))
+            handler.connection.write(ws.send(CloseConnection(code=1008,reason='Access denied')))
         except (OSError,ProtocolError):
             pass
     except (OSError,ProtocolError,ValueError,StopIteration,psycopg2.Error):

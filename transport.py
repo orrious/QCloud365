@@ -26,28 +26,11 @@ class Transport:
         if bool(cert) != bool(key) or (cert and self.origin == LOCAL):
             raise ValueError('Direct TLS requires an HTTPS PUBLIC_URL, certificate and private key')
         self.proxy = self.origin != LOCAL and not cert
-        self.context = None
-        if cert:
-            self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            self.context.minimum_version = ssl.TLSVersion.TLSv1_2
-            self.context.load_cert_chain(cert, key)
+        self.cert, self.key = cert, key
 
     @classmethod
     def environment(cls):
         return cls(os.getenv('PUBLIC_URL', LOCAL), os.getenv('TLS_CERT',''), os.getenv('TLS_KEY',''))
-
-    def accepts(self, headers):
-        if headers.get_all('Host') != [self.host]:
-            return False
-        return not self.proxy or headers.get_all('X-Forwarded-Proto') == ['https']
-
-    def configure(self, server):
-        server.transport = self
-        if self.context:
-            # Complete handshakes on first read in each HTTP worker. A slow client
-            # must not block acceptance of other clients' connections.
-            server.socket = self.context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
-
 
 if __name__ == '__main__':
     # Check the local listener, even when the configured origin resolves elsewhere.
@@ -55,7 +38,7 @@ if __name__ == '__main__':
     endpoint = Transport.environment()
     client = HTTPConnection('127.0.0.1', 8765, timeout=2)
     client.connect()
-    if endpoint.context:
+    if endpoint.cert:
         check = ssl.create_default_context(cafile=os.environ['TLS_CERT'])
         check.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
         client.sock = check.wrap_socket(client.sock, server_hostname=urlsplit(endpoint.origin).hostname)

@@ -6,7 +6,7 @@
 
 ## Native server components
 
-The [C++20 HTTP routing, dashboard queries, project settings, access checks, layer registry, timeline queries, conflict decisions, sync engine and WebSocket event loop](native/README.md) build inside the app image. Rebuild with `docker compose up -d --build` after changing native code. Python still handles sockets, TLS, application dispatch, project XML merging, packaging and plugin orchestration.
+The [C++20 HTTP listener, TLS, request dispatch, dashboard queries, project settings, access checks, layer registry, timeline queries, conflict decisions, sync engine and WebSocket event loop](native/README.md) build inside the app image. Rebuild with `docker compose up -d --build` after changing native code. Python still starts the service and handles transaction callbacks, WebSocket framing, project XML merging, packaging and plugin orchestration.
 
 ## Audit logging
 

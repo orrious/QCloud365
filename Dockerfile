@@ -1,6 +1,6 @@
 FROM ubuntu:26.04 AS compiler
-RUN apt-get update && apt-get install -y --no-install-recommends g++ python3-dev libpq-dev pybind11-dev nlohmann-json3-dev
 WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends g++ python3-dev libpq-dev libboost-dev libssl-dev pybind11-dev nlohmann-json3-dev && rm -rf /var/lib/apt/lists/*
 # Compile from a read-only source mount without shipping toolchains.
 RUN --mount=type=bind,source=native,target=/src/native sh native/build.sh
 

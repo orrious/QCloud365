@@ -16,7 +16,7 @@ sys.path.insert(0,str(ROOT))
 import access
 from transport import Transport
 from package import archive
-from service import DEMO_CLIENTS, Handler, ThreadingHTTPServer, install, sync
+from service import DEMO_CLIENTS, Handler, listener, install, sync
 
 class LoseFirstReceipt(Handler):
     """Fail after COMMIT, exactly once per client, then demand the identical receipt."""
@@ -24,8 +24,7 @@ class LoseFirstReceipt(Handler):
     recovered = set()
     idle_requests = None
 
-    def client_request(self, cursor, device, actor, editable):
-        self.actor = actor
+    def on_unknown(self, cursor):
         if self.path=='/test/start-idle':
             def change():
                 time.sleep(6)
@@ -35,9 +34,12 @@ class LoseFirstReceipt(Handler):
             LoseFirstReceipt.idle_requests = []
             Thread(target=change,daemon=True).start()
             return {}
+        return super().on_unknown(cursor)
+
+    def transaction(self, operation):
         if LoseFirstReceipt.idle_requests is not None and (self.path.endswith('/sync') or self.path=='/v2/projects'):
             LoseFirstReceipt.idle_requests.append(self.path)
-        return super().client_request(cursor, device, actor, editable)
+        return super().transaction(operation)
 
     def send(self, status, data):
         if status == 200 and isinstance(data,dict) and 'ack' in data:
@@ -54,15 +56,14 @@ class LoseFirstReceipt(Handler):
 @contextmanager
 def service():
     endpoint = Transport.environment()
-    with ThreadingHTTPServer(('127.0.0.1',8766 if endpoint.proxy else 8765),LoseFirstReceipt) as http:
-        endpoint.configure(http)
-        thread = Thread(target=http.serve_forever,daemon=True)
-        thread.start()
-        try:
-            yield
-        finally:
-            http.shutdown()
-            thread.join()
+    http = listener('127.0.0.1',8766 if endpoint.proxy else 8765,endpoint,LoseFirstReceipt)
+    thread = Thread(target=http.serve_forever,daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        http.shutdown()
+        thread.join()
 
 
 def desktop(home, status):
