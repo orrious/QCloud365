@@ -187,7 +187,50 @@ class Conflict(Exception):
     pass
 
 
-def publish(c,device,actor,editable,pid,body):
+def parse_section(key,value):
+    if not isinstance(value,str) or '<!' in value or '\x00' in value:
+        raise ValueError('Unsupported XML')
+    if not value:
+        return None
+    try:
+        node = ET.fromstring(value)
+    except ET.ParseError:
+        raise ValueError('Invalid section XML') from None
+    if node.tag!=key:
+        raise ValueError('Invalid project section')
+    if key=='properties':
+        for child in list(node):
+            if child.tag in ('Paths','Macros'):
+                node.remove(child)
+    if any(n.tag in ('Macros','editforminitcode','datasource') for n in node.iter()):
+        raise ValueError('Unsupported project content')
+    if re.search(rb'(?:dbname|password|authcfg)\s*=',ET.tostring(node),re.I):
+        raise ValueError('Embedded connection details')
+    if key in ('fieldConfiguration','aliases','defaults','constraints','constraintExpressions'):
+        for child in list(node):
+            if child.get('name' if key=='fieldConfiguration' else 'field') in ('_qc_fid','qc_rev'):
+                node.remove(child)
+    return node
+
+
+def native_refs(root,key,section,current):
+    if section is None:
+        return
+    if key=='properties' and current is not None:
+        for n in current:
+            if n.tag in ('Macros','Paths'):
+                section.append(n)
+    if key=='relations':
+        sources = {n.findtext('id'):n.findtext('datasource') for n in root.findall('projectlayers/maplayer')}
+        for rel in section.findall('relation'):
+            if not all(rel.get(k) in sources for k in ('referencedLayer','referencingLayer')):
+                raise ValueError('Unknown relationship layer')
+            if rel.get('layerId') in sources:
+                rel.attrib.update(dataSource=sources[rel.get('layerId')],providerKey='postgres')
+
+
+def publish(c,device,actor,editable,pid,body,locked=None):
+    from . import design
     if not editable or actor not in configured('QC365_PROJECT_EDITORS'):
         raise access.Forbidden()
     if not isinstance(body,dict) or not all(isinstance(body.get(k),str) for k in ('layer','section','base','xml')):
@@ -195,79 +238,40 @@ def publish(c,device,actor,editable,pid,body):
     mid,key = body['layer'],body['section']
     if key not in (LAYER_SECTIONS if mid else PROJECT_SECTIONS):
         raise ValueError('Unsupported project section')
-    from . import design
-    if 'before' in body:
-        if '<!' in body['before'] or '\x00' in body['before']:
-            raise ValueError('Unsupported XML')
-        try:
-            previous = ET.fromstring(body['before']) if body['before'] else None
-        except ET.ParseError:
-            raise ValueError('Invalid prior XML') from None
-        if previous is not None and previous.tag!=key:
-            raise ValueError('Invalid prior section')
-    try:
-        if '<!' in body['xml'] or '\x00' in body['xml']:
-            raise ValueError('Unsupported XML')
-        replacement = ET.fromstring(body['xml'])
-    except ET.ParseError:
-        raise ValueError('Invalid section XML') from None
-    if key=='properties':
-        for local in list(replacement):
-            if local.tag in ('Macros','Paths'):
-                replacement.remove(local)
-    if replacement.tag!=key or any(n.tag in ('Macros','editforminitcode','datasource') for n in replacement.iter()):
-        raise ValueError('Invalid project section')
-    if key in ('fieldConfiguration','aliases','defaults','constraints','constraintExpressions'):
-        for child in list(replacement):
-            if child.get('name' if key=='fieldConfiguration' else 'field') in ('_qc_fid','qc_rev'):
-                replacement.remove(child)
-    for meta,_,table,blob in available(c,device,editable,editing=pid):
-        root = document(blob)
-        target = root
-        if mid:
-            target = next((l for l in root.findall('projectlayers/maplayer') if l.findtext('id')==mid),None)
-            if target is None:
-                raise Conflict()
-        current = target.find(key)
-        if key=='properties' and current is not None:
-            for original in current:
-                if original.tag in ('Macros','Paths'):
-                    replacement.append(original)
-        if key=='relations':
-            sources = {n.findtext('id'):n.findtext('datasource') for n in root.findall('projectlayers/maplayer')}
-            for rel in replacement.findall('relation'):
-                if not all(rel.get(k) in sources for k in ('referencedLayer','referencingLayer')):
-                    raise ValueError('Unknown relationship layer')
-                if rel.get('layerId') in sources:
-                    rel.attrib.update(dataSource=sources[rel.get('layerId')],providerKey='postgres')
-        if digest(current)!=body['base'] and digest(current)!=digest(replacement):
-            if 'before' not in body:
-                raise Conflict()
-            if previous is not None and key=='properties':
-                for n in list(previous):
-                    if n.tag in ('Macros','Paths'):
-                        previous.remove(n)
-                if current is not None:
-                    for n in current:
-                        if n.tag in ('Macros','Paths'):
-                            previous.append(n)
-            replacement = design.merge(previous,replacement,current)
-        if digest(current)==digest(replacement):
-            return dict(base=digest(current),xml=design.text(current))
-        if current is not None:
-            target.remove(current)
+    replacement = parse_section(key,body['xml'])
+    if replacement is None and (key in ('properties','projectCrs','renderer-v2') or 'before' not in body):
+        raise ValueError('Required project section')
+    if locked is None:
+        locked = next(available(c,device,editable,editing=pid),None)
+    if not locked:
+        raise access.Forbidden()
+    meta,_,table,blob = locked
+    root = document(blob)
+    target = design.lookup(root,mid)
+    current = target.find(key)
+    native_refs(root,key,replacement,current)
+    if digest(current)!=body['base'] and digest(current)!=digest(replacement):
+        if 'before' not in body:
+            raise Conflict()
+        previous = parse_section(key,body['before'])
+        native_refs(root,key,previous,current)
+        replacement = design.merge(previous,replacement,current)
+    if digest(current)==digest(replacement):
+        return dict(base=digest(current))
+    if current is not None:
+        target.remove(current)
+    if replacement is not None:
         target.append(replacement)
-        xml = ET.tostring(root,encoding='utf-8')
-        if key!='relations' and re.search(rb'(?:dbname|password|authcfg)\s*=',ET.tostring(replacement),re.I):
-            raise ValueError('Embedded connection details')
-        out = BytesIO()
-        with ZipFile(BytesIO(blob)) as src,ZipFile(out,'w',ZIP_DEFLATED) as dst:
-            if sum(f.file_size for f in src.infolist())>33554432:
-                raise ValueError('Project too large')
-            for f in src.infolist():
-                dst.writestr(f.filename,xml if f.filename.endswith('.qgs') else src.read(f))
-        c.execute(sql.SQL("""UPDATE {} SET content=%s,
-            metadata=metadata || jsonb_build_object('last_modified_time',now(),'last_modified_user',%s::text)
-            WHERE name=%s""").format(table),(out.getvalue(),actor,meta['name']))
-        return dict(base=digest(replacement),xml=design.text(replacement))
-    raise access.Forbidden()
+    xml = ET.tostring(root,encoding='utf-8')
+    out = BytesIO()
+    with ZipFile(BytesIO(blob)) as src,ZipFile(out,'w',ZIP_DEFLATED) as dst:
+        if sum(f.file_size for f in src.infolist())>33554432:
+            raise ValueError('Project too large')
+        for f in src.infolist():
+            dst.writestr(f.filename,xml if f.filename.endswith('.qgs') else src.read(f))
+    if len(out.getvalue())>33554432 or len(xml)>33554432:
+        raise ValueError('Project too large')
+    c.execute(sql.SQL("""UPDATE {} SET content=%s,
+        metadata=metadata || jsonb_build_object('last_modified_time',now(),'last_modified_user',%s::text)
+        WHERE name=%s""").format(table),(out.getvalue(),actor,meta['name']))
+    return dict(base=digest(replacement))

@@ -85,7 +85,7 @@ def verify(p):
     plugin.provider.credential = os.environ['OFFICE_TOKEN']
     for _ in range(600):
         app.processEvents()
-        if not queue.blocked():
+        if not queue.blocked() and not plugin.checking:
             break
         time.sleep(.02)
     assert not queue.blocked(),(plugin.message,queue.next())

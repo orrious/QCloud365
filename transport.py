@@ -44,7 +44,9 @@ class Transport:
     def configure(self, server):
         server.transport = self
         if self.context:
-            server.socket = self.context.wrap_socket(server.socket, server_side=True)
+            # Complete handshakes on first read in each HTTP worker. A slow client
+            # must not block acceptance of other clients' connections.
+            server.socket = self.context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
 
 
 if __name__ == '__main__':
