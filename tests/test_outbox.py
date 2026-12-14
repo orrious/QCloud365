@@ -7,7 +7,7 @@ from uuid import UUID
 
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "qgis"))
-from qcloud365.outbox import Outbox
+from oneqgis.outbox import Outbox
 
 
 class TestOutbox(unittest.TestCase):

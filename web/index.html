@@ -64,7 +64,7 @@ let dirty=false,busy=false
 el('settings').oninput=()=>{dirty=true;el('msg').textContent='Unsaved settings'}
 async function manage(body){
  try{
-  const res=await fetch('/admin/devices',{method:'POST',headers:{'Content-Type':'application/json','X-QCloud365':'admin'},body:JSON.stringify(body)})
+  const res=await fetch('/admin/devices',{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify(body)})
   if(!res.ok)throw Error('Device request failed')
   const result=await res.json()
   el('secret').value=result.token||''
@@ -82,7 +82,7 @@ function showLayers(items){
  const list=el('layers')
  const expanded=new Set(Array.from(list.querySelectorAll('details[open]'),x=>x.dataset.id))
  const selected=new Set(Array.from(list.querySelectorAll('input:checked'),x=>x.value))
- list.textContent=items.length?'':'No eligible tables found. Configure QC365_SCHEMAS in Compose.'
+ list.textContent=items.length?'':'No eligible tables found. Configure ONEQGIS_SCHEMAS in Compose.'
  for(const item of items){
   const label=document.createElement('label')
   const input=document.createElement('input')
@@ -106,7 +106,7 @@ function showLayers(items){
 }
 el('rescan').onclick=async()=>{
  try{
-  const res=await fetch('/admin/layers',{method:'POST',headers:{'Content-Type':'application/json','X-QCloud365':'admin'},body:JSON.stringify({action:'scan'})})
+  const res=await fetch('/admin/layers',{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({action:'scan'})})
   if(!res.ok)throw Error('Scan failed')
   showLayers((await res.json()).layers)
   el('accessMsg').textContent='Schema scan complete'
@@ -159,7 +159,7 @@ function showPlugins(plugins){
       link.click()
       setTimeout(()=>URL.revokeObjectURL(link.href),10000)
      }else{
-      const res=await fetch('/admin/plugins',{method:'POST',headers:{'Content-Type':'application/json','X-QCloud365':'admin'},body:JSON.stringify({key:item.key,action})})
+      const res=await fetch('/admin/plugins',{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({key:item.key,action})})
       if(!res.ok)throw Error('Plugin request failed')
       showPlugins((await res.json()).plugins)
      }
@@ -182,7 +182,7 @@ async function load(save=false){
  const submit=document.querySelector('button[type=submit]')
  submit.disabled=true
  try {
- const response=await fetch('/admin/settings',save?{method:'POST',headers:{'Content-Type':'application/json','X-QCloud365':'admin'},body:JSON.stringify({name:el('name').value,enabled:el('enabled').checked})}:{})
+ const response=await fetch('/admin/settings',save?{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({name:el('name').value,enabled:el('enabled').checked})}:{})
  if(!response.ok)throw Error('Request failed ('+response.status+'). Check the service and settings.')
  const data=await response.json()
  for(const k of ['points','revisions','total'])el(k).textContent=data[k]

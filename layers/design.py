@@ -9,8 +9,8 @@ from . import projects
 
 
 def install(c):
-    c.execute("""CREATE TABLE IF NOT EXISTS qcloud365.project_history (
-        change_id uuid PRIMARY KEY REFERENCES qcloud365.receipt(change_id),
+    c.execute("""CREATE TABLE IF NOT EXISTS oneqgis.project_history (
+        change_id uuid PRIMARY KEY REFERENCES oneqgis.receipt(change_id),
         project uuid NOT NULL, layer_id text NOT NULL, section text NOT NULL,
         before_xml text, after_xml text, held boolean NOT NULL
     )""")
@@ -112,7 +112,7 @@ def exchange(c,device,actor,editable,pid,body):
             if meta['id']==pid:
                 return pull(meta,xml,body['known'])
         raise access.Forbidden()
-    if not editable or actor not in projects.configured('QC365_PROJECT_EDITORS'):
+    if not editable or actor not in projects.configured('ONEQGIS_PROJECT_EDITORS'):
         raise access.Forbidden()
     required = {'id','layer','section','base','xml','before'}
     if set(body)!=required or not all(isinstance(v,str) for v in body.values()):
@@ -134,9 +134,9 @@ def exchange(c,device,actor,editable,pid,body):
         held = False
         after = original
         try:
-            c.execute("""SELECT 1 FROM qcloud365.project_history h WHERE project=%s
+            c.execute("""SELECT 1 FROM oneqgis.project_history h WHERE project=%s
                 AND layer_id=%s AND section=%s AND held AND NOT EXISTS (
-                    SELECT FROM qcloud365.decision WHERE proposal=h.change_id) LIMIT 1""",(pid,mid,key))
+                    SELECT FROM oneqgis.decision WHERE proposal=h.change_id) LIMIT 1""",(pid,mid,key))
             if c.fetchone():
                 raise projects.Conflict()
             result = projects.publish(c,device,actor,editable,pid,body,(meta,xml,table,blob))
@@ -149,17 +149,17 @@ def exchange(c,device,actor,editable,pid,body):
         except projects.Conflict:
             held = True
             base = meta['bases'][mid][key]
-        c.execute("SELECT nextval('qcloud365.change_number')")
+        c.execute("SELECT nextval('oneqgis.change_number')")
         reply = dict(ack={change:str(c.fetchone()[0])},base=base,held=held,
                      merged=not held and body['base']!=meta['bases'][mid][key])
         engine.record(c,[change],actor,request,reply)
-        c.execute("""INSERT INTO qcloud365.project_history
+        c.execute("""INSERT INTO oneqgis.project_history
             (change_id,project,layer_id,section,before_xml,after_xml,held)
             VALUES (%s,%s,%s,%s,%s,%s,%s)""",
             (change,pid,mid,key,text(original),text(after),held))
         if held:
-            c.execute("INSERT INTO qcloud365.timeline(topic,kind,actor,ref) VALUES (%s,'conflict',%s,%s)",
+            c.execute("INSERT INTO oneqgis.timeline(topic,kind,actor,ref) VALUES (%s,'conflict',%s,%s)",
                       ("review:"+pid,actor,change))
-            c.execute("SELECT pg_notify('qc365',%s)",("review:"+pid,))
+            c.execute("SELECT pg_notify('oneqgis',%s)",("review:"+pid,))
         return reply
     raise access.Forbidden()

@@ -22,7 +22,7 @@ try:
     command = dict(edits=[a])
     post(command)  # The caller never saved this acknowledgment.
     with psycopg2.connect('') as db, db.cursor() as c:
-        c.execute("UPDATE qcloud365.points SET status='Direct' WHERE uid='1'")
+        c.execute("UPDATE oneqgis.points SET status='Direct' WHERE uid='1'")
     with ThreadPoolExecutor(4) as pool:
         replies = list(pool.map(post, [command]*4))
     assert all(x == replies[0] and x['ack'][a['id']].isdigit() for x in replies)
@@ -47,9 +47,9 @@ try:
     deleted = post(poll)['points']['2']
     assert deleted['v'] is None and deleted['ephemeral_id']==results[0]['ack'][deletion['edits'][0]['id']]
     with db, db.cursor() as c:
-        c.execute("SELECT count(*) FROM qcloud365.conflicts WHERE actor='sync-test'")
+        c.execute("SELECT count(*) FROM oneqgis.conflicts WHERE actor='sync-test'")
         assert c.fetchone()==(3,)
-        c.execute("SELECT actor FROM qcloud365.history WHERE ephemeral_id=%s",(replies[0]['ack'][a['id']],))
+        c.execute("SELECT actor FROM oneqgis.history WHERE ephemeral_id=%s",(replies[0]['ack'][a['id']],))
         assert c.fetchall()==[('sync-test',)]
     db.close()
     print('PASS: deltas, concurrent retries, lost acknowledgment, atomic conflict, tombstone and IDs')

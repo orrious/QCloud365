@@ -13,5 +13,5 @@ echo "Checking $commit"
     bash ci/compose.sh
     bash ci/ubuntu.sh
 )
-printf "%s\n" "$commit" > "$(git rev-parse --git-path qc365-preflight)"
+printf "%s\n" "$commit" > "$(git rev-parse --git-path oneqgis-preflight)"
 echo "Passed both container suites for $commit"

@@ -4,7 +4,7 @@ oneQGIS can track tables in additional schemas of its connected PostgreSQL datab
 
 ## Enable discovery
 
-1. In the deployment's ignored `.env`, set `QC365_SCHEMAS=survey,assets` using a comma-separated list of trusted, administrator-approved schemas. The list starts empty. Only enable schemas whose owners and DDL writers you trust.
+1. In the deployment's ignored `.env`, set `ONEQGIS_SCHEMAS=survey,assets` using a comma-separated list of trusted, administrator-approved schemas. The list starts empty. Only enable schemas whose owners and DDL writers you trust.
 2. Ensure the service role can use each schema, select its rows and install triggers. Grant the necessary source-table write privileges and sequence permissions for editing. Keep the database on the private network.
 3. Rebuild with `docker compose up -d --build --wait`, including your existing overrides. The service registers eligible tables at startup and on [database DDL notifications](NOTIFICATIONS.md). Use **Device access → Scan approved schemas** to scan immediately and inspect each layer's fields.
 4. Select the additional layers when issuing a device token. Enable edits only for editors. Existing tokens have no additional access. Revoke and reissue a token to change its layer selection. The prototype still grants access to its shared demo project. Layer selection grants full access to the selected rows and columns, subject to the service role's privileges.
@@ -48,7 +48,7 @@ Keep both mappings in the successful receipt. `keys` maps the temporary feature 
 
 For an update, use a fresh change UUID, the permanent key, the base revision, `kind` of `update` and only changed fields. Include `expected` with the previous values of those fields to protect offline edits. Deletion requires `kind` of `delete` and empty `changes`. A missing row in a client snapshot never requests a deletion.
 
-An edits array is one atomic command within one layer, with at most 64 different features. The service merges independent fields, treating a geometry as a single field. Overlapping edits, stale deletions and immediate constraint violations hold the command for review. A held receipt acknowledges the proposal and supplies no permanent key for a rejected insert. Deferred constraints can still reject the transaction at commit. History, conflict proposals and receipts live in `qcloud365.feature_history`, `qcloud365.feature_conflict` and `qcloud365.receipt`. Direct SQL changes carry the database session identity and transaction ID.
+An edits array is one atomic command within one layer, with at most 64 different features. The service merges independent fields, treating a geometry as a single field. Overlapping edits, stale deletions and immediate constraint violations hold the command for review. A held receipt acknowledges the proposal and supplies no permanent key for a rejected insert. Deferred constraints can still reject the transaction at commit. History, conflict proposals and receipts live in `oneqgis.feature_history`, `oneqgis.feature_conflict` and `oneqgis.receipt`. Direct SQL changes carry the database session identity and transaction ID.
 
 ## Client working copies
 

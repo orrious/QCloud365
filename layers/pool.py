@@ -17,7 +17,7 @@ class Busy(psycopg2.OperationalError):
 class Pool:
     def __init__(self, size, timeout=3.5):
         if not 1 <= size <= 256:
-            raise ValueError('QC365_POOL_SIZE must be between 1 and 256')
+            raise ValueError('ONEQGIS_POOL_SIZE must be between 1 and 256')
         self.timeout = timeout
         self.free = LifoQueue(size)
         for _ in range(size):
@@ -45,4 +45,4 @@ class Pool:
                 self.free.put_nowait(None if db is None or db.closed else db)
 
 
-requests = Pool(int(os.getenv('QC365_POOL_SIZE', '12')))
+requests = Pool(int(os.getenv('ONEQGIS_POOL_SIZE', '12')))

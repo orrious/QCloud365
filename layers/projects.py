@@ -39,7 +39,7 @@ def source(uri, database):
     for key,value in re.findall(r"(?:^|\s)(\w+)=([^'\s]\S*)",uri):
         params[key] = value
     if (not match or params.get('dbname')!=database or 'service' in params or
-            (params.get('host') and params['host'] not in configured('QC365_PROJECT_HOSTS'))):
+            (params.get('host') and params['host'] not in configured('ONEQGIS_PROJECT_HOSTS'))):
         raise ValueError('Unsupported database or table reference')
     return match.groups()
 
@@ -96,7 +96,7 @@ def prepare(root, allowed, database):
                 leaf.attrib.update(source=path+'features',providerKey='ogr')
         event = ET.fromstring(copy.project(dict(spec,fields=[]),[0,0,1,1])).findall('projectlayers/maplayer')[1]
         event.find('id').text = journal
-        event.find('datasource').text = path+'qc365_events'
+        event.find('datasource').text = path+'oneqgis_events'
         tree.append(event)
     if not specs or used.intersection(s['journalId'] for s in specs):
         raise ValueError('Invalid layer identifiers')
@@ -115,7 +115,7 @@ def project_topic(schema,name):
 
 
 def available(c, device, editable, wanted=None, editing=None, subscription=None):
-    schemas = configured('QC365_PROJECT_SCHEMAS')
+    schemas = configured('ONEQGIS_PROJECT_SCHEMAS')
     if not schemas:
         return
     allowed = {(s['schema'],s['table'],s['geometry']):copy.describe(s,editable)
@@ -240,7 +240,7 @@ def native_refs(root,key,section,current):
 
 def publish(c,device,actor,editable,pid,body,locked=None,prefer=False):
     from . import design
-    if not editable or actor not in configured('QC365_PROJECT_EDITORS'):
+    if not editable or actor not in configured('ONEQGIS_PROJECT_EDITORS'):
         raise access.Forbidden()
     if not isinstance(body,dict) or not all(isinstance(body.get(k),str) for k in ('layer','section','base','xml')):
         raise ValueError('Missing project section')
@@ -280,9 +280,9 @@ def publish(c,device,actor,editable,pid,body,locked=None,prefer=False):
             dst.writestr(f.filename,xml if f.filename.endswith('.qgs') else src.read(f))
     if len(out.getvalue())>33554432 or len(xml)>33554432:
         raise ValueError('Project too large')
-    c.execute("SELECT set_config('qcloud365.client',%s,true)",(actor,))
+    c.execute("SELECT set_config('oneqgis.client',%s,true)",(actor,))
     c.execute(sql.SQL("""UPDATE {} SET content=%s,
         metadata=metadata || jsonb_build_object('last_modified_time',now(),'last_modified_user',%s::text)
         WHERE name=%s""").format(table),(out.getvalue(),actor,meta['name']))
-    c.execute("SELECT pg_notify('qc365',%s)",(project_topic(table.strings[0],meta['name']),))
+    c.execute("SELECT pg_notify('oneqgis',%s)",(project_topic(table.strings[0],meta['name']),))
     return dict(base=digest(replacement))

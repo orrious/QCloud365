@@ -2,8 +2,8 @@
 
 The application container builds a C++20 extension with pybind11, libpq, OpenSSL and
 nlohmann/json. Rebuild the app image after changes to native code, including
-when using the development Compose override. No extra service, database
-migration, port or client upgrade is required. The runtime image omits the
+when using the development Compose override. Use a fresh oneQGIS database
+and matching plugins. The runtime image omits the
 compiler and development headers.
 
 ## Request boundary

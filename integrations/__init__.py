@@ -54,25 +54,25 @@ def load(directory):
 
 def install(c, entries):
     c.execute((ROOT/'schema.sql').read_text())
-    c.execute('UPDATE qcloud365.extension SET installed=false')
+    c.execute('UPDATE oneqgis.extension SET installed=false')
     for key, spec in entries.items():
-        c.execute('''INSERT INTO qcloud365.extension AS e (key,spec,installed)
+        c.execute('''INSERT INTO oneqgis.extension AS e (key,spec,installed)
                      VALUES (%s,%s,true)
                      ON CONFLICT (key) DO UPDATE SET installed=true
                      WHERE e.spec=EXCLUDED.spec''', (key, Json(spec)))
         if not c.rowcount:
             raise ValueError(f'Changed contract for {key}. Use a new entry ID and owner.')
 
-    c.execute('UPDATE qcloud365.extension SET enabled=false WHERE NOT installed')
-    c.execute("""UPDATE qcloud365.job SET status='cancelled' WHERE status='queued'
-                 AND entry IN (SELECT key FROM qcloud365.extension WHERE NOT installed)""")
+    c.execute('UPDATE oneqgis.extension SET enabled=false WHERE NOT installed')
+    c.execute("""UPDATE oneqgis.job SET status='cancelled' WHERE status='queued'
+                 AND entry IN (SELECT key FROM oneqgis.extension WHERE NOT installed)""")
 
 
 def catalog(c):
     c.execute('''SELECT e.key, e.spec, e.enabled, j.id, j.reason, j.status, j.error,
                         e.latest IS NOT NULL
-                 FROM qcloud365.extension e LEFT JOIN LATERAL
-                 (SELECT * FROM qcloud365.job WHERE entry=e.key ORDER BY id DESC LIMIT 1) j ON true
+                 FROM oneqgis.extension e LEFT JOIN LATERAL
+                 (SELECT * FROM oneqgis.job WHERE entry=e.key ORDER BY id DESC LIMIT 1) j ON true
                  WHERE e.installed ORDER BY e.key''')
     return [dict(key=k, **spec, enabled=enabled, job=job, reason=reason, status=status,
                  error=error, result=ready)
@@ -83,24 +83,24 @@ def control(c, payload):
     if not isinstance(payload, dict) or not isinstance(payload.get('key'),str):
         raise ValueError('Expected entry key')
     key, action = payload['key'], payload.get('action')
-    c.execute('SELECT enabled,spec FROM qcloud365.extension WHERE installed AND key=%s FOR UPDATE',(key,))
+    c.execute('SELECT enabled,spec FROM oneqgis.extension WHERE installed AND key=%s FOR UPDATE',(key,))
     row = c.fetchone()
     if not row:
         raise ValueError('Unknown entry')
     enabled, spec = row
     if action in ('enable','disable'):
-        c.execute('UPDATE qcloud365.extension SET enabled=%s WHERE key=%s',(action=='enable',key))
+        c.execute('UPDATE oneqgis.extension SET enabled=%s WHERE key=%s',(action=='enable',key))
         if action == 'disable':
-            c.execute("UPDATE qcloud365.job SET status='cancelled' WHERE entry=%s AND status='queued'",(key,))
+            c.execute("UPDATE oneqgis.job SET status='cancelled' WHERE entry=%s AND status='queued'",(key,))
     elif action == 'run' and enabled and 'manual' in spec['triggers']:
-        c.execute("INSERT INTO qcloud365.job(entry,reason) VALUES (%s,'manual')",(key,))
+        c.execute("INSERT INTO oneqgis.job(entry,reason) VALUES (%s,'manual')",(key,))
     else:
         raise ValueError('Entry disabled or action unsupported')
     return catalog(c)
 
 
 def result(c, key):
-    c.execute('''SELECT latest FROM qcloud365.extension
+    c.execute('''SELECT latest FROM oneqgis.extension
                  WHERE key=%s AND installed AND latest IS NOT NULL''',(key,))
     row = c.fetchone()
     if not row:
@@ -110,13 +110,13 @@ def result(c, key):
 
 def snapshot(c, source):
     if source != 'gis':
-        c.execute("""SELECT latest FROM qcloud365.extension
+        c.execute("""SELECT latest FROM oneqgis.extension
                      WHERE spec->>'owner'=%s AND installed""",(source,))
         row = c.fetchone()
         if not row or row[0] is None:
             raise ValueError('Source has no publication')
         return row[0]
-    c.execute('''SELECT DISTINCT ON (uid) uid, rev, value FROM qcloud365.history
+    c.execute('''SELECT DISTINCT ON (uid) uid, rev, value FROM oneqgis.history
                  ORDER BY uid, rev DESC''')
     return dict(owner='gis',format='survey-points',data=[
         dict(id=k, revision=r, deleted=v is None, value=v) for k,r,v in c.fetchall()])
@@ -150,8 +150,8 @@ def process(db, send=invoke):
                 return False
         try:
             with db:
-                c.execute("""SELECT j.id,e.key,e.spec,j.reason,p.name FROM qcloud365.job j
-                    JOIN qcloud365.extension e ON e.key=j.entry CROSS JOIN qcloud365.project p
+                c.execute("""SELECT j.id,e.key,e.spec,j.reason,p.name FROM oneqgis.job j
+                    JOIN oneqgis.extension e ON e.key=j.entry CROSS JOIN oneqgis.project p
                     WHERE j.status='queued' AND e.installed AND e.enabled AND p.enabled
                     ORDER BY j.id LIMIT 1""")
                 row = c.fetchone()
@@ -166,17 +166,17 @@ def process(db, send=invoke):
                 data = send(spec,request)
                 publication = dict(job=job,owner=spec['owner'],format=spec['format'],data=data)
                 with db:
-                    c.execute("""SELECT enabled FROM qcloud365.extension
+                    c.execute("""SELECT enabled FROM oneqgis.extension
                                  WHERE installed AND key=%s FOR UPDATE""",(key,))
                     if c.fetchone() != (True,):
                         return True
-                    c.execute("UPDATE qcloud365.job SET status='done' WHERE id=%s AND status='queued'",(job,))
+                    c.execute("UPDATE oneqgis.job SET status='done' WHERE id=%s AND status='queued'",(job,))
                     if c.rowcount:
-                        c.execute('UPDATE qcloud365.extension SET latest=%s WHERE key=%s',(Json(publication),key))
+                        c.execute('UPDATE oneqgis.extension SET latest=%s WHERE key=%s',(Json(publication),key))
             except Exception as exc:
                 logging.warning('Plugin %s job %s failed (%s)',key,job,type(exc).__name__)
                 with db:
-                    c.execute("""UPDATE qcloud365.job SET status='failed',error=%s
+                    c.execute("""UPDATE oneqgis.job SET status='failed',error=%s
                                  WHERE id=%s AND status='queued'""",(type(exc).__name__,job))
             return True
         finally:
@@ -203,7 +203,7 @@ def start():
 
 
 def timeline_entries(c):
-    c.execute("""SELECT key,spec FROM qcloud365.extension
+    c.execute("""SELECT key,spec FROM oneqgis.extension
         WHERE installed AND enabled AND (spec->'triggers') ? 'timeline' ORDER BY key""")
     return dict(c.fetchall())
 

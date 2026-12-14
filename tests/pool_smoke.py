@@ -4,6 +4,9 @@ from layers.pool import Pool
 leases = Pool(1)
 with leases.borrow() as db,db,db.cursor() as c:
     pid = db.get_backend_pid()
+    c.execute("""SELECT current_database(),current_user,n.nspname FROM pg_namespace n
+                 WHERE n.oid='oneqgis'::regnamespace""")
+    assert c.fetchone()==("oneqgis","oneqgis_app","oneqgis")
     c.execute("SET application_name='previous-device'")
     c.execute('CREATE TEMP TABLE previous_device (id integer)')
     c.execute('SELECT pg_advisory_lock(365,9876)')

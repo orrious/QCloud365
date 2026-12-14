@@ -2,16 +2,16 @@
 import json
 
 import psycopg2
-import _qc365
+import _oneqgis
 
-Unauthorized = _qc365.Unauthorized
-Forbidden = _qc365.Forbidden
-package_name = _qc365.package_name
+Unauthorized = _oneqgis.Unauthorized
+Forbidden = _oneqgis.Forbidden
+package_name = _oneqgis.package_name
 
 
 def install(c):
     c.execute("""
-        CREATE TABLE IF NOT EXISTS qcloud365.device (
+        CREATE TABLE IF NOT EXISTS oneqgis.device (
             id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             digest bytea UNIQUE NOT NULL,
             actor text NOT NULL,
@@ -19,14 +19,14 @@ def install(c):
             expires_at timestamptz NOT NULL,
             revoked boolean NOT NULL DEFAULT false
         );
-        CREATE TABLE IF NOT EXISTS qcloud365.download (
+        CREATE TABLE IF NOT EXISTS oneqgis.download (
             digest bytea PRIMARY KEY,
-            device bigint REFERENCES qcloud365.device(id) NOT NULL,
+            device bigint REFERENCES oneqgis.device(id) NOT NULL,
             expires_at timestamptz NOT NULL
         );
-        ALTER TABLE qcloud365.download ADD COLUMN IF NOT EXISTS layer_id uuid;
-        ALTER TABLE qcloud365.download ADD COLUMN IF NOT EXISTS project_ref text;
-        ALTER TABLE qcloud365.conflicts ADD COLUMN IF NOT EXISTS actor text;
+        ALTER TABLE oneqgis.download ADD COLUMN IF NOT EXISTS layer_id uuid;
+        ALTER TABLE oneqgis.download ADD COLUMN IF NOT EXISTS project_ref text;
+        ALTER TABLE oneqgis.conflicts ADD COLUMN IF NOT EXISTS actor text;
     """)
 
 
@@ -38,7 +38,7 @@ def run(c, operation, *args):
         c.execute("SET LOCAL statement_timeout = '10s'")
     try:
         return operation(c.connection.pgconn_ptr, *args)
-    except (Forbidden, Unauthorized, _qc365.Reused):
+    except (Forbidden, Unauthorized, _oneqgis.Reused):
         raise
     except RuntimeError as exc:
         state = str(exc)
@@ -52,16 +52,16 @@ def run(c, operation, *args):
 
 
 def manage(c, body):
-    return json.loads(run(c, _qc365.manage, json.dumps(body)))
+    return json.loads(run(c, _oneqgis.manage, json.dumps(body)))
 
 
 def authenticate(c, headers):
-    return run(c, _qc365.authenticate, headers.get_all('Authorization', []))
+    return run(c, _oneqgis.authenticate, headers.get_all('Authorization', []))
 
 
 def ticket(c, device, layer=None, project=None):
-    return dict(path=run(c, _qc365.ticket, device, layer, project))
+    return dict(path=run(c, _oneqgis.ticket, device, layer, project))
 
 
 def redeem(c, path):
-    return run(c, _qc365.redeem, path)
+    return run(c, _oneqgis.redeem, path)

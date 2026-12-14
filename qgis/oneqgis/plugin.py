@@ -23,7 +23,7 @@ except ImportError:
 from qgis.PyQt.QtWidgets import QAction, QInputDialog, QLineEdit
 
 URL = 'http://127.0.0.1:8765'
-LAYER_ID = 'qcloud365_demo_points'
+LAYER_ID = 'oneqgis_demo_points'
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -41,17 +41,17 @@ def fetch(route, credential, body=None):
 
 
 def checkout(cache, credential):
-    project = cache / 'QCloud365.qgs'
+    project = cache / 'oneQGIS.qgs'
     if not project.exists():
         listing = json.loads(fetch('/projects', credential))
-        if not listing or listing[0]['path'] != '/QCloud365.zip':
+        if not listing or listing[0]['path'] != '/oneQGIS.zip':
             raise ValueError('Missing demo')
         cache.parent.mkdir(exist_ok=True, parents=True)
         with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
             dest = Path(tmp) / 'copy'
             dest.mkdir()
-            with zipfile.ZipFile(io.BytesIO(fetch('/QCloud365.zip', credential))) as package:
-                for name in ('QCloud365.qgs', 'points.gpkg'):
+            with zipfile.ZipFile(io.BytesIO(fetch('/oneQGIS.zip', credential))) as package:
+                for name in ('oneQGIS.qgs', 'points.gpkg'):
                     (dest / name).write_bytes(package.read(name))
             if not project.exists():
                 dest.rename(cache)
@@ -60,7 +60,7 @@ def checkout(cache, credential):
 
 class Projects(QgsDataCollectionItem):
     def __init__(self, provider):
-        super().__init__(None, 'oneQGIS', 'qcloud365:/', 'qcloud365')
+        super().__init__(None, 'oneQGIS', 'oneqgis:/', 'oneqgis')
         self.source = provider
         self.setIconName('mIconDbSchema.svg')
 
@@ -68,9 +68,9 @@ class Projects(QgsDataCollectionItem):
         items = []
         try:
             path = checkout(self.source.cache, self.source.credential)
-            items.append(QgsProjectItem(self, 'oneQGIS demo', str(path), 'qcloud365'))
+            items.append(QgsProjectItem(self, 'oneQGIS demo', str(path), 'oneqgis'))
         except Exception as exc:
-            items.append(QgsErrorItem(self,str(exc),'qcloud365:/demo-error'))
+            items.append(QgsErrorItem(self,str(exc),'oneqgis:/demo-error'))
         try:
             self.source.groups = [g for g in self.source.groups if not sip.isdeleted(g)]
             for meta in registered.project_choices(self.source.cache,self.source.credential,fetch):
@@ -80,14 +80,14 @@ class Projects(QgsDataCollectionItem):
             for spec in registered.choices(self.source.cache,self.source.credential,fetch):
                 path = registered.registry(self.source.cache)/spec['id']/registered.project_name(spec)
                 if path.exists():
-                    items.append(QgsProjectItem(self,spec['schema']+'.'+spec['table'],str(path),'qcloud365'))
+                    items.append(QgsProjectItem(self,spec['schema']+'.'+spec['table'],str(path),'oneqgis'))
                 else:
                     group = registered.LayerItem(self,self.source,spec,fetch)
                     self.source.groups.append(group)
                     items.append(group)
             return items
         except Exception as e:
-            return items+[QgsErrorItem(self,str(e),'qcloud365:/error')]
+            return items+[QgsErrorItem(self,str(e),'oneqgis:/error')]
 
 
 class Browser(QgsDataItemProvider):
@@ -155,7 +155,7 @@ class OneQGIS:
     def __init__(self, iface):
         self.iface = iface
         self.timeline = None
-        self.cache = Path(QgsApplication.qgisSettingsDirPath()).resolve() / 'qcloud365-demo'
+        self.cache = Path(QgsApplication.qgisSettingsDirPath()).resolve() / 'oneqgis-demo'
         self.provider = Browser(self.cache)
         self.timer = QTimer()
         self.timer.setSingleShot(True)
@@ -305,7 +305,7 @@ class OneQGIS:
         if self.spec:
             item = registered.active(self.cache,p)
             return item[1] if item and item[0]==self.spec else None
-        if Path(p.fileName()) == self.cache / 'QCloud365.qgs':
+        if Path(p.fileName()) == self.cache / 'oneQGIS.qgs':
             layer = p.mapLayer(LAYER_ID)
             if layer and layer.isValid() and Path(layer.source().split('|')[0]) == self.cache / 'points.gpkg':
                 return layer
@@ -612,7 +612,7 @@ class OneQGIS:
         req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy)
         req.setRawHeader(b'Authorization', ('Bearer '+self.provider.credential).encode())
         req.setRawHeader(b'Content-Type', b'application/json')
-        req.setRawHeader(b'X-QCloud365', b'demo')
+        req.setRawHeader(b'X-oneQGIS', b'demo')
         req.setTransferTimeout(5000)
         data = json.dumps(sent).encode()
         reply = QgsNetworkAccessManager.instance().post(req, data)
@@ -674,7 +674,3 @@ class OneQGIS:
             except Exception as e:
                 self.report(str(e))
         reply.finished.connect(finished)
-
-
-# Compatibility for existing plugin imports.
-QCloud365 = OneQGIS

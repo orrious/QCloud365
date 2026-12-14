@@ -5,7 +5,7 @@ declare -A checked=()
 while read -r local_ref commit remote_ref old; do
     [[ $remote_ref == refs/heads/* && $commit != 0000000000000000000000000000000000000000 ]] || continue
     [[ -z ${checked[$commit]:-} ]] || continue
-    stamp=$(git rev-parse --git-path qc365-preflight)
+    stamp=$(git rev-parse --git-path oneqgis-preflight)
     if [[ ! -f $stamp || $(cat "$stamp") != "$commit" ]]; then
         bash ci/preflight.sh "$commit" </dev/null
     fi

@@ -10,10 +10,10 @@ Use a trusted QGIS author and a disposable database for this prototype. QGIS sav
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
-| QC365_SCHEMAS | survey,assets | Tables eligible for registration |
-| QC365_PROJECT_SCHEMAS | routes_project | Schemas to search for qgis_projects |
-| QC365_PROJECT_HOSTS | db,db.example.org | Host aliases used by the source layers for this same database |
-| QC365_PROJECT_EDITORS | office | Trusted device actor names permitted to change the shared design |
+| ONEQGIS_SCHEMAS | survey,assets | Tables eligible for registration |
+| ONEQGIS_PROJECT_SCHEMAS | routes_project | Schemas to search for qgis_projects |
+| ONEQGIS_PROJECT_HOSTS | db,db.example.org | Host aliases used by the source layers for this same database |
+| ONEQGIS_PROJECT_EDITORS | office | Trusted device actor names permitted to change the shared design |
 
 4. Issue a device token with grants for **every** referenced layer. Grant edit access to field and office editors. Anyone with all the layer grants can read the project. The editor list controls design editing separately. Treat devices with an allowlisted actor name as trusted authors.
 5. Install the updated plugins from the management UI for your HTTPS origin.
@@ -48,7 +48,7 @@ Use the same HTTPS origin and bearer device token as for feature sync. Every int
 | before | Original XML at the time of editing |
 | xml | Proposed section XML |
 
-A success response contains `ack` mapping the UUID to a decimal server ID, `held` and the resulting `base`. Save the receipt locally. On timeout retry the identical request. If held, retain the proposed edit and show the conflict. Pull the latest merged XML using the previous checkpoint before making further edits. The history table `qcloud365.project_history` joins `qcloud365.receipt` on `change_id` for the actor, timestamp, request and receipt. The PostgreSQL project trigger signals direct native QGIS writes. These writes do not produce oneQGIS receipts.
+A success response contains `ack` mapping the UUID to a decimal server ID, `held` and the resulting `base`. Save the receipt locally. On timeout retry the identical request. If held, retain the proposed edit and show the conflict. Pull the latest merged XML using the previous checkpoint before making further edits. The history table `oneqgis.project_history` joins `oneqgis.receipt` on `change_id` for the actor, timestamp, request and receipt. The PostgreSQL project trigger signals direct native QGIS writes. These writes do not produce oneQGIS receipts.
 
 ## Switching versions
 

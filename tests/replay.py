@@ -78,7 +78,7 @@ def desktop(home, status):
 
 def field(home, actions, expected, launch=False):
     # Only a temporary test plugin gets timers. The application is unmodified.
-    folder = home/'Documents/QField Documents/QField/plugins/qcloud365'
+    folder = home/'Documents/QField Documents/QField/plugins/oneqgis'
     folder.mkdir(exist_ok=True,parents=True)
     main = folder/'main.qml'
     key = 'plugins\\' + str(main).replace('/','_') + '\\'
@@ -87,10 +87,10 @@ def field(home, actions, expected, launch=False):
         conf.parent.mkdir(exist_ok=True,parents=True)
         conf.write_text('[General]\nenableInfoCollection=false\nwidth=410\nheight=720\n'
                         '[QField]\nCollectionFormShownV2=true\n[qfield]\n'
-                        +key+'uuid=qcloud365\n'+key+'userEnabled=true\n'+key+'permissionGranted=true\n')
+                        +key+'uuid=oneqgis\n'+key+'userEnabled=true\n'+key+'permissionGranted=true\n')
     with ZipFile(io.BytesIO(archive('oneQGIS-QField.zip', Transport.environment().origin))) as z:
-        source = z.read('qcloud365/main.qml').decode().rstrip()[:-1]
-        (folder/'LayerSync.qml').write_bytes(z.read('qcloud365/LayerSync.qml'))
+        source = z.read('oneqgis/main.qml').decode().rstrip()[:-1]
+        (folder/'LayerSync.qml').write_bytes(z.read('oneqgis/LayerSync.qml'))
     source = source.replace('property string credential: ""', 'property string credential: "' + os.environ['FIELD_TOKEN'] + '"')
     # Wait for a state transition, never advance merely because time elapsed.
     source += """
@@ -113,7 +113,7 @@ def field(home, actions, expected, launch=False):
     main.write_text(source+'}\n')
     cmd = [os.environ['QFIELD']]
     if launch:
-        cmd.append(str(home/'Documents/QField Documents/Imported Projects/QCloud365/QCloud365.qgs'))
+        cmd.append(str(home/'Documents/QField Documents/Imported Projects/oneQGIS/oneQGIS.qgs'))
     env = dict(os.environ, HOME=str(home),XDG_CONFIG_HOME=str(home/'.config'),
                XDG_DATA_HOME=str(home/'.local/share'), XDG_CACHE_HOME=str(home/'.cache'),
                QT_QUICK_BACKEND='software',LIBGL_ALWAYS_SOFTWARE='1',
@@ -154,11 +154,11 @@ def check_external_client():
         '2': dict(rev=1, v=['Alex', 'Open', 2, 1]),
     })
     with closing(psycopg2.connect('')) as db, db.cursor() as c:
-        c.execute("UPDATE qcloud365.points SET status='Reviewed' WHERE uid='1'")
+        c.execute("UPDATE oneqgis.points SET status='Reviewed' WHERE uid='1'")
         result = sync(c, payload, actor='ExampleAdapter', editable=True, client_labels=(*DEMO_CLIENTS, 'ExampleAdapter'))
         assert result['points']['1']['v'] == ['Field', 'Reviewed', 1, 1]
         assert not result['conflicts']
-        c.execute("SELECT actor FROM qcloud365.history WHERE uid='1' AND rev=3")
+        c.execute("SELECT actor FROM oneqgis.history WHERE uid='1' AND rev=3")
         assert c.fetchone() == ('ExampleAdapter',)
         db.rollback()
     print('PASS: External client and direct SQL share merge and history.')
@@ -193,11 +193,11 @@ def run(home):
         ('primary.snapshot()["1"].v[0] === "Sam" && primary.snapshot()["2"].v[2] === 2.25', 'console.log("CHECK offline",root.status)')
     ], ['CHECK offline Offline'], True)
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
-        c.execute("UPDATE qcloud365.points SET status='Closed' WHERE uid='1'")
-        c.execute("DELETE FROM qcloud365.points WHERE uid='2'")
+        c.execute("UPDATE oneqgis.points SET status='Closed' WHERE uid='1'")
+        c.execute("DELETE FROM oneqgis.points WHERE uid='2'")
     with service():
         with closing(psycopg2.connect('')) as db, db.cursor() as c:
-            c.execute("SELECT change_id,ephemeral_id FROM qcloud365.receipt WHERE actor='field'")
+            c.execute("SELECT change_id,ephemeral_id FROM oneqgis.receipt WHERE actor='field'")
             first_pair, = c.fetchall()
         field(home,[('root.pointsLayer && root.issues.length > 0','''const rows=primary.snapshot()
               root.db.readTransaction(function(tx) {
@@ -209,30 +209,30 @@ def run(home):
         text = desktop(home,'-')
         assert "'Sam', 'Closed', 1.25, 1.15" in text and "'2': None" in text
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
-        c.execute("SELECT uid,rev,value,actor FROM qcloud365.history ORDER BY uid,rev")
+        c.execute("SELECT uid,rev,value,actor FROM oneqgis.history ORDER BY uid,rev")
         print("CHECK history", c.fetchall(), flush=True)
-        c.execute("SELECT actor FROM qcloud365.history WHERE uid='1' AND rev IN (2,3,5) ORDER BY rev")
+        c.execute("SELECT actor FROM oneqgis.history WHERE uid='1' AND rev IN (2,3,5) ORDER BY rev")
         assert c.fetchall() == [('office',), ('field',), ('field',)]
-        c.execute("SELECT uid, fields, proposal FROM qcloud365.conflicts WHERE actor='field'")
+        c.execute("SELECT uid, fields, proposal FROM oneqgis.conflicts WHERE actor='field'")
         assert c.fetchall() == [('2',['deletion'],['Alex','Open',2.25,1])]
-        c.execute("SELECT uid,count(*) FROM qcloud365.history GROUP BY uid ORDER BY uid")
+        c.execute("SELECT uid,count(*) FROM oneqgis.history GROUP BY uid ORDER BY uid")
         assert c.fetchall() == [('1',5),('2',2)]
     desktop(home,'offline-test')
     with service():
         assert 'Second offline' in desktop(home,'-')
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
-        c.execute("SELECT value->>1 FROM qcloud365.history WHERE uid='1' AND rev>5 ORDER BY rev")
+        c.execute("SELECT value->>1 FROM oneqgis.history WHERE uid='1' AND rev>5 ORDER BY rev")
         assert c.fetchall() == [('First offline',),('Second offline',)]
     # Mount a previously unknown projected line layer for both existing actors.
     import layers
-    os.environ['QC365_SCHEMAS'] = 'client_test'
+    os.environ['ONEQGIS_SCHEMAS'] = 'client_test'
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
         c.execute("""CREATE SCHEMA client_test;
             CREATE TABLE client_test.trails(code integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, name text, path geometry(LineString,3857));
             INSERT INTO client_test.trails VALUES (17,'Creek',ST_GeomFromText('LINESTRING(1 2,3 4)',3857));""")
         layers.register(c)
         spec, = layers.catalog(c)
-        c.execute("SELECT id FROM qcloud365.device WHERE actor IN ('office','field')")
+        c.execute("SELECT id FROM oneqgis.device WHERE actor IN ('office','field')")
         for device, in c.fetchall():
             layers.grant(c,device,[spec['id']])
     with service():
@@ -281,15 +281,15 @@ def run(home):
         ],['CHECK added Added','CHECK deleted'])
         desktop(home,'registered-deleted')
     with closing(psycopg2.connect('')) as db,db.cursor() as c:
-        c.execute("SELECT operation,actor FROM qcloud365.feature_history WHERE uid='1' ORDER BY rev")
+        c.execute("SELECT operation,actor FROM oneqgis.feature_history WHERE uid='1' ORDER BY rev")
         assert c.fetchall()==[('INSERT','office'),('DELETE','field')]
     print('PASS: Catalog, dynamic working copies, office and field edits on a registered LineString.')
     assert LoseFirstReceipt.recovered == {'office','field'}
     print('PASS: Both clients retried the original local UUID and recovered identical oneQGIS IDs.')
     print('PASS: Both clients, offline restart, direct SQL, merge and move/delete conflict.')
-    os.environ['QC365_PROJECT_SCHEMAS'] = 'client_projects'
-    os.environ['QC365_PROJECT_EDITORS'] = 'office'
-    os.environ['QC365_PROJECT_HOSTS'] = os.environ['PGHOST']
+    os.environ['ONEQGIS_PROJECT_SCHEMAS'] = 'client_projects'
+    os.environ['ONEQGIS_PROJECT_EDITORS'] = 'office'
+    os.environ['ONEQGIS_PROJECT_HOSTS'] = os.environ['PGHOST']
     with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
         c.execute("""CREATE SCHEMA client_projects;
             CREATE TABLE client_test.stops(id integer PRIMARY KEY, name text,
@@ -297,7 +297,7 @@ def run(home):
             INSERT INTO client_test.stops VALUES (5,'Start',17,ST_SetSRID(ST_Point(1,2),3857));""")
         layers.register(c)
         stop, = [s for s in layers.catalog(c) if s['table']=='stops']
-        c.execute("SELECT id FROM qcloud365.device WHERE actor IN ('office','field')")
+        c.execute("SELECT id FROM oneqgis.device WHERE actor IN ('office','field')")
         for device, in c.fetchall():
             layers.grant(c,device,[stop['id']])
     with service():

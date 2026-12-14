@@ -4,13 +4,13 @@ import logging
 import os
 from pathlib import Path
 
-import _qc365
+import _oneqgis
 from psycopg2 import sql
 import access
 
 
 def configured_schemas():
-    return [s.strip() for s in os.getenv('QC365_SCHEMAS', '').split(',') if s.strip()]
+    return [s.strip() for s in os.getenv('ONEQGIS_SCHEMAS', '').split(',') if s.strip()]
 
 
 def table(spec):
@@ -18,7 +18,7 @@ def table(spec):
 
 
 def register(c):
-    for skipped in access.run(c, _qc365.register_layers, configured_schemas()):
+    for skipped in access.run(c, _oneqgis.register_layers, configured_schemas()):
         logging.warning('Skipped layer OID %s', skipped)
 
 
@@ -29,14 +29,14 @@ def install(c):
 
 
 def catalog(c, device=None):
-    return json.loads(access.run(c, _qc365.catalog, configured_schemas(), device))
+    return json.loads(access.run(c, _oneqgis.catalog, configured_schemas(), device))
 
 
 def grant(c, device, ids):
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
         raise ValueError('Invalid layer list')
-    access.run(c, _qc365.grant, configured_schemas(), device, ids)
+    access.run(c, _oneqgis.grant, configured_schemas(), device, ids)
 
 
 def resolve(c, device, layer):
-    return json.loads(access.run(c, _qc365.resolve, configured_schemas(), device, layer))
+    return json.loads(access.run(c, _oneqgis.resolve, configured_schemas(), device, layer))

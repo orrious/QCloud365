@@ -7,7 +7,7 @@ echo "$PRETTY_NAME"
 export PATH="/usr/lib/postgresql/18/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 unset PYTHONOPTIMIZE
 work=$(mktemp -d)
-export PGHOST="$work" PGDATABASE=qcloud365_test
+export PGHOST="$work" PGDATABASE=oneqgis_test
 cleanup() {
   if [[ -n "${proxy_pid:-}" ]]; then kill "$proxy_pid" || true; fi
   if [[ -e "$work/db/postmaster.pid" ]]; then
@@ -40,7 +40,7 @@ echo "Testing direct HTTPS"
 run_replay
 
 unset TLS_CERT TLS_KEY
-export PGDATABASE=qcloud365_proxy_test
+export PGDATABASE=oneqgis_proxy_test
 sed 's/127.0.0.1:8765/127.0.0.1:8766/' deploy/nginx.conf >/tmp/test-location.conf
 nginx -c "$PWD/ci/proxy.conf" -g 'daemon off;' &
 proxy_pid=$!

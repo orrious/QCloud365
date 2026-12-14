@@ -6,7 +6,7 @@ import os
 import time
 sys.path.insert(0, os.environ.get('TEST_PLUGIN',str(Path(__file__).resolve().parents[1] / 'qgis')))
 from qgis.core import QgsApplication, QgsBrowserModel, QgsProject, QgsFeature, QgsGeometry
-from qcloud365.plugin import OneQGIS, scan
+from oneqgis.plugin import OneQGIS, scan
 
 app = QgsApplication([], False)
 app.initQgis()

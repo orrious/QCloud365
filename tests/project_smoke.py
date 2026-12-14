@@ -51,7 +51,7 @@ with closing(psycopg2.connect('')) as db:
             with closing(sqlite3.connect(':memory:')) as local:
                 local.deserialize(z.read(spec['id']+'.gpkg'))
                 local.execute('INSERT INTO features("'+spec['key']+'",name) VALUES (?,?)',('code','New'))
-                assert local.execute("SELECT qc_key FROM qc365_events WHERE kind='insert'").fetchone()==('code',)
+                assert local.execute("SELECT qc_key FROM oneqgis_events WHERE kind='insert'").fetchone()==('code',)
     call(ticket,401,auth=False)
     with db,db.cursor() as c:
         c.execute("UPDATE survey_test.qgis_projects SET content=%s WHERE name='Plan'",(project('New'),))
@@ -87,7 +87,7 @@ with closing(psycopg2.connect('')) as db:
         node = ET.fromstring(delta['xml'])
         assert node.get('color')=='green' and node.get('width')=='2'
     with db.cursor() as c:
-        c.execute('SELECT count(*),count(*) FILTER (WHERE held) FROM qcloud365.project_history WHERE project=%s',(meta['id'],))
+        c.execute('SELECT count(*),count(*) FILTER (WHERE held) FROM oneqgis.project_history WHERE project=%s',(meta['id'],))
         assert c.fetchone()==(3,1)
     print('PASS: office, integration and viewer converge with one held collision and stable receipts')
 print('PASS: project grants, source filtering, ticket replay, credentials, journals and stale revisions')

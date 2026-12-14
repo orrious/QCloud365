@@ -51,7 +51,7 @@ struct Layer {
         for (const auto& value : known) revision(value);
         revision(body.at("conflict"));
         auto rows = db(R"(SELECT DISTINCT ON (uid) uid,rev,value,ephemeral_id
-            FROM qcloud365.feature_history
+            FROM oneqgis.feature_history
             WHERE layer=$1 AND rev>coalesce(($2::jsonb->>uid)::integer,0)
             ORDER BY uid,rev DESC)", {id,known.dump()});
         // Only typed integer and JSONB columns are emitted verbatim.
@@ -61,8 +61,8 @@ struct Layer {
             output += Json(rows.at(i)).dump() + R"(:{"rev":)" + rows.at(i,1)
                 + R"(,"v":)" + rows.at(i,2) + R"(,"ephemeral_id":)" + Json(rows.at(i,3)).dump() + "}";
         }
-        auto conflicts = db(R"(SELECT id,uid,to_json(fields),ephemeral_id FROM qcloud365.feature_conflict
-            WHERE layer=$1 AND NOT EXISTS (SELECT FROM qcloud365.decision d
+        auto conflicts = db(R"(SELECT id,uid,to_json(fields),ephemeral_id FROM oneqgis.feature_conflict
+            WHERE layer=$1 AND NOT EXISTS (SELECT FROM oneqgis.decision d
             WHERE d.proposal=(feature_conflict.proposal->>'id')::uuid) ORDER BY id)", {id});
         Json list = Json::array();
         for (int i=0; i<conflicts.size(); ++i)
@@ -96,14 +96,14 @@ struct Layer {
         const string uid = edit.at("uid"), kind = edit.at("kind");
         Stage result{0,edit.at("changes"),{}};
         if (kind=="insert" && automatic) return result;
-        auto latest = db(R"(SELECT rev,value FROM qcloud365.feature_history
+        auto latest = db(R"(SELECT rev,value FROM oneqgis.feature_history
             WHERE layer=$1 AND uid=$2 ORDER BY rev DESC LIMIT 1)", {id,uid});
         if (latest.size()) result.rev = std::stoi(latest.at());
         if (kind=="insert") {
             if (result.rev) result.reasons.push_back("duplicate");
             return result;
         }
-        auto original = db("SELECT value FROM qcloud365.feature_history WHERE layer=$1 AND uid=$2 AND rev=$3",
+        auto original = db("SELECT value FROM oneqgis.feature_history WHERE layer=$1 AND uid=$2 AND rev=$3",
                            {id,uid,edit.at("rev").dump()});
         require(original.size() && original.at()!="null", "Unknown or deleted base");
         Json base = parse(original.at()), remote = parse(latest.at(0,1));
@@ -132,7 +132,7 @@ struct Layer {
     Change mutate(const Json& edit, const Stage& staged) const {
         const string uid = edit.at("uid"), kind = edit.at("kind");
         if ((kind=="update" && staged.patch.empty()) || (kind=="delete" && staged.patch.is_null()))
-            return {uid,staged.rev,db("SELECT nextval('qcloud365.change_number')").at()};
+            return {uid,staged.rev,db("SELECT nextval('oneqgis.change_number')").at()};
 
         Strings args, names, expressions, clauses;
         auto bind = [&](string value) {
@@ -169,7 +169,7 @@ struct Layer {
         }
         auto changed = db(sql+" RETURNING "+pk+"::text",args);
         require(changed.size()==1, "Feature unavailable");
-        auto row = db(R"(SELECT rev,ephemeral_id FROM qcloud365.feature_history
+        auto row = db(R"(SELECT rev,ephemeral_id FROM oneqgis.feature_history
             WHERE layer=$1 AND uid=$2 AND transaction_id=pg_current_xact_id()
             ORDER BY rev DESC LIMIT 1)", {id,changed.at()});
         return {changed.at(),std::stoi(row.at()),row.at(0,1)};
@@ -190,7 +190,7 @@ struct Layer {
         for (const auto& uuid : ids)
             db("SELECT pg_advisory_xact_lock(hashtextextended($1,365))",{uuid});
         const string payload = request.dump();
-        auto prior = db(R"(SELECT actor,request=$1::jsonb,result FROM qcloud365.receipt
+        auto prior = db(R"(SELECT actor,request=$1::jsonb,result FROM oneqgis.receipt
             WHERE change_id IN (SELECT (e->>'id')::uuid FROM jsonb_array_elements($1::jsonb->'edits') e))",
             {payload});
         if (prior.size()) {
@@ -200,16 +200,16 @@ struct Layer {
             return prior.at(0,2);
         }
 
-        db("SELECT set_config('qcloud365.client',$1,true)", {actor});
+        db("SELECT set_config('oneqgis.client',$1,true)", {actor});
         for (auto& [uid,index] : keys)
             if (!automatic || edits[index].at("kind")!="insert")
                 db("SELECT 1 FROM "+table+" WHERE "+pk+"=$1 FOR UPDATE",{uid});
         std::vector<Stage> stages;
         for (auto& edit : edits) stages.push_back(stage(edit));
 
-        auto open = db(R"(SELECT f.uid,f.proposal FROM qcloud365.feature_conflict f
+        auto open = db(R"(SELECT f.uid,f.proposal FROM oneqgis.feature_conflict f
             WHERE f.layer=$1 AND f.uid IN (SELECT e->>'uid' FROM jsonb_array_elements($2::jsonb) e)
-            AND NOT EXISTS (SELECT FROM qcloud365.decision d WHERE d.proposal=(f.proposal->>'id')::uuid))",
+            AND NOT EXISTS (SELECT FROM oneqgis.decision d WHERE d.proposal=(f.proposal->>'id')::uuid))",
             {id,edits.dump()});
         for (int i=0; i<open.size(); ++i) {
             size_t index = keys.at(open.at(i));
@@ -245,7 +245,7 @@ struct Layer {
                 auto& staged = stages[i];
                 auto& edit = edits[i];
                 if (staged.reasons.empty()) staged.reasons.push_back("group");
-                auto record = db(R"(INSERT INTO qcloud365.feature_conflict
+                auto record = db(R"(INSERT INTO oneqgis.feature_conflict
                     (layer,uid,base_rev,server_rev,proposal,fields,actor)
                     VALUES ($1,$2,$3,$4,$5,ARRAY(SELECT jsonb_array_elements_text($6::jsonb)),$7)
                     RETURNING ephemeral_id)", {id,edit.at("uid"),edit.at("rev").dump(),to_string(staged.rev),
@@ -262,7 +262,7 @@ struct Layer {
         }
         const string reply = result.dump();
         for (size_t i=0; i<edits.size(); ++i)
-            db("INSERT INTO qcloud365.receipt(change_id,ephemeral_id,actor,request,result) VALUES ($1,$2,$3,$4,$5)",
+            db("INSERT INTO oneqgis.receipt(change_id,ephemeral_id,actor,request,result) VALUES ($1,$2,$3,$4,$5)",
                {edits[i].at("id"),changes[i].number,actor,payload,reply});
         return reply;
     }

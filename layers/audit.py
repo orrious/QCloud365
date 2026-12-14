@@ -8,7 +8,7 @@ from uuid import uuid4
 _STATIC = {'/', '/ready', '/admin/settings', '/admin/devices', '/admin/layers',
            '/admin/plugins', '/admin/events', '/v2/events', '/v2/sync', '/sync',
            '/v2/projects', '/v2/layers', '/tickets', '/projects', '/timeline',
-           '/QCloud365.zip'}
+           '/oneQGIS.zip'}
 _ACTIONS = {'copy','sync','tickets','timeline','publish','resolve'}
 _FIELDS = {'request_id','route','method','status','actor','device','target_device',
            'target_actor','editable','grants','reason','enabled','plugin','held',
@@ -32,7 +32,7 @@ def route(path):
 class JsonLog(logging.Formatter):
     def format(self, record):
         data = dict(time=datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
-                    level=record.levelname, service="oneQGIS",
+                    level=record.levelname, service="oneqgis",
                     event=getattr(record, 'event', 'service.message'))
         if hasattr(record, 'fields'):
             data.update({k:v for k,v in record.fields.items() if k in _FIELDS})
@@ -48,7 +48,7 @@ def configure():
 
 
 def emit(event, *, warning=False, **fields):
-    logging.getLogger('qc365').log(logging.WARNING if warning else logging.INFO, event,
+    logging.getLogger('oneqgis').log(logging.WARNING if warning else logging.INFO, event,
                                   extra={'event':event,'fields':fields})
 
 

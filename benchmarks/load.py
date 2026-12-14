@@ -16,7 +16,7 @@ a=args.parse_args()
 N=a.users
 assert N<=a.features<=5000
 assert 0<=a.burst<=N<=100 and 1<=a.rate<=20 and 1<=a.seconds<=600
-assert os.environ['PUBLIC_URL']=='https://proxy' and os.environ['QC365_SCHEMAS']=='bench'
+assert os.environ['PUBLIC_URL']=='https://proxy' and os.environ['ONEQGIS_SCHEMAS']=='bench'
 clock=time.monotonic
 context=ssl.create_default_context(cafile='/tmp/ca.crt')
 context.verify_flags|=ssl.VERIFY_X509_PARTIAL_CHAIN
@@ -32,7 +32,7 @@ def request(path,data=None,auth=admin):
     try:
         h.request('POST' if data is not None else 'GET',path,
                   json.dumps(data) if data is not None else None,
-                  {'Authorization':auth,'Content-Type':'application/json','Origin':'https://proxy','X-QCloud365':'admin'})
+                  {'Authorization':auth,'Content-Type':'application/json','Origin':'https://proxy','X-oneQGIS':'admin'})
         res=h.getresponse()
         raw=res.read()
         if res.status!=200:
@@ -195,7 +195,7 @@ def converged():return sum(p.values==expected for p in clients)
 deadline=clock()+30
 while converged()<N and clock()<deadline:time.sleep(.05)
 last=max(t for t,_ in list(acks.values())) if acks else end
-c.execute("""SELECT (value->>'seq')::int,ephemeral_id::text FROM qcloud365.feature_history
+c.execute("""SELECT (value->>'seq')::int,ephemeral_id::text FROM oneqgis.feature_history
              WHERE layer=%s AND operation='UPDATE'""",(layer,))
 commits=c.fetchall()
 actual=dict(commits)

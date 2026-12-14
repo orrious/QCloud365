@@ -12,13 +12,13 @@ class ReusedID(Exception):
 
 def install(c):
     c.execute("""
-        CREATE SEQUENCE IF NOT EXISTS qcloud365.change_number;
-        ALTER TABLE qcloud365.history ADD COLUMN IF NOT EXISTS ephemeral_id bigint
-            NOT NULL DEFAULT nextval('qcloud365.change_number');
-        CREATE UNIQUE INDEX IF NOT EXISTS history_number ON qcloud365.history(ephemeral_id);
-        ALTER TABLE qcloud365.conflicts ADD COLUMN IF NOT EXISTS ephemeral_id bigint
-            NOT NULL DEFAULT nextval('qcloud365.change_number');
-        CREATE TABLE IF NOT EXISTS qcloud365.receipt (
+        CREATE SEQUENCE IF NOT EXISTS oneqgis.change_number;
+        ALTER TABLE oneqgis.history ADD COLUMN IF NOT EXISTS ephemeral_id bigint
+            NOT NULL DEFAULT nextval('oneqgis.change_number');
+        CREATE UNIQUE INDEX IF NOT EXISTS history_number ON oneqgis.history(ephemeral_id);
+        ALTER TABLE oneqgis.conflicts ADD COLUMN IF NOT EXISTS ephemeral_id bigint
+            NOT NULL DEFAULT nextval('oneqgis.change_number');
+        CREATE TABLE IF NOT EXISTS oneqgis.receipt (
             change_id uuid PRIMARY KEY,
             ephemeral_id bigint UNIQUE NOT NULL,
             actor text NOT NULL,
@@ -56,7 +56,7 @@ def replay(c, ids, actor, request):
     # Serialize concurrent retries, including retries of multi-feature commands.
     for key in sorted(ids):
         c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 365))', (key,))
-    c.execute("""SELECT actor,request,result FROM qcloud365.receipt
+    c.execute("""SELECT actor,request,result FROM oneqgis.receipt
                  WHERE change_id=ANY(%s::uuid[])""", (ids,))
     prior = c.fetchall()
     if prior:
@@ -67,7 +67,7 @@ def replay(c, ids, actor, request):
 
 def record(c, ids, actor, request, result):
     for key in ids:
-        c.execute('INSERT INTO qcloud365.receipt(change_id,ephemeral_id,actor,request,result) VALUES (%s,%s,%s,%s,%s)',
+        c.execute('INSERT INTO oneqgis.receipt(change_id,ephemeral_id,actor,request,result) VALUES (%s,%s,%s,%s,%s)',
                   (key,result['ack'][key],actor,Json(request),Json(result)))
 
 
@@ -91,16 +91,16 @@ def apply(c, edits, client, actor, merge):
         return prior
 
     # Lock only affected rows, in a consistent order with other commands.
-    c.execute('SELECT uid FROM qcloud365.points WHERE uid=ANY(%s) ORDER BY uid FOR UPDATE', (keys,))
+    c.execute('SELECT uid FROM oneqgis.points WHERE uid=ANY(%s) ORDER BY uid FOR UPDATE', (keys,))
     staged = []
     for edit in edits:
         uid = edit['uid']
-        c.execute('SELECT value FROM qcloud365.history WHERE uid=%s AND rev=%s', (uid,edit['rev']))
+        c.execute('SELECT value FROM oneqgis.history WHERE uid=%s AND rev=%s', (uid,edit['rev']))
         base = c.fetchone()
         if not base:
             raise ValueError('Unknown base revision')
         local = proposal(base[0],edit)
-        c.execute('SELECT rev,value FROM qcloud365.history WHERE uid=%s ORDER BY rev DESC LIMIT 1',(uid,))
+        c.execute('SELECT rev,value FROM oneqgis.history WHERE uid=%s ORDER BY rev DESC LIMIT 1',(uid,))
         rev, remote = c.fetchone()
         # A previous queued edit can merge remote fields the user has never
         # seen. A subsequent edit must compare those fields to its local base.
@@ -119,27 +119,27 @@ def apply(c, edits, client, actor, merge):
         # Conflict IDs are a pull cursor. Allocate them in commit order.
         c.execute('SELECT pg_advisory_xact_lock(365,2)')
     result = dict(ack={}, held=held, revisions={})
-    c.execute("SELECT set_config('qcloud365.client',%s,true)", (actor,))
+    c.execute("SELECT set_config('oneqgis.client',%s,true)", (actor,))
     for edit, rev, remote, local, value, fields in staged:
         uid = edit['uid']
         if held:
-            c.execute("""INSERT INTO qcloud365.conflicts
+            c.execute("""INSERT INTO oneqgis.conflicts
                 (uid,base_rev,server_rev,proposal,fields,client,actor)
                 VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING ephemeral_id""",
                 (uid,edit['rev'],rev,Json(local),fields or ['group'],client,actor))
         elif value != remote:
             if value is None:
-                c.execute('DELETE FROM qcloud365.points WHERE uid=%s',(uid,))
+                c.execute('DELETE FROM oneqgis.points WHERE uid=%s',(uid,))
             else:
-                c.execute("""UPDATE qcloud365.points SET owner=%s,status=%s,
+                c.execute("""UPDATE oneqgis.points SET owner=%s,status=%s,
                            geom=ST_SetSRID(ST_Point(%s,%s),4326) WHERE uid=%s""", (*value,uid))
             if c.rowcount != 1:
                 raise ValueError('Feature unavailable')
             rev += 1
-            c.execute('SELECT ephemeral_id FROM qcloud365.history WHERE uid=%s AND rev=%s',(uid,rev))
+            c.execute('SELECT ephemeral_id FROM oneqgis.history WHERE uid=%s AND rev=%s',(uid,rev))
         else:
             # A valid no-op still gets its own receipt, without a fake revision.
-            c.execute("SELECT nextval('qcloud365.change_number')")
+            c.execute("SELECT nextval('oneqgis.change_number')")
         result['ack'][edit['id']] = str(c.fetchone()[0])
         result['revisions'][uid] = rev
     record(c,ids,actor,request,result)
@@ -162,10 +162,10 @@ def exchange(c, payload, actor, editable, clients, merge):
         check_revision(rev)
     check_revision(payload['conflict'])
     c.execute("""SELECT uid,rev,value,ephemeral_id FROM (
-                    SELECT DISTINCT ON (uid) uid,rev,value,ephemeral_id FROM qcloud365.history
+                    SELECT DISTINCT ON (uid) uid,rev,value,ephemeral_id FROM oneqgis.history
                     ORDER BY uid,rev DESC
                  ) h WHERE rev > coalesce((%s::jsonb->>uid)::integer,0)""",(Json(payload['known']),))
     points = {k:dict(rev=r,v=v,ephemeral_id=str(i)) for k,r,v,i in c.fetchall()}
-    c.execute("""SELECT id,uid,fields,ephemeral_id FROM qcloud365.conflicts
+    c.execute("""SELECT id,uid,fields,ephemeral_id FROM oneqgis.conflicts
                  WHERE id>%s ORDER BY id""",(payload['conflict'],))
     return dict(points=points,conflicts=[dict(id=i,uid=k,fields=f,ephemeral_id=str(t)) for i,k,f,t in c.fetchall()])

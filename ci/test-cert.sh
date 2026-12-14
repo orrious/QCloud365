@@ -16,5 +16,5 @@ EXT
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 \
   -extfile extensions -out server.crt
 chown ubuntu:ubuntu server.key
-cp ca.crt /usr/local/share/ca-certificates/qcloud365-test.crt
+cp ca.crt /usr/local/share/ca-certificates/oneqgis-test.crt
 update-ca-certificates

@@ -8,21 +8,21 @@ string dashboard(uintptr_t conn, const Strings& schemas) {
     auto row = db(R"(
         SELECT json_build_object(
             'name', name, 'enabled', enabled,
-            'points', (SELECT count(*) FROM qcloud365.points),
-            'revisions', (SELECT count(*) FROM qcloud365.history),
-            'total', (SELECT count(*) FROM qcloud365.conflicts),
+            'points', (SELECT count(*) FROM oneqgis.points),
+            'revisions', (SELECT count(*) FROM oneqgis.history),
+            'total', (SELECT count(*) FROM oneqgis.conflicts),
             'history', coalesce((
                 SELECT json_agg(json_build_array(uid,rev,actor,changed_at)
                                 ORDER BY changed_at DESC,uid,rev DESC)
-                FROM (SELECT uid,rev,actor,changed_at FROM qcloud365.history
+                FROM (SELECT uid,rev,actor,changed_at FROM oneqgis.history
                       ORDER BY changed_at DESC,uid,rev DESC LIMIT 12) recent
             ), '[]'),
             'conflicts', coalesce((
                 SELECT json_agg(json_build_array(uid,fields,client) ORDER BY id DESC)
-                FROM (SELECT id,uid,fields,client FROM qcloud365.conflicts
+                FROM (SELECT id,uid,fields,client FROM oneqgis.conflicts
                       ORDER BY id DESC LIMIT 20) recent
             ), '[]')
-        ) FROM qcloud365.project
+        ) FROM oneqgis.project
     )");
     auto data = Json::parse(row.at());
     data["devices"] = Json::parse(devices(conn));
@@ -33,7 +33,7 @@ string dashboard(uintptr_t conn, const Strings& schemas) {
 void update_settings(uintptr_t conn, const string& name, bool enabled) {
     Transaction db(conn);
     // The host trims Unicode whitespace before crossing the language boundary.
-    auto result = db(R"(UPDATE qcloud365.project SET name=$1,enabled=$2
+    auto result = db(R"(UPDATE oneqgis.project SET name=$1,enabled=$2
                        WHERE char_length($1::text) BETWEEN 1 AND 64 RETURNING name)",
                      {name, enabled ? "true" : "false"});
     require(result.size()==1,"Enter a project name of 1–64 characters and a sync state.");

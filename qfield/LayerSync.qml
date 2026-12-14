@@ -10,7 +10,7 @@ Item {
     required property var host
     readonly property var db: host.db
     readonly property string credential: host.credential
-    readonly property string journalId: layerSpec && layerSpec.journalId || "qc365_events"
+    readonly property string journalId: layerSpec && layerSpec.journalId || "oneqgis_events"
     function read(key, fallback) { return host.read(key, fallback) }
     function write(key, value) { host.write(key, value) }
     function report(message) { host.report(message) }

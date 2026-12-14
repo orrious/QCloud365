@@ -10,11 +10,11 @@ cp benchmark.yaml benchmark.conf "$dir/"
 cd "$dir"
 sh ci/config.sh
 cat >> .env <<ENV
-COMPOSE_PROJECT_NAME=qcbench-$(date +%s)-$$
+COMPOSE_PROJECT_NAME=oneqgis-bench-$(date +%s)-$$
 COMPOSE_FILE=compose.yaml:benchmark.yaml
 PUBLIC_URL=https://proxy
 HOST_PORT=0
-QC365_SCHEMAS=bench
+ONEQGIS_SCHEMAS=bench
 ENV
 mkdir tls
 docker run --rm --entrypoint sh postgis/postgis:17-3.5 -ec 'cd /tmp; openssl req -x509 -nodes -days 1 -newkey rsa:2048 -subj /CN=proxy -addext subjectAltName=DNS:proxy -keyout server.key -out server.crt 2>/dev/null; tar cf - server.key server.crt' | tar xf - -C tls

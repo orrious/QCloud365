@@ -9,7 +9,7 @@ sys.path.insert(0,os.environ['TEST_PLUGIN'])
 from qgis.core import (QgsApplication,QgsProject,QgsDataSourceUri,QgsVectorLayer,
                        QgsRelation,QgsEditorWidgetSetup)
 from qgis.PyQt.QtGui import QColor
-from qcloud365.plugin import OneQGIS,fetch,registered
+from oneqgis.plugin import OneQGIS,fetch,registered
 
 
 def publish(p):
@@ -36,7 +36,7 @@ def publish(p):
 
 
 def verify(p):
-    from qcloud365.timeline import Timeline
+    from oneqgis.timeline import Timeline
     plugin = OneQGIS(None)
     plugin.provider.credential = os.environ['OFFICE_TOKEN']
     plugin.initGui()
@@ -51,7 +51,7 @@ def verify(p):
         print(path,[(l.id(),l.isValid(),l.source()) for l in p.mapLayers().values()],flush=True)
     assert len(plugin.sessions)==2
     from types import SimpleNamespace
-    from qcloud365.plugin import URL
+    from oneqgis.plugin import URL
     plugin.iface = SimpleNamespace(mainWindow=lambda:None)
     dock = Timeline(plugin,URL)
     plugin.iface = None

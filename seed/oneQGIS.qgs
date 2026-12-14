@@ -35,18 +35,18 @@
     <customproperties>
       <Option/>
     </customproperties>
-    <layer-tree-layer expanded="1" source="./points.gpkg|layername=points" legend_split_behavior="0" id="qcloud365_demo_points" checked="Qt::Checked" providerKey="ogr" legend_exp="" patch_size="-1,-1" name="Survey points">
+    <layer-tree-layer expanded="1" source="./points.gpkg|layername=points" legend_split_behavior="0" id="oneqgis_demo_points" checked="Qt::Checked" providerKey="ogr" legend_exp="" patch_size="-1,-1" name="Survey points">
       <customproperties>
         <Option/>
       </customproperties>
     </layer-tree-layer>
     <custom-order enabled="0">
-      <item>qcloud365_demo_points</item>
+      <item>oneqgis_demo_points</item>
     </custom-order>
   </layer-tree-group>
   <snapping-settings maxScale="0" intersection-snapping="0" tolerance="12" mode="2" self-snapping="0" minScale="0" enabled="0" type="1" unit="1" scaleDependencyMode="0">
     <individual-layer-settings>
-      <layer-setting maxScale="0" units="1" tolerance="12" id="qcloud365_demo_points" minScale="0" enabled="1" type="1"/>
+      <layer-setting maxScale="0" units="1" tolerance="12" id="oneqgis_demo_points" minScale="0" enabled="1" type="1"/>
     </individual-layer-settings>
   </snapping-settings>
   <relations/>
@@ -113,7 +113,7 @@
   </main-annotation-layer>
   <projectlayers>
     <maplayer refreshOnNotifyMessage="" styleCategories="AllStyleCategories" autoRefreshTime="0" wkbType="Point" simplifyMaxScale="1" labelsEnabled="0" simplifyAlgorithm="0" autoRefreshMode="Disabled" simplifyDrawingTol="1" minScale="100000000" type="vector" geometry="Point" refreshOnNotifyEnabled="0" simplifyLocal="1" readOnly="0" simplifyDrawingHints="1" hasScaleBasedVisibilityFlag="0" legendPlaceholderImage="" maxScale="0" symbologyReferenceScale="-1">
-      <id>qcloud365_demo_points</id>
+      <id>oneqgis_demo_points</id>
       <datasource>./points.gpkg|layername=points</datasource>
       <keywordList>
         <value></value>
@@ -474,7 +474,7 @@
     </maplayer>
   </projectlayers>
   <layerorder>
-    <layer id="qcloud365_demo_points"/>
+    <layer id="oneqgis_demo_points"/>
   </layerorder>
   <labelEngineSettings/>
   <properties>

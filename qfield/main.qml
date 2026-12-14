@@ -277,7 +277,7 @@ Item {
         if (attachProject()) return
         if (attachLayer()) return
         pointsLayer = (importingDemo || (cached && cached === qgisProject.fileName))
-            ? qgisProject.mapLayer("qcloud365_demo_points") || null : null
+            ? qgisProject.mapLayer("oneqgis_demo_points") || null : null
         importingDemo = false
         path = pointsLayer ? qgisProject.fileName : ""
         if (pointsLayer) {
@@ -310,7 +310,7 @@ Item {
         xhr.setRequestHeader("Authorization", "Bearer " + credential)
         if (data) {
             xhr.setRequestHeader("Content-Type","application/json")
-            xhr.setRequestHeader("X-QCloud365","demo")
+            xhr.setRequestHeader("X-oneQGIS","demo")
             xhr.send(JSON.stringify(data))
         } else xhr.send()
         return xhr
@@ -612,7 +612,7 @@ Item {
         if (old) old.active = false
     }
     Component.onCompleted: {
-        db = LocalStorage.openDatabaseSync("QCloud365_demo","1.0","Revisions",1000000)
+        db = LocalStorage.openDatabaseSync("oneQGIS_demo","1.0","Revisions",1000000)
         db.transaction(tx => tx.executeSql("CREATE TABLE IF NOT EXISTS checkpoint (k TEXT PRIMARY KEY, data TEXT)"))
         db.transaction(tx => tx.executeSql("CREATE TABLE IF NOT EXISTS receipts (local_id TEXT PRIMARY KEY, ephemeral_id TEXT, rev INTEGER, held INTEGER)"))
         cached = read("cached","")

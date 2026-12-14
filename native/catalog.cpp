@@ -37,7 +37,7 @@ Tables discover(const Transaction& db, const Strings& schemas, const string& oid
     for (int i=0; i<rows.size(); ++i) {
         auto relation = rows.at(i);
         const string schema = rows.at(i,1), name = rows.at(i,3), type = rows.at(i,4);
-        if (schema=="qcloud365" || schema=="information_schema" || schema.starts_with("pg_")) continue;
+        if (schema=="oneqgis" || schema=="information_schema" || schema.starts_with("pg_")) continue;
         auto& spec = tables[relation];
         if (spec.is_null()) spec = {{"schema",schema},{"table",rows.at(i,2)},{"columns",Json::array()}};
         bool identity = !rows.at(i,8).empty(), generated = !rows.at(i,9).empty();
@@ -76,13 +76,13 @@ string table(const Transaction& db, const Json& spec) {
 // triggers after acquiring the table lock, before accessing feature history.
 Json available(const Transaction& db, const Strings& schemas, std::optional<int64_t> device,
                const OptionalText& wanted = {}) {
-    auto rows = db(R"(SELECT l.id,l.relation,l.definition FROM qcloud365.layer l
-        WHERE ($1='' OR EXISTS (SELECT FROM qcloud365.layer_access a
+    auto rows = db(R"(SELECT l.id,l.relation,l.definition FROM oneqgis.layer l
+        WHERE ($1='' OR EXISTS (SELECT FROM oneqgis.layer_access a
             WHERE a.layer=l.id AND a.device=nullif($1,'')::bigint))
         AND ($2='' OR l.id=nullif($2,'')::uuid)
         AND (SELECT count(*) FROM pg_trigger WHERE tgrelid=l.relation AND tgenabled IN ('O','A')
-            AND tgname IN ('qc365_row','qc365_truncate')
-            AND tgfoid='qcloud365.track_layer()'::regprocedure)=2 ORDER BY l.id)",
+            AND tgname IN ('oneqgis_row','oneqgis_truncate')
+            AND tgfoid='oneqgis.track_layer()'::regprocedure)=2 ORDER BY l.id)",
         {device ? std::to_string(*device) : "",wanted.value_or("")});
     Json result = Json::array();
     if (!rows.size() || (wanted && *wanted!=rows.at())) return result;
@@ -102,16 +102,16 @@ void install_table(const Transaction& db, const Strings& schemas, const string& 
     db("LOCK TABLE "+relation+" IN SHARE ROW EXCLUSIVE MODE");
     auto locked = discover(db,schemas,oid);
     if (!locked.contains(oid) || locked.at(oid)!=spec) return;
-    auto id = db("INSERT INTO qcloud365.layer(relation,definition) VALUES ($1,$2) RETURNING id",
+    auto id = db("INSERT INTO oneqgis.layer(relation,definition) VALUES ($1,$2) RETURNING id",
                  {oid,spec.dump()}).at();
     // DDL cannot bind parameters. Quote the identifier and PostgreSQL UUID literal separately.
     std::unique_ptr<char,decltype(&PQfreemem)> literal(
         PQescapeLiteral(db.conn,id.data(),id.size()),PQfreemem);
     if (!literal) throw DatabaseError(nullptr);
-    string fn = string(" EXECUTE FUNCTION qcloud365.track_layer(")+literal.get()+")";
-    db("CREATE TRIGGER qc365_row AFTER INSERT OR UPDATE OR DELETE ON "+relation+" FOR EACH ROW"+fn);
-    db("CREATE TRIGGER qc365_truncate BEFORE TRUNCATE ON "+relation+" FOR EACH STATEMENT"+fn);
-    db("INSERT INTO qcloud365.feature_history(layer,uid,rev,value,operation,actor) SELECT $1,t."+
+    string fn = string(" EXECUTE FUNCTION oneqgis.track_layer(")+literal.get()+")";
+    db("CREATE TRIGGER oneqgis_row AFTER INSERT OR UPDATE OR DELETE ON "+relation+" FOR EACH ROW"+fn);
+    db("CREATE TRIGGER oneqgis_truncate BEFORE TRUNCATE ON "+relation+" FOR EACH STATEMENT"+fn);
+    db("INSERT INTO oneqgis.feature_history(layer,uid,rev,value,operation,actor) SELECT $1,t."+
        db.quote(spec.at("key"))+"::text,1,(to_jsonb(t)-$2::text) || "
        "jsonb_build_object($2::text,public.ST_AsGeoJSON(t."+db.quote(spec.at("geometry"))+
        ",17,0)::jsonb),'BASELINE',current_user FROM "+relation+" t",{id,spec.at("geometry")});
@@ -122,7 +122,7 @@ Strings register_layers(uintptr_t conn, const Strings& schemas) {
     Transaction db(conn);
     db("SELECT pg_advisory_xact_lock(365,3)");
     auto candidates = discover(db,schemas);
-    auto registered = db("SELECT relation FROM qcloud365.layer");
+    auto registered = db("SELECT relation FROM oneqgis.layer");
     for (int i=0; i<registered.size(); ++i) candidates.erase(registered.at(i));
     Strings skipped;
     for (auto& [oid,spec] : candidates) {
@@ -148,7 +148,7 @@ void grant(uintptr_t conn, const Strings& schemas, int64_t device, const Strings
     std::set<string> ids;
     for (auto& spec : available(db,schemas,{})) ids.insert(spec.at("id"));
     for (auto& id : layers) require(ids.erase(id)==1,"Duplicate or unknown layer");
-    db(R"(INSERT INTO qcloud365.layer_access(device,layer)
+    db(R"(INSERT INTO oneqgis.layer_access(device,layer)
           SELECT $1,value::uuid FROM jsonb_array_elements_text($2::jsonb))",
           {std::to_string(device),Json(layers).dump()});
 }

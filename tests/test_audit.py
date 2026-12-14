@@ -13,7 +13,7 @@ class AuditTest(unittest.TestCase):
                                ('/secret', 'unknown')]:
             handler = SimpleNamespace(path=path, command='GET')
             audit.begin(handler)
-            with self.assertLogs('qc365', logging.INFO) as captured:
+            with self.assertLogs('oneqgis', logging.INFO) as captured:
                 audit.emit('http.request', **handler.context, password='secret',
                            token='secret', body='secret', authorization='secret')
             line = audit.JsonLog().format(captured.records[0])
@@ -24,7 +24,7 @@ class AuditTest(unittest.TestCase):
         handler = SimpleNamespace(path='/admin/devices', command='POST')
         audit.begin(handler)
         handler.change = ('credential.revoked', dict(target_device=7))
-        with self.assertLogs('qc365', logging.INFO) as captured:
+        with self.assertLogs('oneqgis', logging.INFO) as captured:
             audit.committed(handler)
             audit.committed(handler)
         self.assertEqual(len(captured.records), 1)

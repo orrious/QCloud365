@@ -3,10 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset PUBLIC_URL DB_PASSWORD APP_PASSWORD ADMIN_PASSWORD COMPOSE_ENV_FILES
-export COMPOSE_PROJECT_NAME="qc365ci-$(date +%s)-$$-$RANDOM"
+export COMPOSE_PROJECT_NAME="oneqgisci-$(date +%s)-$$-$RANDOM"
 export COMPOSE_FILE=compose.yaml:compose.plugins.yaml HOST_PORT=0
-export QC365_SCHEMAS=survey_test QC365_PROJECT_SCHEMAS=survey_test
-export QC365_PROJECT_EDITORS=office,integration
+export ONEQGIS_SCHEMAS=survey_test ONEQGIS_PROJECT_SCHEMAS=survey_test
+export ONEQGIS_PROJECT_EDITORS=office,integration
 sh ci/config.sh
 cleanup() {
     if (( $? != 0 )); then docker compose ps -a || true; fi

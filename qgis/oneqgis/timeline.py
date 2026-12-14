@@ -17,7 +17,7 @@ from qgis.PyQt.QtWidgets import (QWidget, QDockWidget, QVBoxLayout, QPushButton,
 class Timeline(QDockWidget):
     def __init__(self, owner, url):
         super().__init__('oneQGIS Timeline',owner.iface.mainWindow())
-        self.setObjectName('QC365Timeline')
+        self.setObjectName('oneQGISTimeline')
         self.owner,self.url = owner,url
         self.epoch = 0
         self.setWidget(QWidget())

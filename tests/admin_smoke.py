@@ -12,13 +12,13 @@ token = base64.b64encode(('admin:' + os.environ['ADMIN_PASSWORD']).encode()).dec
 
 
 def call(path, code, body=None, auth=True, origin=base, bearer=None):
-    headers = {'X-QCloud365':'admin', 'Origin':origin, 'Content-Type':'application/json'}
+    headers = {'X-oneQGIS':'admin', 'Origin':origin, 'Content-Type':'application/json'}
     if auth:
         headers['Authorization'] = 'Basic ' + token
     if bearer:
         headers['Authorization'] = 'Bearer ' + bearer
     if path in ('/sync','/v2/sync'):
-        headers['X-QCloud365'] = 'demo'
+        headers['X-oneQGIS'] = 'demo'
     req = Request(base+path, headers=headers, data=None if body is None else json.dumps(body).encode())
     try:
         response = urlopen(req, timeout=5)
@@ -42,9 +42,8 @@ if __name__ == '__main__':
         call(route,401,auth=False)
         with ZipFile(BytesIO(call(route,200))) as z:
             assert base.encode() in b''.join(z.read(f) for f in z.namelist())
-            assert b'name=oneQGIS' in z.read('qcloud365/metadata.txt')
-        call(route.replace('oneQGIS-', 'QCloud365-'),200)
-    for route in ('/projects', '/QCloud365.zip'):
+            assert b'name=oneQGIS' in z.read('oneqgis/metadata.txt')
+    for route in ('/projects', '/oneQGIS.zip'):
         call(route,401,auth=False)
         call(route,401)
     call('/sync',401,{},auth=False)
@@ -60,7 +59,7 @@ if __name__ == '__main__':
     import secrets
     previous = secrets.token_urlsafe(32)
     with closing(psycopg2.connect('')) as db, db, db.cursor() as cursor:
-        cursor.execute("""INSERT INTO qcloud365.device(digest,actor,editable,expires_at)
+        cursor.execute("""INSERT INTO oneqgis.device(digest,actor,editable,expires_at)
                           VALUES (%s,'previous',false,now()+interval '1 hour') RETURNING id""",
                        (hashlib.sha256(previous.encode()).digest(),))
         previous_id, = cursor.fetchone()
@@ -72,7 +71,7 @@ if __name__ == '__main__':
     assert all(d["actor"]!="invalid-grant" for d in json.loads(call(path,200))["devices"])
     expired = json.loads(call(device,200,issue))
     with closing(psycopg2.connect('')) as db, db, db.cursor() as cursor:
-        cursor.execute("UPDATE qcloud365.device SET expires_at=now()-interval '1 second' WHERE id=%s",
+        cursor.execute("UPDATE oneqgis.device SET expires_at=now()-interval '1 second' WHERE id=%s",
                        (expired['id'],))
     call('/projects',401,bearer=expired['token'])
     call('/sync',401,{},bearer=expired['token'])
@@ -81,9 +80,9 @@ if __name__ == '__main__':
     call(path,401,bearer=key)
     assert key.encode() not in call(path,200)
     ticket = json.loads(call('/tickets',200,{},bearer=key))['path']
-    call(ticket.replace("QCloud365.zip","QC-"+"0"*36+".zip"),401,auth=False)
+    call(ticket.replace("oneQGIS.zip","QC-"+"0"*36+".zip"),401,auth=False)
     assert call(ticket,200,auth=False).startswith(b'PK')
-    call('/QCloud365.zip',200,bearer=key)
+    call('/oneQGIS.zip',200,bearer=key)
     call(ticket,401,auth=False)
     ticket = json.loads(call('/tickets',200,{},bearer=key))['path']
     sample = dict(client='QGIS',points={str(i):dict(rev=1,v=['Alex','Open',i,1]) for i in (1,2)})

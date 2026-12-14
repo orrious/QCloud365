@@ -12,7 +12,7 @@ A retry with the original actor, client, ordered changes and UUIDs returns the o
 
 ## Protocol
 
-Use the device bearer token, JSON content type and the current fixture header `X-QCloud365: demo` on `POST /v2/sync`. Pull by sending the last locally applied revision for each known point and the highest conflict ID already received.
+Use the device bearer token, JSON content type and the current fixture header `X-oneQGIS: demo` on `POST /v2/sync`. Pull by sending the last locally applied revision for each known point and the highest conflict ID already received.
 
 ```json
 {"client":"QGIS","known":{"1":2,"2":1},"conflict":0}
@@ -38,11 +38,11 @@ Clients send the locally observed values of edited fields in `expected` so that 
 ## Local persistence
 
 - **QGIS** listens for completed edit commands and changes outside commands. SQLite in the working directory (`sync.sqlite`) queues patches, freezes base revisions before transmission and retains the UUID-to-server mapping in `receipts`. Acknowledging the head and advancing the revision are one transaction. The plugin leaves QGIS's edit buffer open. A local rollback cannot retract a published revision. Undoing an attribute or geometry change produces another change. Incoming updates wait for a safe edit state.
-- **QField** uses triggers in the downloaded GeoPackage. Each committed write appends a row in `qc365_events`, including writes with the service offline. The plugin consumes the journal in sequence. Qt LocalStorage holds the checkpoint, observed feature values, conflict state and `receipts` table. An incoming change is marked before application so the resulting local journal entry can be recognized after a restart.
+- **QField** uses triggers in the downloaded GeoPackage. Each committed write appends a row in `oneqgis_events`, including writes with the service offline. The plugin consumes the journal in sequence. Qt LocalStorage holds the checkpoint, observed feature values, conflict state and `receipts` table. An incoming change is marked before application so the resulting local journal entry can be recognized after a restart.
 - Both clients retain pending work through network errors and authentication failures. Only a matching receipt advances a pending change. The local receipt stores the UUID, ephemeral ID, revision and whether the command was held. A pull reconciles the working copy after the queue drains.
 
-## Upgrade and current limits
+## Fresh installations and current limits
 
-Upgrade the service first. Finish syncing version 0.1 working copies using the old plugins, back them up, then install both new ZIPs from the dashboard. Use fresh client profiles and download the project again. An existing QField working copy lacks the journal. Never overwrite a cache with pending edits. The legacy `/sync` endpoint remains for migration only and lacks v2 retry guarantees.
+Use new working copies and matching server and client builds. The original `/sync` demo endpoint lacks v2 retry guarantees.
 
 The original demo remains limited to two points. Version 0.3 clients also open [standalone registered layers](layers/README.md#client-working-copies) and use their layer-specific endpoints. Multi-layer projects use separate layer queues. Use one actor per working copy. Receipt and event retention is unbounded. QField reads its journal after local commits and [WebSocket notifications](layers/NOTIFICATIONS.md) trigger incremental pulls. These are unmeasured at production scale. Back up the working data and its checkpoint together. Never purge receipts while an offline device might still retry a change.

@@ -8,7 +8,7 @@ namespace qc {
 string exchange(uintptr_t, const string&, const string&, const string&, bool);
 void resolve_change(uintptr_t,const string&,const string&,int,const string&);
 
-PYBIND11_MODULE(_qc365, module) {
+PYBIND11_MODULE(_oneqgis, module) {
     bind_events(module);
     py::register_exception<Unauthorized>(module,"Unauthorized");
     using Release = py::call_guard<py::gil_scoped_release>;

@@ -2,12 +2,7 @@
 
 **The tested workflow runs on stock QField 4.4.1 for Linux.** QGIS 3.40.6 gets a Browser provider. QField gets an app plugin that adds a project picker to the welcome screen using the existing `welcomeActionsContainer`. This depends on a named UI component in QField. Future versions may change it.
 
-[Sync v2 and upgrade instructions](SYNC.md) · [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
-
-## Upgrading from QCloud365
-
-Install the oneQGIS ZIPs over the existing plugins. Keep the same server URL, profile, and Compose project. The plugin directories, local revision stores, queued changes, database schema, Compose volume, `QC365_*` configuration, and demo filenames retain their original identifiers. Existing download links remain valid. Existing project names are preserved.
-
+[Sync v2 protocol](SYNC.md) · [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
 
 ## Native server components
 
@@ -19,7 +14,7 @@ The [C++20 dashboard queries, project settings, access checks, layer registry, s
 
 ## Live synchronization
 
-[WebSocket notifications and upgrade instructions](layers/NOTIFICATIONS.md) cover PostgreSQL triggers, Nginx and integration clients. The server tracks each connection’s active workspace. Clients receive notifications for the open project and its layers and catch up after reconnecting. Existing deployments need the updated proxy include for WebSocket upgrades.
+[WebSocket notifications and proxy setup](layers/NOTIFICATIONS.md) cover PostgreSQL triggers, Nginx and integration clients. The server tracks each connection’s active workspace. Clients receive notifications for the open project and its layers and catch up after reconnecting. Existing deployments need the updated proxy include for WebSocket upgrades.
 
 ## Multi-layer projects
 
@@ -57,7 +52,7 @@ sh ci/config.sh
 docker compose up --build --wait -d
 ```
 
-Run the configuration script once. It generates separate passwords in a local, ignored `.env` file. Keep this file with your deployment. The database initializes its roles only on the first start. PostGIS persists in a named volume and has no published port.
+Run the configuration script once. It generates separate passwords in a local, ignored `.env` file. Keep this file with your deployment. The database initializes its roles only on the first start. The default Compose project is `oneqgis`. PostgreSQL uses database `oneqgis`, schema `oneqgis`, and application role `oneqgis_app`. Data persists in `oneqgis_pgdata` with no published database port. The configuration variables use the `ONEQGIS_` prefix.
 
 Open [oneQGIS management](http://127.0.0.1:8765/) and sign in as **admin** using `ADMIN_PASSWORD` from `.env`. Inspect the latest changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
 
@@ -67,28 +62,28 @@ Open [oneQGIS management](http://127.0.0.1:8765/) and sign in as **admin** using
 
 Use **Device access** in the dashboard to issue one token per person and device. Enter a short unique ID for the actor, select **Allow edits** for editors and store the token securely when it appears. Readers may pull updates. The service rejects their edits. A token expires after 30 days and can be revoked immediately. The dashboard never retrieves its plaintext again. The plugins hold the token in memory for the current session. Re-enter it after a restart to resume synchronization.
 
-Use the current ZIPs from the dashboard, including when upgrading an existing deployment. Plugin version 0.3 adds the registered layer picker. Back up your database and local working copies before upgrading. New QField working copies include the change journal. Finish syncing and back up older copies before switching to a fresh profile and downloading again. Existing history and conflicts remain in place.
+Install both version 0.9.0 plugins from this server’s dashboard using fresh client profiles. This release starts with a new database and separate offline stores. It does not import previous deployments, credentials or pending edits.
 
 1. **QGIS** — Install `oneQGIS-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable oneQGIS. Choose Plugins → oneQGIS → Sign in and paste the token. Refresh and expand oneQGIS in Browser and open oneQGIS demo. Completed commands enter the local queue immediately. QGIS controls when the working layer is saved. Exit edit mode to receive incoming changes.
 2. **QField** — Install `oneQGIS-QField.zip` as an app plugin in Settings → Plugins, then enable it. Choose oneQGIS projects on the welcome screen, enter the token and open the demo. On subsequent launches use the cached copy. The **oneQGIS** button shows status and lets you sign in again. Close forms and return to browse mode to receive incoming changes.
 3. **Edit** — Change the owner or status of either existing point, or move it. Keep both attributes populated. The two applications maintain separate local working copies. No desktop export or manual transfer is needed.
-4. **Offline test** — Run `docker compose stop app`. Change the owner of the left point in QField and save the form. Move the right point. Close QField. In `docker compose exec db psql -U qcloud365_app -d qcloud365`, execute the following SQL.
+4. **Offline test** — Run `docker compose stop app`. Change the owner of the left point in QField and save the form. Move the right point. Close QField. In `docker compose exec db psql -U oneqgis_app -d oneqgis`, execute the following SQL.
 
 ```sql
-UPDATE qcloud365.points SET status = 'Closed' WHERE uid = '1';
-DELETE FROM qcloud365.points WHERE uid = '2';
+UPDATE oneqgis.points SET status = 'Closed' WHERE uid = '1';
+DELETE FROM oneqgis.points WHERE uid = '2';
 ```
 
 Run `docker compose start app` and reopen the cached project. The first point should have the new owner and Closed status. The second point stays deleted. Its proposed move is preserved in the database. Check with the following queries.
 
 ```sql
-SELECT uid, rev, value, actor FROM qcloud365.history ORDER BY uid, rev;
-SELECT uid, base_rev, server_rev, fields, proposal FROM qcloud365.conflicts;
+SELECT uid, rev, value, actor FROM oneqgis.history ORDER BY uid, rev;
+SELECT uid, base_rev, server_rev, fields, proposal FROM oneqgis.conflicts;
 ```
 
 ## How the prototype works
 
-- **Shared projects** use GET /v2/projects. The original demo uses GET /projects and GET /QCloud365.zip. PostgreSQL holds a static starter package with two points at revision 1. Each client opens the local copy and catches up from history. The table qcloud365.points is authoritative for live features.
+- **Shared projects** use GET /v2/projects. The original demo uses GET /projects and GET /oneQGIS.zip. PostgreSQL holds a static starter package with two points at revision 1. Each client opens the local copy and catches up from history. The table oneqgis.points is authoritative for live features.
 - **Capture** uses a PostgreSQL trigger in the same transaction as every insert, update or delete, including direct SQL. An offline device retains its latest local feature values in GeoPackage. QField stores the base revision per point in Qt Quick LocalStorage (SQLite). QGIS uses a SQLite queue. Both clients store local UUIDs and server-issued IDs.
 - **Exchange** uses [incremental sync](SYNC.md) for changes, explicit deletes, server receipts and revision-based pulls. Retries of a committed command return its original IDs. Independent fields merge, and conflicts are recorded for review.
 - **Scope** includes versioned multi-layer working copies, standalone registered layers and the original two-point demo. Conflict resolution UI, WebSockets, production authorization and the planned load targets remain open.

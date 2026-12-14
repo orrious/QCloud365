@@ -5,7 +5,7 @@ import json
 import logging
 import queue
 import os
-import _qc365
+import _oneqgis
 from email.message import Message
 from wsproto import WSConnection, ConnectionType
 from wsproto.events import Request, AcceptConnection, TextMessage, Ping, Pong, CloseConnection
@@ -26,16 +26,16 @@ _listening = threading.Event()
 
 def install(c):
     c.execute("""
-        CREATE OR REPLACE FUNCTION qcloud365.signal() RETURNS trigger
+        CREATE OR REPLACE FUNCTION oneqgis.signal() RETURNS trigger
         LANGUAGE plpgsql SET search_path=pg_catalog AS $$
         DECLARE topic text := TG_ARGV[0];
         BEGIN
             IF topic='projects' THEN
                 IF TG_OP<>'INSERT' THEN
-                    PERFORM pg_notify('qc365','project:'||md5(TG_TABLE_SCHEMA)||md5(OLD.name));
+                    PERFORM pg_notify('oneqgis','project:'||md5(TG_TABLE_SCHEMA)||md5(OLD.name));
                 END IF;
                 IF TG_OP<>'DELETE' THEN
-                    PERFORM pg_notify('qc365','project:'||md5(TG_TABLE_SCHEMA)||md5(NEW.name));
+                    PERFORM pg_notify('oneqgis','project:'||md5(TG_TABLE_SCHEMA)||md5(NEW.name));
                 END IF;
                 RETURN NULL;
             ELSIF topic='settings' THEN
@@ -46,7 +46,7 @@ def install(c):
             ELSIF topic='device' THEN topic := 'device:'||COALESCE(NEW.id,OLD.id)::text;
             ELSIF topic='grant' THEN topic := 'device:'||COALESCE(NEW.device,OLD.device)::text;
             END IF;
-            PERFORM pg_notify('qc365',topic);
+            PERFORM pg_notify('oneqgis',topic);
             RETURN NULL;
         END $$;
     """)
@@ -55,19 +55,19 @@ def install(c):
             ('project','settings','UPDATE'),('device','device','INSERT OR UPDATE OR DELETE'),
             ('layer_access','grant','INSERT OR UPDATE OR DELETE'),('job','jobs','INSERT OR UPDATE'),
             ('extension','admin','UPDATE'),('layer','catalog','INSERT OR UPDATE OR DELETE')]:
-        c.execute(sql.SQL("""CREATE OR REPLACE TRIGGER qc365_signal AFTER {} ON qcloud365.{}
-            FOR EACH ROW EXECUTE FUNCTION qcloud365.signal({})""").format(
+        c.execute(sql.SQL("""CREATE OR REPLACE TRIGGER oneqgis_signal AFTER {} ON oneqgis.{}
+            FOR EACH ROW EXECUTE FUNCTION oneqgis.signal({})""").format(
                 sql.SQL(op),sql.Identifier(table),sql.Literal(topic)))
     watch_projects(c)
 
 
 def watch_projects(c):
     c.execute("SELECT pg_advisory_xact_lock(365,3)")
-    for schema in sorted(projects.configured('QC365_PROJECT_SCHEMAS')):
+    for schema in sorted(projects.configured('ONEQGIS_PROJECT_SCHEMAS')):
         table = sql.Identifier(schema,'qgis_projects')
         c.execute("""SELECT t.oid,has_table_privilege(t.oid,'TRIGGER') FROM pg_class t
             WHERE t.oid=to_regclass(%s) AND t.relkind='r' AND NOT EXISTS (
-            SELECT FROM pg_trigger WHERE tgrelid=t.oid AND tgname='qc365_project_history')""",
+            SELECT FROM pg_trigger WHERE tgrelid=t.oid AND tgname='oneqgis_project_history')""",
             (table.as_string(c),))
         row = c.fetchone()
         if not row:
@@ -75,13 +75,13 @@ def watch_projects(c):
         if not row[1]:
             logging.warning('Grant TRIGGER on %s.qgis_projects for native project notifications',schema)
             continue
-        c.execute(sql.SQL("""CREATE OR REPLACE TRIGGER qc365_project_signal AFTER INSERT OR UPDATE OR DELETE
-            ON {} FOR EACH ROW EXECUTE FUNCTION qcloud365.signal('projects')""").format(table))
+        c.execute(sql.SQL("""CREATE OR REPLACE TRIGGER oneqgis_project_signal AFTER INSERT OR UPDATE OR DELETE
+            ON {} FOR EACH ROW EXECUTE FUNCTION oneqgis.signal('projects')""").format(table))
 
 
-        c.execute(sql.SQL("""CREATE OR REPLACE TRIGGER qc365_project_history AFTER INSERT OR UPDATE OR DELETE
-            ON {} FOR EACH ROW EXECUTE FUNCTION qcloud365.capture_event()""").format(table))
-        c.execute(sql.SQL("""INSERT INTO qcloud365.timeline(topic,kind,actor,ref,content)
+        c.execute(sql.SQL("""CREATE OR REPLACE TRIGGER oneqgis_project_history AFTER INSERT OR UPDATE OR DELETE
+            ON {} FOR EACH ROW EXECUTE FUNCTION oneqgis.capture_event()""").format(table))
+        c.execute(sql.SQL("""INSERT INTO oneqgis.timeline(topic,kind,actor,ref,content)
             SELECT 'project:'||md5(%s)||md5(name),'project',current_user,'',content FROM {}""").format(table),(schema,))
 
 def broadcast(topic):
@@ -110,7 +110,7 @@ def listen(wake_jobs):
             with closing(psycopg2.connect('',keepalives_idle=30,keepalives_interval=10,keepalives_count=3)) as db:
                 db.autocommit = True
                 with db.cursor() as c:
-                    c.execute('LISTEN qc365')
+                    c.execute('LISTEN oneqgis')
                 scan()
                 _listening.set()
                 if wake_jobs:
@@ -135,7 +135,7 @@ def listen(wake_jobs):
 
 
 def start(wake_jobs=None):
-    threading.Thread(target=listen,args=(wake_jobs,),daemon=True,name='qc365-listener').start()
+    threading.Thread(target=listen,args=(wake_jobs,),daemon=True,name='oneqgis-listener').start()
     if not _listening.wait(10):
         raise RuntimeError('Could not establish PostgreSQL LISTEN')
 
@@ -177,7 +177,7 @@ def dashboard(handler):
 class Subscription:
     """A single active workspace on one authenticated connection."""
     def __init__(self):
-        self.stream = _qc365.Stream()
+        self.stream = _oneqgis.Stream()
         self.topics = set()
         self.project = None
         self.name = None
@@ -197,7 +197,7 @@ class Subscription:
         headers['Authorization'] = 'Bearer '+request['token']
         with pool.requests.borrow() as db,db,db.cursor() as c:
             self.device,self.actor,self.editable = access.authenticate(c,headers)
-            c.execute('SELECT expires_at FROM qcloud365.device WHERE id=%s',(self.device,))
+            c.execute('SELECT expires_at FROM oneqgis.device WHERE id=%s',(self.device,))
             self.expires = c.fetchone()[0]
             self.revoked = 'device:'+str(self.device)
             self.topics = {'disconnect',self.revoked,'settings'}

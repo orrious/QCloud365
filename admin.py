@@ -2,7 +2,7 @@
 import access
 import integrations
 import layers.events
-import _qc365
+import _oneqgis
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ PAGE = Path(__file__).with_name('web') / 'index.html'
 
 
 def authorized(header):
-    return _qc365.admin_authorized(header, os.getenv("ADMIN_PASSWORD", ""))
+    return _oneqgis.admin_authorized(header, os.getenv("ADMIN_PASSWORD", ""))
 
 
 def update(cursor, payload):
@@ -20,11 +20,11 @@ def update(cursor, payload):
     name, enabled = payload.get('name'), payload.get('enabled')
     if not isinstance(name, str) or type(enabled) != bool:
         raise ValueError('Enter a project name of 1–64 characters and a sync state.')
-    access.run(cursor, _qc365.update_settings, name.strip(), enabled)
+    access.run(cursor, _oneqgis.update_settings, name.strip(), enabled)
 
 
 def dashboard(cursor):
-    data = json.loads(access.run(cursor, _qc365.dashboard, layers.configured_schemas()))
+    data = json.loads(access.run(cursor, _oneqgis.dashboard, layers.configured_schemas()))
     data.update(plugins=integrations.catalog(cursor), connected=layers.events.connected())
     return data
 
@@ -39,7 +39,7 @@ def handle(handler, cursor):
     if handler.command == 'POST':
         size = int(handler.headers.get('Content-Length','0'))
         if (handler.headers.get('Origin') != handler.server.transport.origin
-                or handler.headers.get('X-QCloud365') != 'admin' or not 0 < size <= 2048):
+                or handler.headers.get('X-oneQGIS') != 'admin' or not 0 < size <= 2048):
             raise ValueError('Invalid settings request')
         payload = json.loads(handler.rfile.read(size))
         if handler.path == '/admin/devices':

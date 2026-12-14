@@ -43,20 +43,20 @@ try:
     assert len(features) == 2
     db = psycopg2.connect('')
     with db.cursor() as c:
-        c.execute("DELETE FROM qcloud365.points WHERE uid='1'")
+        c.execute("DELETE FROM oneqgis.points WHERE uid='1'")
         db.rollback()
         assert entry()['job'] == previous
         with db:
-            c.execute("UPDATE qcloud365.points SET status='Checked' WHERE uid='1'")
+            c.execute("UPDATE oneqgis.points SET status='Checked' WHERE uid='1'")
         previous, features = publication(previous, 'source.changed')
         assert features[0]['properties']['status'] == 'Checked'
         with db:
-            c.execute('UPDATE qcloud365.project SET package=package')
+            c.execute('UPDATE oneqgis.project SET package=package')
         previous, _ = publication(previous, 'project.saved')
 finally:
     control('disable')
 with db, db.cursor() as c:
-    c.execute("UPDATE qcloud365.points SET status='Open' WHERE uid='1'")
+    c.execute("UPDATE oneqgis.points SET status='Open' WHERE uid='1'")
 assert entry()['job'] == previous
 db.close()
 print('PASS: authenticated plugin controls, manual export, rollback, PostGIS, project save, disable')

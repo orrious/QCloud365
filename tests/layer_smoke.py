@@ -152,8 +152,8 @@ def run(db):
     assert post(road,no_op,editor)['revisions'][quoted]==1
     assert not post(road,dict(edits=[change(quoted,'delete',1)]),editor)['held']
     with db, db.cursor() as c:
-        c.execute("SELECT actor FROM qcloud365.feature_history WHERE layer=%s AND uid='1' ORDER BY rev",(point['id'],))
-        assert [a for a, in c.fetchall()]==['qcloud365_app','qcloud365_app','inspector']
+        c.execute("SELECT actor FROM oneqgis.feature_history WHERE layer=%s AND uid='1' ORDER BY rev",(point['id'],))
+        assert [a for a, in c.fetchall()]==['oneqgis_app','oneqgis_app','inspector']
         c.execute("ALTER TABLE survey_test.stations ENABLE ROW LEVEL SECURITY")
     post(point,pull,editor,403)
     print('PASS: registered layers, grants, baseline, rollback, direct SQL, conflicts, generated keys, CRUD and retries')

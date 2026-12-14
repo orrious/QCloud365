@@ -53,7 +53,7 @@ function plugins(){
  });
  if(selected)for(const a of actions.values())button('plugins',a.label,()=>a.run(selected));
 }
-window.oneQGISTimeline=window.QC365Timeline=Object.freeze({version:1,register({id,label,run}){
+window.oneQGISTimeline=Object.freeze({version:1,register({id,label,run}){
  if(!id||!label||typeof run!=='function'||actions.has(id))throw Error('Invalid timeline action');
  actions.set(id,{label,run});plugins();
  return ()=>{if(actions.get(id)?.run===run){actions.delete(id);plugins()}};

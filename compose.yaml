@@ -1,9 +1,9 @@
-name: qcloud365
+name: oneqgis
 services:
   db:
     image: postgis/postgis:17-3.5
     environment:
-      POSTGRES_DB: qcloud365
+      POSTGRES_DB: oneqgis
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Generate .env first}
       APP_PASSWORD: ${APP_PASSWORD:?Generate .env first}
     volumes:
@@ -11,7 +11,7 @@ services:
       - ./ci/init-db.sh:/docker-entrypoint-initdb.d/30-app.sh:ro
       - ./ci/ddl.sql:/docker-entrypoint-initdb.d/31-events.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d qcloud365"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d oneqgis"]
       interval: 3s
       timeout: 3s
       retries: 30
@@ -22,14 +22,14 @@ services:
         condition: service_healthy
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8765}
-      QC365_SCHEMAS: ${QC365_SCHEMAS:-}
-      QC365_POOL_SIZE: ${QC365_POOL_SIZE:-12}
-      QC365_PROJECT_SCHEMAS: ${QC365_PROJECT_SCHEMAS:-}
-      QC365_PROJECT_HOSTS: ${QC365_PROJECT_HOSTS:-}
-      QC365_PROJECT_EDITORS: ${QC365_PROJECT_EDITORS:-}
+      ONEQGIS_SCHEMAS: ${ONEQGIS_SCHEMAS:-}
+      ONEQGIS_POOL_SIZE: ${ONEQGIS_POOL_SIZE:-12}
+      ONEQGIS_PROJECT_SCHEMAS: ${ONEQGIS_PROJECT_SCHEMAS:-}
+      ONEQGIS_PROJECT_HOSTS: ${ONEQGIS_PROJECT_HOSTS:-}
+      ONEQGIS_PROJECT_EDITORS: ${ONEQGIS_PROJECT_EDITORS:-}
       PGHOST: db
-      PGUSER: qcloud365_app
-      PGDATABASE: qcloud365
+      PGUSER: oneqgis_app
+      PGDATABASE: oneqgis
       PGPASSWORD: ${APP_PASSWORD:?Generate .env first}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Generate .env first}
     ports:

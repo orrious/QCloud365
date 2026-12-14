@@ -9,4 +9,4 @@ __pycache__/
 *.p12
 *.pfx
 .env.*
-/_qc365.so
+/_oneqgis.so

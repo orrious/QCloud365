@@ -6,7 +6,7 @@ Use a dedicated HTTPS hostname at the site root. Both examples use a private tes
 
 Your Nginx instance keeps its certificate, key, renewal job and TLS policy. oneQGIS needs no certificate files in this mode.
 
-1. From the repository root, run `sh ci/config.sh` once for a fresh installation. Reuse an existing `.env` and database volume on upgrades.
+1. From the repository root, run `sh ci/config.sh` once for a fresh installation. Use a fresh `oneqgis_pgdata` volume with the matching server and client release.
 2. Add the following to `.env`, replacing the example with your external address. Include any nonstandard HTTPS port. Omit paths and query strings.
 
    ```dotenv
@@ -25,8 +25,8 @@ Use this option when the application terminates TLS. Add the following settings 
 
 ```dotenv
 PUBLIC_URL=https://gis.example.org:8765
-CERT_FILE=/srv/qcloud365/tls/fullchain.pem
-KEY_FILE=/srv/qcloud365/tls/privkey.pem
+CERT_FILE=/srv/oneqgis/tls/fullchain.pem
+KEY_FILE=/srv/oneqgis/tls/privkey.pem
 ```
 
 ```bash

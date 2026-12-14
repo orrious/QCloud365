@@ -10,7 +10,7 @@ root.mkdir(parents=True, exist_ok=True)
 if (root / 'points.gpkg').exists():
     raise SystemExit("Use a new directory, never replace a working copy")
 p = QgsProject.instance()
-p.setFileName(str(root / 'QCloud365.qgs'))
+p.setFileName(str(root / 'oneQGIS.qgs'))
 p.setTitle('oneQGIS demo')
 mem = QgsVectorLayer('Point?crs=EPSG:4326&field=uid:string&field=owner:string&field=status:string', 'points', 'memory')
 for i in [1,2]:
@@ -25,7 +25,7 @@ if result[0]:
     raise RuntimeError(result)
 layer = QgsVectorLayer(str(root / 'points.gpkg')+'|layername=points', 'Survey points', 'ogr')
 assert layer.isValid()
-layer.setId('qcloud365_demo_points')
+layer.setId('oneqgis_demo_points')
 for name in ['uid','fid']:
     layer.setEditorWidgetSetup(layer.fields().indexOf(name), QgsEditorWidgetSetup('Hidden', {}))
 p.addMapLayer(layer)

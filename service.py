@@ -12,7 +12,7 @@ import layers.timeline
 import admin
 import integrations
 from transport import Transport
-from package import PLUGINS, PLUGIN_ALIASES, archive
+from package import PLUGINS, archive
 import argparse
 import os
 import io
@@ -37,16 +37,16 @@ FIELDS = ('owner', 'status', 'geometry')
 def install(template, *, reuse=False):
     package = io.BytesIO()
     with zipfile.ZipFile(package, 'w', zipfile.ZIP_DEFLATED) as z:
-        for name in ('QCloud365.qgs', 'points.gpkg'):
+        for name in ('oneQGIS.qgs', 'points.gpkg'):
             z.write(template / name, name)
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
         c.execute("SELECT pg_advisory_xact_lock(365)")
-        c.execute("SELECT to_regclass('qcloud365.project')")
+        c.execute("SELECT to_regclass('oneqgis.project')")
         if reuse and c.fetchone()[0]:
-            c.execute("ALTER TABLE qcloud365.project ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true")
+            c.execute("ALTER TABLE oneqgis.project ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true")
         else:
             c.execute((ROOT / 'schema.sql').read_text())
-            c.execute('INSERT INTO qcloud365.project (name, package) VALUES (%s,%s)', ('oneQGIS demo', package.getvalue()))
+            c.execute('INSERT INTO oneqgis.project (name, package) VALUES (%s,%s)', ('oneQGIS demo', package.getvalue()))
         entries = integrations.load(ROOT / 'extensions')
         access.install(c)
         engine.install(c)
@@ -96,7 +96,7 @@ def validate(payload, *, client_labels=DEMO_CLIENTS):
 
 
 def latest(c, uid):
-    c.execute('SELECT rev,value FROM qcloud365.history WHERE uid=%s ORDER BY rev DESC LIMIT 1', (uid,))
+    c.execute('SELECT rev,value FROM oneqgis.history WHERE uid=%s ORDER BY rev DESC LIMIT 1', (uid,))
     return c.fetchone()
 
 
@@ -104,13 +104,13 @@ def sync(c, payload, *, actor, editable, client_labels=DEMO_CLIENTS):
     validate(payload, client_labels=client_labels)
     client = payload['client']
     # Serializes these tiny demo exchanges with outside SQL writers.
-    c.execute('LOCK TABLE qcloud365.points IN SHARE ROW EXCLUSIVE MODE')
-    c.execute("SELECT set_config('qcloud365.client',%s,true)", (actor,))
+    c.execute('LOCK TABLE oneqgis.points IN SHARE ROW EXCLUSIVE MODE')
+    c.execute("SELECT set_config('oneqgis.client',%s,true)", (actor,))
     result = {}
     for uid in KEYS:
         item = payload['points'][uid]
         rev, remote = latest(c, uid)
-        c.execute('SELECT value FROM qcloud365.history WHERE uid=%s AND rev=%s', (uid, item['rev']))
+        c.execute('SELECT value FROM oneqgis.history WHERE uid=%s AND rev=%s', (uid, item['rev']))
         original = c.fetchone()
         if original is None:
             raise ValueError('unknown base revision')
@@ -120,21 +120,21 @@ def sync(c, payload, *, actor, editable, client_labels=DEMO_CLIENTS):
         if fields:
             c.execute('SELECT pg_advisory_xact_lock(365,2)')
             args = (uid, item['rev'], rev, Json(item['v']), fields, client, actor)
-            c.execute('''INSERT INTO qcloud365.conflicts(uid,base_rev,server_rev,proposal,fields,client,actor)
+            c.execute('''INSERT INTO oneqgis.conflicts(uid,base_rev,server_rev,proposal,fields,client,actor)
                          SELECT %s,%s,%s,%s,%s,%s,%s WHERE NOT EXISTS (
-                         SELECT FROM qcloud365.conflicts WHERE uid=%s AND base_rev=%s
+                         SELECT FROM oneqgis.conflicts WHERE uid=%s AND base_rev=%s
                          AND server_rev=%s AND proposal=%s AND fields=%s AND client=%s AND actor=%s)''', args + args)
         if value != remote:
             if value is None:
-                c.execute('DELETE FROM qcloud365.points WHERE uid=%s', (uid,))
+                c.execute('DELETE FROM oneqgis.points WHERE uid=%s', (uid,))
             elif remote is None:
                 raise ValueError('new features are outside this demo')
             else:
-                c.execute('''UPDATE qcloud365.points SET owner=%s,status=%s,
+                c.execute('''UPDATE oneqgis.points SET owner=%s,status=%s,
                              geom=ST_SetSRID(ST_Point(%s,%s),4326) WHERE uid=%s''', (*value, uid))
             rev, value = latest(c, uid)
         result[uid] = dict(rev=rev, v=value)
-    c.execute('SELECT id,uid,fields FROM qcloud365.conflicts ORDER BY id')
+    c.execute('SELECT id,uid,fields FROM oneqgis.conflicts ORDER BY id')
     return dict(points=result, conflicts=[dict(id=i, uid=k, fields=f) for i,k,f in c.fetchall()])
 
 
@@ -186,7 +186,6 @@ class Handler(BaseHTTPRequestHandler):
         if self.command=='GET' and self.path=='/timeline':
             return self.send(200,(ROOT/'web/timeline.html').read_text())
         plugin = self.path.removeprefix('/plugins/') if self.path.startswith('/plugins/') else ''
-        plugin = PLUGIN_ALIASES.get(plugin, plugin)
         management = self.path == '/' or self.path.startswith('/admin/') or plugin in PLUGINS
         if management and (len(self.headers.get_all("Authorization", [])) != 1 or
                            not admin.authorized(self.headers["Authorization"])):
@@ -210,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
                 c.execute("SET LOCAL statement_timeout = '10s'")
                 c.execute("SET LOCAL lock_timeout = '3s'")
                 if self.command == 'GET' and self.path == '/ready':
-                    c.execute('SELECT 1 FROM qcloud365.project LIMIT 1')
+                    c.execute('SELECT 1 FROM oneqgis.project LIMIT 1')
                     return self.send(200 if c.fetchone() else 503, {})
                 if management:
                     data = admin.handle(self, c)
@@ -222,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif layer:
                         data = layers.copy.generate(c,layers.copy.describe(layers.resolve(c,device,layer),editable))
                     else:
-                        c.execute('SELECT package FROM qcloud365.project')
+                        c.execute('SELECT package FROM oneqgis.project')
                         data = journal.augment(bytes(c.fetchone()[0]))
                 else:
                     device, actor, editable = access.authenticate(c, self.headers)
@@ -267,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
                 size = int(self.headers.get('Content-Length','0'))
                 if not 0<size<=65536:
                     raise ValueError('Invalid project section size')
-                c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
+                c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
                 if not c.fetchone()[0]:
                     raise Paused()
                 body = json.loads(self.rfile.read(size))
@@ -291,16 +290,16 @@ class Handler(BaseHTTPRequestHandler):
                 spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/tickets')])
                 return access.ticket(c,device,spec['id'])
         if self.command == "POST" and self.path.startswith("/v2/layers/") and self.path.endswith("/sync"):
-            c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
+            c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
             if not c.fetchone()[0]:
                 raise Paused()
             spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/sync')])
             return layers.sync.exchange(c,spec,self.sync_payload,actor,editable)
         if self.command == 'POST' and self.path in ('/sync','/v2/sync'):
             n = int(self.headers.get('Content-Length','0'))
-            if not 0 < n <= 65536 or self.headers.get('X-QCloud365') != 'demo':
+            if not 0 < n <= 65536 or self.headers.get('X-oneQGIS') != 'demo':
                 raise ValueError('Invalid sync request')
-            c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
+            c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
             if not c.fetchone()[0]:
                 raise Paused()
             payload = json.loads(self.rfile.read(n))
@@ -310,10 +309,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == 'POST' and self.path == '/tickets':
             return access.ticket(c, device)
         if self.command == 'GET' and self.path == '/projects':
-            c.execute('SELECT name FROM qcloud365.project')
-            return [dict(name=name, path='/QCloud365.zip') for name, in c.fetchall()]
-        if self.command == 'GET' and self.path == '/QCloud365.zip':
-            c.execute('SELECT package FROM qcloud365.project')
+            c.execute('SELECT name FROM oneqgis.project')
+            return [dict(name=name, path='/oneQGIS.zip') for name, in c.fetchall()]
+        if self.command == 'GET' and self.path == '/oneQGIS.zip':
+            c.execute('SELECT package FROM oneqgis.project')
             return journal.augment(bytes(c.fetchone()[0]))
         raise ValueError('Unknown route')
 

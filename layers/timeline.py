@@ -14,10 +14,10 @@ from . import catalog, copy, design, projects, sync, table
 
 
 def pending(c, meta, actor):
-    c.execute("""SELECT h.change_id FROM qcloud365.project_history h
-        JOIN qcloud365.receipt r USING(change_id)
+    c.execute("""SELECT h.change_id FROM oneqgis.project_history h
+        JOIN oneqgis.receipt r USING(change_id)
         WHERE h.project=%s AND h.held AND r.actor=%s
-        AND NOT EXISTS(SELECT FROM qcloud365.decision WHERE proposal=h.change_id)""",
+        AND NOT EXISTS(SELECT FROM oneqgis.decision WHERE proposal=h.change_id)""",
         (meta['id'],actor))
     return [i for i, in c.fetchall()]
 
@@ -32,10 +32,10 @@ def timestamp(value):
 
 
 def history(c, topics, before):
-    c.execute("""SELECT stamp,kind,actor,topic,ref FROM qcloud365.timeline
-        JOIN qcloud365.boundary USING(xid)
+    c.execute("""SELECT stamp,kind,actor,topic,ref FROM oneqgis.timeline
+        JOIN oneqgis.boundary USING(xid)
         WHERE topic=ANY(%s) AND stamp<%s AND stamp>=(
-            SELECT min(stamp) FROM qcloud365.timeline JOIN qcloud365.boundary USING(xid)
+            SELECT min(stamp) FROM oneqgis.timeline JOIN oneqgis.boundary USING(xid)
             WHERE topic=%s AND kind='project')
         ORDER BY stamp DESC FETCH FIRST 200 ROWS WITH TIES""",
         (topics,before,topics[0]))
@@ -44,8 +44,8 @@ def history(c, topics, before):
 
 
 def snapshot(c,device,topic,at,download):
-    c.execute("""SELECT content,current_database() FROM qcloud365.timeline
-        JOIN qcloud365.boundary USING(xid) WHERE topic=%s AND kind='project' AND stamp<=%s
+    c.execute("""SELECT content,current_database() FROM oneqgis.timeline
+        JOIN oneqgis.boundary USING(xid) WHERE topic=%s AND kind='project' AND stamp<=%s
         ORDER BY stamp DESC LIMIT 1""",(topic,at))
     row = c.fetchone()
     if not row or not row[0]:
@@ -61,7 +61,7 @@ def snapshot(c,device,topic,at,download):
         return buf.getvalue()
     for spec in specs:
         c.execute("""SELECT uid,value FROM (SELECT DISTINCT ON(uid) uid,value
-            FROM qcloud365.feature_history h LEFT JOIN qcloud365.boundary b ON b.xid=h.transaction_id
+            FROM oneqgis.feature_history h LEFT JOIN oneqgis.boundary b ON b.xid=h.transaction_id
             WHERE layer=%s AND (b.xid IS NULL OR stamp<=%s) ORDER BY uid,rev DESC) current_rows
             WHERE value IS NOT NULL LIMIT 10001""",(spec['id'],at))
         spec['features'] = dict(c.fetchall())
@@ -77,9 +77,9 @@ def feature_state(c, spec, edits, lock=False):
                 table(spec),sql.Identifier(spec['key'])),(key,))
     result = []
     for edit in edits:
-        c.execute("""SELECT rev,value,(SELECT value FROM qcloud365.feature_history b
+        c.execute("""SELECT rev,value,(SELECT value FROM oneqgis.feature_history b
             WHERE b.layer=h.layer AND b.uid=h.uid AND b.rev=%s)
-            FROM qcloud365.feature_history h WHERE layer=%s AND uid=%s ORDER BY rev DESC LIMIT 1""",
+            FROM oneqgis.feature_history h WHERE layer=%s AND uid=%s ORDER BY rev DESC LIMIT 1""",
             (edit['rev'],spec['id'],edit['uid']))
         rev,current,base = c.fetchone() or (0,None,None)
         result.append(dict(rev=rev,current=current,base=base,proposal=edit))
@@ -90,9 +90,9 @@ def reviews(c,meta,xml,actor,editable,only=None):
     pid = meta['id']
     specs = {s['id']:s for s in meta['layers']}
     c.execute("""SELECT r.change_id,r.actor,r.request,r.recorded_at
-        FROM qcloud365.receipt r JOIN qcloud365.project_history h USING(change_id)
+        FROM oneqgis.receipt r JOIN oneqgis.project_history h USING(change_id)
         WHERE h.project=%s AND h.held AND NOT EXISTS(
-            SELECT FROM qcloud365.decision WHERE proposal=r.change_id)""",(pid,))
+            SELECT FROM oneqgis.decision WHERE proposal=r.change_id)""",(pid,))
     root = ET.fromstring(xml)
     for uid,author,req,at in c.fetchall():
         if only and uid!=only:
@@ -104,11 +104,11 @@ def reviews(c,meta,xml,actor,editable,only=None):
         current = design.text(design.lookup(root,mid).find(key))
         yield dict(id=uid,actor=author,at=at.astimezone(timezone.utc).isoformat(),section=key,proposal=edit,
                    version=meta['bases'][mid][key],current=current,
-                   editable=editable and actor in projects.configured('QC365_PROJECT_EDITORS'))
-    c.execute("""SELECT r.change_id,r.actor,r.request,r.recorded_at FROM qcloud365.feature_conflict f
-        JOIN qcloud365.receipt r ON r.change_id=(f.proposal->>'id')::uuid
+                   editable=editable and actor in projects.configured('ONEQGIS_PROJECT_EDITORS'))
+    c.execute("""SELECT r.change_id,r.actor,r.request,r.recorded_at FROM oneqgis.feature_conflict f
+        JOIN oneqgis.receipt r ON r.change_id=(f.proposal->>'id')::uuid
         WHERE f.layer=ANY(%s::uuid[]) AND r.request->'edits'->0->>'id'=r.change_id::text
-        AND NOT EXISTS(SELECT FROM qcloud365.decision WHERE proposal=r.change_id)""",(list(specs),))
+        AND NOT EXISTS(SELECT FROM oneqgis.decision WHERE proposal=r.change_id)""",(list(specs),))
     for uid,author,req,at in c.fetchall():
         if only and uid!=only:
             continue
@@ -167,7 +167,7 @@ def decide(c,device,actor,editable,pid,body):
     if body['choice']=='proposal':
         if 'rows' in issue:
             spec = next(s for s in meta['layers'] if s['id']==issue['layer'])
-            c.execute("SELECT set_config('qcloud365.client',%s,true)",(actor,))
+            c.execute("SELECT set_config('oneqgis.client',%s,true)",(actor,))
             try:
                 apply_features(c,spec,issue['rows'])
             except (psycopg2.IntegrityError,psycopg2.DataError):
@@ -175,13 +175,13 @@ def decide(c,device,actor,editable,pid,body):
         else:
             edit = issue['proposal']
             projects.publish(c,device,actor,editable,pid,edit,locked,prefer=True)
-    c.execute("SELECT nextval('qcloud365.change_number')")
+    c.execute("SELECT nextval('oneqgis.change_number')")
     result = dict(ack={uid:str(c.fetchone()[0])},resolved=ids)
     engine.record(c,[uid],actor,request,result)
-    c.executemany('INSERT INTO qcloud365.decision VALUES (%s,%s,%s)',[(i,uid,body['choice']) for i in ids])
-    c.execute("""INSERT INTO qcloud365.timeline(topic,kind,actor,ref)
+    c.executemany('INSERT INTO oneqgis.decision VALUES (%s,%s,%s)',[(i,uid,body['choice']) for i in ids])
+    c.execute("""INSERT INTO oneqgis.timeline(topic,kind,actor,ref)
         VALUES (%s,%s,%s,%s)""",(topic,'resolved-'+body['choice'],actor,issue['id']))
-    c.execute("SELECT pg_notify('qc365',%s)",(topic,))
+    c.execute("SELECT pg_notify('oneqgis',%s)",(topic,))
     return result
 
 
@@ -193,7 +193,7 @@ def read(c,device,actor,editable,pid,body):
     # Wait for transactions already assigned a stamp before fixing our cutoff.
     # Release before walking history so a large download cannot stall writers.
     c.execute('SELECT pg_advisory_lock_shared(365,7)')
-    c.execute('SELECT greatest(clock_timestamp(),max(stamp)) FROM qcloud365.boundary')
+    c.execute('SELECT greatest(clock_timestamp(),max(stamp)) FROM oneqgis.boundary')
     now = c.fetchone()[0]
     c.execute('SELECT pg_advisory_unlock_shared(365,7)')
     if 'at' in body:
