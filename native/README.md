@@ -8,6 +8,13 @@ compiler and development headers.
 
 ## Request boundary
 
+The native router matches methods and paths, extracts project and layer
+references, and supplies redacted audit labels, upload limits, authentication
+challenges and response headers. Python handles socket I/O, TLS, HTTP parsing
+and application dispatch. Bounded command uploads finish before the host
+borrows a database connection. Registered layer sync resolves the authorized
+layer and executes the command in one native call.
+
 The HTTP host owns the connection lease, pause switch and transaction.
 C++ verifies bearer credentials and download tickets and checks the live
 layer definition, triggers and grants before and after locking the table.

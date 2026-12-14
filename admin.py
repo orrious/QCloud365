@@ -30,19 +30,16 @@ def dashboard(cursor):
 
 
 def handle(handler, cursor):
-    if handler.path == '/' and handler.command == 'GET':
+    endpoint = handler.route.endpoint
+    if endpoint == 'home':
         return PAGE.read_text()
-    if handler.command == 'GET' and handler.path.startswith('/admin/plugins/'):
-        return integrations.result(cursor, handler.path.removeprefix('/admin/plugins/'))
-    if handler.path not in ('/admin/settings', '/admin/plugins', '/admin/devices', '/admin/layers'):
+    if endpoint == 'plugin_result':
+        return integrations.result(cursor, handler.route.ref)
+    if endpoint == 'unknown':
         raise ValueError('Unknown route')
-    if handler.command == 'POST':
-        size = int(handler.headers.get('Content-Length','0'))
-        if (handler.headers.get('Origin') != handler.server.transport.origin
-                or handler.headers.get('X-oneQGIS') != 'admin' or not 0 < size <= 2048):
-            raise ValueError('Invalid settings request')
-        payload = json.loads(handler.rfile.read(size))
-        if handler.path == '/admin/devices':
+    if handler.payload:
+        payload = json.loads(handler.payload)
+        if endpoint == 'admin_devices':
             result = access.manage(cursor, payload)
             if 'token' in result:
                 layers.grant(cursor,result['id'],payload.get('layers',[]))
@@ -52,19 +49,19 @@ def handle(handler, cursor):
             else:
                 handler.change = ("credential.revoked", dict(target_device=payload["id"]))
             return result
-        if handler.path == '/admin/layers':
+        if endpoint == 'admin_layers':
             if payload != {'action':'scan'}:
                 raise ValueError('Expected a schema scan')
             layers.register(cursor)
             layers.events.watch_projects(cursor)
             handler.change = ("layers.scanned", {})
             return dict(layers=layers.catalog(cursor))
-        if handler.path == '/admin/plugins':
+        if endpoint == 'admin_plugins':
             plugins = integrations.control(cursor, payload)
             handler.change = ("plugin."+payload["action"], dict(plugin=payload["key"]))
             return dict(plugins=plugins)
         update(cursor, payload)
         handler.change = ("settings.updated", dict(enabled=payload["enabled"]))
-    elif handler.path == '/admin/plugins':
+    elif endpoint == 'admin_plugins':
         return dict(plugins=integrations.catalog(cursor))
     return dashboard(cursor)

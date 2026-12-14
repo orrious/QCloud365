@@ -5,15 +5,16 @@ import _oneqgis
 
 import access
 import engine
+from . import configured_schemas
 
 
 class Response(bytes):
     """Already encoded JSON, sent only after commit."""
 
 
-def exchange(c, spec, payload, actor, editable):
+def exchange(c, device, layer, payload, actor, editable):
     try:
-        reply = access.run(c, _oneqgis.exchange, json.dumps(spec), payload, actor, editable)
+        reply = access.run(c, _oneqgis.exchange, configured_schemas(), device, layer, payload, actor, editable)
     except _oneqgis.Reused:
         raise engine.ReusedID() from None
     return Response(reply) if reply.startswith(b'{"features":') else json.loads(reply)

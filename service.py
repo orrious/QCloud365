@@ -1,4 +1,5 @@
 """Local, synthetic-data experiment only. Never bind this server externally."""
+import _oneqgis
 import access
 import engine
 import journal
@@ -168,53 +169,54 @@ class Handler(BaseHTTPRequestHandler):
         html = isinstance(data, str)
         body = data if isinstance(data, bytes) else (data if html else json.dumps(data, allow_nan=False)).encode()
         self.send_response(status)
-        if status == 401:
-            scheme = 'Basic' if self.path == '/' or self.path.startswith(('/admin/', '/plugins/')) else 'Bearer'
-            self.send_header('WWW-Authenticate', scheme + ' realm="oneQGIS"')
-        self.send_header('Content-Type', 'text/html; charset=utf-8' if html else ('application/zip' if binary else 'application/json'))
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
+        kind = 'html' if html else 'zip' if binary else 'json'
+        for name, value in self.route.headers(status,kind,len(body)):
+            self.send_header(name,value)
         self.end_headers()
         self.wfile.write(body)
 
     def dispatch(self):
+        self.route = _oneqgis.route(self.command, self.path, tuple(PLUGINS))
         audit.begin(self)
+        endpoint = self.route.endpoint
         if not self.server.transport.accepts(self.headers):
             return self.send(403, {})
-        if self.command=='GET' and self.path=='/timeline':
+        if endpoint == 'timeline_page':
             return self.send(200,(ROOT/'web/timeline.html').read_text())
-        plugin = self.path.removeprefix('/plugins/') if self.path.startswith('/plugins/') else ''
-        management = self.path == '/' or self.path.startswith('/admin/') or plugin in PLUGINS
+        management = self.route.management
         if management and (len(self.headers.get_all("Authorization", [])) != 1 or
                            not admin.authorized(self.headers["Authorization"])):
             return self.send(401, {})
         if management:
             self.context.update(actor="admin", auth="basic")
-            if self.path == "/":
+            if endpoint == 'home':
                 audit.emit("admin.authenticated", **self.context)
-        if self.command=='GET' and self.path in ('/v2/events','/admin/events'):
-            return layers.events.dashboard(self) if management else layers.events.websocket(self)
-        if plugin in PLUGINS and self.command == 'GET':
-            return self.send(200, archive(plugin, self.server.transport.origin))
+        if endpoint == 'dashboard_events':
+            return layers.events.dashboard(self)
+        if endpoint == 'client_events':
+            return layers.events.websocket(self)
+        if endpoint == 'archive':
+            return self.send(200, archive(self.route.ref, self.server.transport.origin))
         try:
-            # Consume bounded sync uploads before competing for a database lease.
-            if self.command=="POST" and self.path.startswith("/v2/layers/") and self.path.endswith("/sync"):
-                size = int(self.headers.get("Content-Length","0"))
-                if not 0 < size <= 65536:
-                    raise ValueError("Invalid command size")
-                self.sync_payload = self.rfile.read(size)
+            # Never hold a database lease while waiting for an upload.
+            size = self.route.body_size(self.headers.get_all('Content-Length',[]),
+                                        'Transfer-Encoding' in self.headers,
+                                        self.headers.get_all('Origin',[]),
+                                        self.headers.get_all('X-oneQGIS',[]),
+                                        self.server.transport.origin)
+            self.payload = self.rfile.read(size) if size else b''
+            if len(self.payload) != size:
+                raise ValueError('Incomplete request body')
             with layers.pool.requests.borrow() as db, db, db.cursor() as c:
                 c.execute("SET LOCAL statement_timeout = '10s'")
                 c.execute("SET LOCAL lock_timeout = '3s'")
-                if self.command == 'GET' and self.path == '/ready':
+                if endpoint == 'ready':
                     c.execute('SELECT 1 FROM oneqgis.project LIMIT 1')
                     return self.send(200 if c.fetchone() else 503, {})
                 if management:
                     data = admin.handle(self, c)
-                elif self.command == 'GET' and self.path.startswith('/download/'):
-                    device, layer, project, editable = access.redeem(c, self.path)
+                elif endpoint == 'download':
+                    device, layer, project, editable = access.redeem(c, self.route.ref)
                     self.context.update(device=device, auth="ticket")
                     if project:
                         data = layers.projects.get(c,device,editable,project)
@@ -257,61 +259,47 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, data)  # Only acknowledge committed transactions.
 
     def client_request(self, c, device, actor, editable):
-        if self.command=='GET' and self.path=='/v2/projects':
+        endpoint, ref = self.route.endpoint, self.route.ref
+        if self.route.guarded:
+            c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
+            if not c.fetchone()[0]:
+                raise Paused()
+        if endpoint == 'projects':
             items = [m for m,_ in layers.projects.available(c,device,editable)]
             return dict(projects=items,pending=layers.timeline.pending(c,items,actor))
-        if self.path.startswith('/v2/projects/'):
-            ref,_,action = self.path[len('/v2/projects/'):].rpartition('/')
-            if ref and self.command=='POST' and action in ('sync','publish','timeline','resolve'):
-                size = int(self.headers.get('Content-Length','0'))
-                if not 0<size<=65536:
-                    raise ValueError('Invalid project section size')
-                c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
-                if not c.fetchone()[0]:
-                    raise Paused()
-                body = json.loads(self.rfile.read(size))
-                if action in ('timeline','resolve'):
-                    if not isinstance(body,dict):
-                        raise ValueError('Expected an object')
-                    method = layers.timeline.read if action=='timeline' else layers.timeline.decide
-                    return method(c,device,actor,editable,ref,body)
-                if action=='sync':
-                    return layers.design.exchange(c,device,actor,editable,ref,body)
-                return dict(base=layers.projects.publish(c,device,actor,editable,ref,body)['base'])
-            if ref and (self.command,action) in [('GET','copy'),('POST','tickets')]:
-                return layers.projects.get(c,device,editable,ref,action=='tickets')
-        if self.command == 'GET' and self.path == '/v2/layers':
+        if endpoint in ('project_copy','project_tickets'):
+            return layers.projects.get(c,device,editable,ref,endpoint=='project_tickets')
+        if endpoint in ('project_sync','project_publish','project_timeline','project_resolve'):
+            body = json.loads(self.payload)
+            if endpoint in ('project_timeline','project_resolve'):
+                if not isinstance(body,dict):
+                    raise ValueError('Expected an object')
+                method = layers.timeline.read if endpoint=='project_timeline' else layers.timeline.decide
+                return method(c,device,actor,editable,ref,body)
+            if endpoint=='project_sync':
+                return layers.design.exchange(c,device,actor,editable,ref,body)
+            return dict(base=layers.projects.publish(c,device,actor,editable,ref,body)['base'])
+        if endpoint == 'layers':
             return dict(layers=[layers.copy.describe(s,editable) for s in layers.catalog(c,device)])
-        if self.path.startswith('/v2/layers/'):
-            if self.command=='GET' and self.path.endswith('/copy'):
-                spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/copy')])
-                return layers.copy.generate(c,layers.copy.describe(spec,editable))
-            if self.command=='POST' and self.path.endswith('/tickets'):
-                spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/tickets')])
-                return access.ticket(c,device,spec['id'])
-        if self.command == "POST" and self.path.startswith("/v2/layers/") and self.path.endswith("/sync"):
-            c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
-            if not c.fetchone()[0]:
-                raise Paused()
-            spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/sync')])
-            return layers.sync.exchange(c,spec,self.sync_payload,actor,editable)
-        if self.command == 'POST' and self.path in ('/sync','/v2/sync'):
-            n = int(self.headers.get('Content-Length','0'))
-            if not 0 < n <= 65536 or self.headers.get('X-oneQGIS') != 'demo':
-                raise ValueError('Invalid sync request')
-            c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
-            if not c.fetchone()[0]:
-                raise Paused()
-            payload = json.loads(self.rfile.read(n))
-            if self.path == '/v2/sync':
+        if endpoint == 'layer_copy':
+            spec = layers.resolve(c,device,ref)
+            return layers.copy.generate(c,layers.copy.describe(spec,editable))
+        if endpoint == 'layer_tickets':
+            spec = layers.resolve(c,device,ref)
+            return access.ticket(c,device,spec['id'])
+        if endpoint == 'layer_sync':
+            return layers.sync.exchange(c,device,ref,self.payload,actor,editable)
+        if endpoint in ('demo_sync','demo_exchange'):
+            payload = json.loads(self.payload)
+            if endpoint == 'demo_exchange':
                 return engine.exchange(c, payload, actor, editable, DEMO_CLIENTS, merge)
             return sync(c, payload, actor=actor, editable=editable)
-        if self.command == 'POST' and self.path == '/tickets':
+        if endpoint == 'demo_ticket':
             return access.ticket(c, device)
-        if self.command == 'GET' and self.path == '/projects':
+        if endpoint == 'demo_projects':
             c.execute('SELECT name FROM oneqgis.project')
             return [dict(name=name, path='/oneQGIS.zip') for name, in c.fetchall()]
-        if self.command == 'GET' and self.path == '/oneQGIS.zip':
+        if endpoint == 'demo_copy':
             c.execute('SELECT package FROM oneqgis.project')
             return journal.augment(bytes(c.fetchone()[0]))
         raise ValueError('Unknown route')

@@ -1,3 +1,4 @@
+#include "http.hpp"
 #include "timeline.hpp"
 #include "access.hpp"
 #include "db.hpp"
@@ -11,6 +12,15 @@ void resolve_group(uintptr_t,const string&,const string&,const string&);
 
 PYBIND11_MODULE(_oneqgis, module) {
     bind_events(module);
+    py::class_<Route>(module,"Route")
+        .def_readonly("endpoint",&Route::endpoint)
+        .def_readonly("ref",&Route::ref)
+        .def_readonly("label",&Route::label)
+        .def_readonly("management",&Route::management)
+        .def_readonly("guarded",&Route::guarded)
+        .def("body_size",&Route::body_size)
+        .def("headers",&Route::headers);
+    module.def("route",&route);
     py::register_exception<Unauthorized>(module,"Unauthorized");
     using Release = py::call_guard<py::gil_scoped_release>;
     module.def("admin_authorized",&admin_authorized);
@@ -37,12 +47,13 @@ PYBIND11_MODULE(_oneqgis, module) {
             PyErr_SetString(PyExc_RuntimeError,error.state.c_str());
         }
     });
-    module.def("exchange", [](uintptr_t conn, const string& spec, const string& payload,
+    module.def("exchange", [](uintptr_t conn, const Strings& schemas, int64_t device,
+                              const string& layer, const string& payload,
                               const string& actor, bool editable) {
         string reply;
         {
             py::gil_scoped_release unlocked;
-            reply = exchange(conn,spec,payload,actor,editable);
+            reply = exchange(conn,resolve(conn,schemas,device,layer),payload,actor,editable);
         }
         return py::bytes(reply);
     });

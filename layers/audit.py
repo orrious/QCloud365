@@ -5,28 +5,10 @@ import sys
 from datetime import datetime, timezone
 from uuid import uuid4
 
-_STATIC = {'/', '/ready', '/admin/settings', '/admin/devices', '/admin/layers',
-           '/admin/plugins', '/admin/events', '/v2/events', '/v2/sync', '/sync',
-           '/v2/projects', '/v2/layers', '/tickets', '/projects', '/timeline',
-           '/oneQGIS.zip'}
-_ACTIONS = {'copy','sync','tickets','timeline','publish','resolve'}
+
 _FIELDS = {'request_id','route','method','status','actor','device','target_device',
            'target_actor','editable','grants','reason','enabled','plugin','held',
            'layer','project','session','auth','duration_ms','sqlstate'}
-
-
-def route(path):
-    path = path.partition('?')[0]
-    if path in _STATIC:
-        return path
-    for prefix in ('/download/', '/plugins/', '/admin/plugins/'):
-        if path.startswith(prefix):
-            return prefix+'*'
-    for prefix in ('/v2/projects/', '/v2/layers/'):
-        action = path.rsplit('/',1)[-1]
-        if path.startswith(prefix) and action in _ACTIONS:
-            return prefix+'*/'+action
-    return 'unknown'
 
 
 class JsonLog(logging.Formatter):
@@ -53,7 +35,7 @@ def emit(event, *, warning=False, **fields):
 
 
 def begin(handler):
-    handler.context = dict(request_id=uuid4().hex, route=route(handler.path),
+    handler.context = dict(request_id=uuid4().hex, route=handler.route.label,
                            method=handler.command)
     handler.change = None
 

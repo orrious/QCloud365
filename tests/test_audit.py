@@ -2,6 +2,7 @@ import json
 import logging
 from types import SimpleNamespace
 import unittest
+import _oneqgis
 from layers import audit
 
 
@@ -12,6 +13,7 @@ class AuditTest(unittest.TestCase):
                                ('/admin/settings?password=secret', '/admin/settings'),
                                ('/secret', 'unknown')]:
             handler = SimpleNamespace(path=path, command='GET')
+            handler.route = _oneqgis.route(handler.command, handler.path, [])
             audit.begin(handler)
             with self.assertLogs('oneqgis', logging.INFO) as captured:
                 audit.emit('http.request', **handler.context, password='secret',
@@ -22,6 +24,7 @@ class AuditTest(unittest.TestCase):
 
     def test_emit_committed_change_only_once(self):
         handler = SimpleNamespace(path='/admin/devices', command='POST')
+        handler.route = _oneqgis.route(handler.command, handler.path, [])
         audit.begin(handler)
         handler.change = ('credential.revoked', dict(target_device=7))
         with self.assertLogs('oneqgis', logging.INFO) as captured:
