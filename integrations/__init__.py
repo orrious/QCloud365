@@ -12,7 +12,7 @@ from psycopg2.extras import Json
 
 ROOT = Path(__file__).parent
 NAME = re.compile(r'[a-z][a-z0-9-]{0,47}')
-TRIGGERS = {'manual', 'source.changed', 'project.saved'}
+TRIGGERS = {'manual', 'source.changed', 'project.saved', 'timeline'}
 MAX_BYTES = 1024 * 1024
 
 
@@ -37,6 +37,8 @@ def load(directory):
             triggers = item['triggers']
             if not isinstance(triggers,list) or not triggers or not set(triggers) <= TRIGGERS:
                 raise ValueError(f'Invalid triggers in {key}')
+            if 'timeline' in triggers and (source!='gis' or triggers!=['timeline']):
+                raise ValueError('Timeline actions require an isolated GIS entry')
             sources[owner] = source
             entries[key] = dict(plugin=plugin, entry=name, source=source, owner=owner,
                                 format=fmt, triggers=triggers)
@@ -198,3 +200,25 @@ def start():
                 sleep(3)
     threading.Thread(target=loop,name='plugins',daemon=True).start()
     return pending.set
+
+
+def timeline_entries(c):
+    c.execute("""SELECT key,spec FROM qcloud365.extension
+        WHERE installed AND enabled AND (spec->'triggers') ? 'timeline' ORDER BY key""")
+    return dict(c.fetchall())
+
+
+class TimelineAction:
+    """Run after the authorization and snapshot transaction has closed."""
+    def __init__(self,spec,pid,snapshot):
+        self.spec = spec
+        self.request = dict(api=1,entry=spec['entry'],trigger='timeline',project=pid,
+            owner=spec['owner'],format=spec['format'],
+            source=dict(owner='gis',format='project-snapshot',data=snapshot))
+
+    def run(self):
+        try:
+            data = invoke(self.spec,self.request)
+        except (OSError,http.client.HTTPException,ValueError,TypeError) as exc:
+            raise ValueError('Timeline plugin unavailable or snapshot too large') from exc
+        return dict(format=self.spec['format'],data=data)

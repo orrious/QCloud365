@@ -238,7 +238,7 @@ def native_refs(root,key,section,current):
                 rel.attrib.update(dataSource=sources[rel.get('layerId')],providerKey='postgres')
 
 
-def publish(c,device,actor,editable,pid,body,locked=None):
+def publish(c,device,actor,editable,pid,body,locked=None,prefer=False):
     from . import design
     if not editable or actor not in configured('QC365_PROJECT_EDITORS'):
         raise access.Forbidden()
@@ -264,7 +264,7 @@ def publish(c,device,actor,editable,pid,body,locked=None):
             raise Conflict()
         previous = parse_section(key,body['before'])
         native_refs(root,key,previous,current)
-        replacement = design.merge(previous,replacement,current)
+        replacement = design.merge(previous,replacement,current,prefer)
     if digest(current)==digest(replacement):
         return dict(base=digest(current))
     if current is not None:
@@ -280,6 +280,7 @@ def publish(c,device,actor,editable,pid,body,locked=None):
             dst.writestr(f.filename,xml if f.filename.endswith('.qgs') else src.read(f))
     if len(out.getvalue())>33554432 or len(xml)>33554432:
         raise ValueError('Project too large')
+    c.execute("SELECT set_config('qcloud365.client',%s,true)",(actor,))
     c.execute(sql.SQL("""UPDATE {} SET content=%s,
         metadata=metadata || jsonb_build_object('last_modified_time',now(),'last_modified_user',%s::text)
         WHERE name=%s""").format(table),(out.getvalue(),actor,meta['name']))

@@ -10,7 +10,7 @@ export QC365_PROJECT_EDITORS=office,integration
 sh ci/config.sh
 cleanup() {
     if (( $? != 0 )); then docker compose ps -a || true; fi
-    docker compose down --volumes
+    docker compose down --volumes --rmi local
 }
 trap cleanup EXIT
 docker compose up --build --wait --wait-timeout 180 -d

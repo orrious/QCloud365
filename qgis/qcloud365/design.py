@@ -98,8 +98,7 @@ class Design:
     def next(self):
         with self.transaction() as db:
             row = db.execute("""SELECT local_id,layer,section,previous,xml,base FROM changes c
-                WHERE server_id IS NULL AND NOT EXISTS (
-                    SELECT 1 FROM changes h WHERE h.held AND h.layer=c.layer AND h.section=c.section)
+                WHERE server_id IS NULL
                 ORDER BY seq LIMIT 1""").fetchone()
             if not row:
                 return None
@@ -108,6 +107,12 @@ class Design:
                 base, = db.execute('SELECT digest FROM baseline WHERE layer=? AND section=?',(mid,key)).fetchone()
                 db.execute('UPDATE changes SET base=? WHERE local_id=?',(base,uid))
             return dict(id=uid,layer=mid,section=key,before=previous,xml=xml,base=base)
+
+    def reconcile(self, pending):
+        with self.transaction() as db:
+            for uid, in db.execute("SELECT local_id FROM changes WHERE held").fetchall():
+                if uid not in pending:
+                    db.execute("UPDATE changes SET held=0 WHERE local_id=?", (uid,))
 
     def blocked(self):
         with self.transaction() as db:

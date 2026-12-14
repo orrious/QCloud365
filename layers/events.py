@@ -62,11 +62,12 @@ def install(c):
 
 
 def watch_projects(c):
+    c.execute("SELECT pg_advisory_xact_lock(365,3)")
     for schema in sorted(projects.configured('QC365_PROJECT_SCHEMAS')):
         table = sql.Identifier(schema,'qgis_projects')
         c.execute("""SELECT t.oid,has_table_privilege(t.oid,'TRIGGER') FROM pg_class t
             WHERE t.oid=to_regclass(%s) AND t.relkind='r' AND NOT EXISTS (
-            SELECT FROM pg_trigger WHERE tgrelid=t.oid AND tgname='qc365_project_signal')""",
+            SELECT FROM pg_trigger WHERE tgrelid=t.oid AND tgname='qc365_project_history')""",
             (table.as_string(c),))
         row = c.fetchone()
         if not row:
@@ -74,9 +75,14 @@ def watch_projects(c):
         if not row[1]:
             logging.warning('Grant TRIGGER on %s.qgis_projects for native project notifications',schema)
             continue
-        c.execute(sql.SQL("""CREATE TRIGGER qc365_project_signal AFTER INSERT OR UPDATE OR DELETE
+        c.execute(sql.SQL("""CREATE OR REPLACE TRIGGER qc365_project_signal AFTER INSERT OR UPDATE OR DELETE
             ON {} FOR EACH ROW EXECUTE FUNCTION qcloud365.signal('projects')""").format(table))
 
+
+        c.execute(sql.SQL("""CREATE OR REPLACE TRIGGER qc365_project_history AFTER INSERT OR UPDATE OR DELETE
+            ON {} FOR EACH ROW EXECUTE FUNCTION qcloud365.capture_event()""").format(table))
+        c.execute(sql.SQL("""INSERT INTO qcloud365.timeline(topic,kind,actor,ref,content)
+            SELECT 'project:'||md5(%s)||md5(name),'project',current_user,'',content FROM {}""").format(table),(schema,))
 
 def broadcast(topic):
     with _lock:
@@ -221,7 +227,7 @@ class Subscription:
             self.version = meta['version']
             self.project_topic = topic
             with _lock:
-                self.topics = {'disconnect',self.revoked,'settings',topic,'catalog'} | {
+                self.topics = {'disconnect',self.revoked,'settings',topic,'catalog','review:'+self.project} | {
                     'layer:'+s['id'] for s in meta['layers']}
             return
         raise access.Forbidden()
@@ -281,6 +287,8 @@ class Subscription:
                     if previous!=self.version:
                         send('projects',project=self.project)
                 for topic in topics & self.topics:
+                    if topic.startswith('review:'):
+                        send('projects',project=self.project)
                     if topic.startswith('layer:'):
                         send('layer',layer=topic[6:])
                     elif topic in ('demo','settings'):

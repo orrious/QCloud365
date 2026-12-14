@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QC365 · Project Timeline</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eceeea;color:#252c27;font:14px system-ui}
+header,nav{display:flex;flex-wrap:wrap;gap:8px;padding:10px;align-items:center}
+header{background:#374236;color:white}b{color:#bee069;font-size:18px}
+main{display:grid;grid-template-columns:minmax(260px,26%) 1fr;gap:4px;background:#bfc4ba}
+aside,section{background:white;min-width:0;height:89vh;overflow:auto}
+h2{font-size:14px;background:#e6e8e4;border-bottom:1px solid #bbc1b7;margin:0;padding:9px}
+button,input,select{border:1px solid #b3b9ae;border-radius:3px;background:#fafbf9;padding:7px;font:inherit;color:#263126;max-width:100%}
+button{cursor:pointer}button:hover,button:focus{background:#e5efda}aside button{display:block;width:100%;text-align:left;border-radius:0;border:0;border-bottom:1px solid #e4e7e1;overflow-wrap:anywhere}
+button small{display:block;color:#576458}.issue{border-left:4px solid #cf7819}.done{border-left:4px solid #619037}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin:0}
+svg{display:block;width:100%;height:46vh;background:#f0f3ec}#state{margin-left:auto}
+@media(max-width:650px){main{grid-template-columns:38% 1fr}aside,button{font-size:12px}}
+</style>
+<header><b>QC365</b> Project timeline
+<form id="login"><input id="key" type="password" placeholder="Device token" required autocomplete="off"> <button>Connect</button></form>
+<select id="project" aria-label="Active project"></select><span id="state" role="status">Sign in with an authorized device</span></header>
+<main><aside><h2>Timeline · UTC</h2>
+<nav><input id="at" type="datetime-local" step="0.001" aria-label="Snapshot time UTC"><button id="view">View at time</button><button id="live">Live</button></nav>
+<div id="open"></div><div id="events"></div><button id="older" hidden>Older changes</button></aside>
+<section><h2 id="title">Choose a project to begin</h2>
+<nav id="controls"></nav><nav id="plugins"></nav>
+<svg id="map" viewBox="0 0 800 420" aria-label="Geometry preview"></svg>
+<pre id="details"></pre></section></main>
+<script>
+'use strict';
+(()=>{
+const $=id=>document.getElementById(id), status=s=>$('state').textContent=s;
+let token='',pid='',socket,epoch=0,serial=0,sequence=0,selected=null,timer,live=true,before;
+const actions=new Map();
+function button(parent,label,run,sub='',cls=''){
+ const b=document.createElement('button'); b.textContent=label; b.className=cls;
+ if(sub){const small=document.createElement('small');small.textContent=sub;b.append(small)}
+ b.onclick=()=>Promise.resolve().then(run).catch(e=>status(e.message));$(parent).append(b);return b;
+}
+function freeze(obj){
+ if(obj && typeof obj==='object'){Object.values(obj).forEach(freeze);Object.freeze(obj)}
+ return obj;
+}
+function plugins(){
+ $('plugins').replaceChildren();
+ if(selected)for(const entry of serverActions)button("plugins",entry,async()=>{
+  const result=await request({at:selected.at,entry});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(result.data)],{type:"application/json"}));
+  a.download=entry.replace("/","-")+"."+result.format;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+ });
+ if(selected)for(const a of actions.values())button('plugins',a.label,()=>a.run(selected));
+}
+window.QC365Timeline=Object.freeze({version:1,register({id,label,run}){
+ if(!id||!label||typeof run!=='function'||actions.has(id))throw Error('Invalid timeline action');
+ actions.set(id,{label,run});plugins();
+ return ()=>{if(actions.get(id)?.run===run){actions.delete(id);plugins()}};
+}});
+async function request(body,action='timeline'){
+ const session=epoch;
+ const r=await fetch(body?'/v2/projects/'+pid+'/'+action:'/v2/projects',{
+  method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+  body:body?JSON.stringify(body):null});
+ if(session!==epoch)throw Error('Project changed');
+ if(!r.ok)throw Error(r.status===409?'Changed or rejected. Review the latest conflict.':(await r.json()).error||'Access denied');
+ return body?.download?r.blob():r.json();
+}
+function draw(layers){
+ const svg=$('map');svg.replaceChildren();
+ const parts=[];let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
+ function add(c,color){
+  if(!c?.length)return;
+  if(typeof c[0]==='number')c=[c];
+  if(typeof c[0][0]!=='number'){for(const child of c)add(child,color);return}
+  for(const [x,y] of c){xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,y);ymax=Math.max(ymax,y)}
+  parts.push([c,color]);
+ }
+ for(const layer of layers)for(const row of Object.values(layer.features))add(row[layer.geometry]?.coordinates,layer.color||'#2478a5');
+ const scale=Math.min(760/(xmax-xmin||1),380/(ymax-ymin||1));
+ for(const [c,color] of parts){
+  const points=c.map(([x,y])=>[400+(x-(xmin+xmax)/2)*scale,210-(y-(ymin+ymax)/2)*scale]);
+  const node=document.createElementNS(svg.namespaceURI,c.length===1?'circle':'polyline');
+  if(c.length===1){node.setAttribute('cx',points[0][0]);node.setAttribute('cy',points[0][1]);node.setAttribute('r',5)}
+  else node.setAttribute('points',points.join(' '));
+  node.setAttribute('stroke',color);node.setAttribute('stroke-width',3);node.setAttribute('fill','none');svg.append(node);
+ }
+}
+function clear(){
+ serial++;selected=null;plugins();$('map').replaceChildren();$('controls').replaceChildren();$('details').textContent='';
+}
+async function preview(at,isLive=false){
+ if(!pid)return;
+ clear();live=isLive;const n=serial;
+ $('title').textContent=(live?'Live preview · ':'Read only · ')+at;
+ $('at').value=at.slice(0,23).replace(/\+.*$/,'');
+ button('controls','Download read-only QGIS project',async()=>{
+  const blob=await request({at,download:true});
+  const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='History-'+at.replaceAll(':','-')+'.zip';link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+ });
+ const snap=await request({at});if(n!==serial)return;
+ selected=freeze({...snap,project:pid});plugins();
+ if(new Set(snap.layers.map(l=>l.srid)).size===1)draw(snap.layers);
+ else $('title').textContent+=' · Multiple coordinate systems. Use the QGIS download.';
+ $('details').textContent=JSON.stringify(snap.layers.map(l=>({layer:l.table,features:l.features})),null,2);
+}
+function review(r){
+ clear();live=false;
+ $('title').textContent='Review · '+(r.name||r.section)+' · '+r.actor;
+ $('details').textContent=JSON.stringify(r,null,2);
+ const spec=projects.find(p=>p.id===pid).layers.find(l=>l.id===r.layer);
+ if(spec)draw(r.rows.flatMap(row=>[
+  {...spec,features:[row.current||{}],color:'#2478a5'},
+  {...spec,features:[row.proposal.kind==='delete'?{}:{...row.base,...row.proposal.changes}],color:'#cc7117'}]));
+ if(!r.editable)return;
+ for(const [choice,label] of [['current','Keep current'],['proposal','Apply entire proposal']]){
+  const id=crypto.randomUUID();
+  button('controls',label,async()=>{
+   await request({id,proposal:r.id,version:r.version,choice},'resolve');
+   live=true;await refresh();
+  });
+ }
+}
+let projects=[],serverActions=[];
+async function refresh(older=false){
+ const n=++sequence,session=epoch;
+ try{
+  const data=await request(older?{before}:{});
+  if(n!==sequence||session!==epoch)return;
+  $('open').replaceChildren();$('events').replaceChildren();
+  for(const r of data.conflicts)button('open','⚠ '+(r.name||r.section),()=>review(r),r.actor+' · Open conflict','issue');
+  for(const e of data.events){
+   const label=projects.find(p=>p.id===pid).layers.find(l=>'layer:'+l.id===e.topic)?.table||'Project';
+   button('events',label+' · '+e.kind,()=>preview(e.at),e.at.slice(0,19).replace('T',' ')+' · '+e.actor,
+      e.kind.startsWith('resolved')?'done':e.kind==='conflict'?'issue':'');
+  }
+  serverActions=data.actions;plugins();
+  before=data.events.at(-1)?.at;$('older').hidden=data.events.length<200;
+  status(data.conflicts.length+' open conflicts');
+  if(live&&!older)await preview(data.now,true);
+ }catch(e){if(session===epoch)status(e.message)}
+}
+function connect(){
+ const ws=socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/v2/events');
+ ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify({token,project:pid}))};
+ ws.onmessage=()=>{if(socket===ws&&!timer)timer=setTimeout(()=>{timer=null;refresh()},250)};
+ ws.onclose=e=>{
+  if(socket!==ws)return;
+  if(e.code===1008){reset();status('Access denied');return}
+  status('Reconnecting…');setTimeout(()=>{if(socket===ws)connect()},2000);
+ };
+}
+function reset(){
+ epoch++;sequence++;clearTimeout(timer);timer=null;
+ const old=socket;socket=null;old?.close();pid='';clear();live=true;
+ $('open').replaceChildren();$('events').replaceChildren();$('older').hidden=true;$('title').textContent='Choose a project';
+}
+$('project').onchange=()=>{reset();pid=$('project').value;if(pid)connect()};
+$('login').onsubmit=async e=>{
+ e.preventDefault();reset();$('project').replaceChildren();token=$('key').value;$('key').value='';
+ try{projects=(await request()).projects;
+  for(const p of projects)$('project').add(new Option(p.name,p.id));
+  if(projects.length)$('project').onchange();else status('No available projects');
+ }catch(e){status(e.message)}
+};
+$('older').onclick=()=>refresh(true);
+$('view').onclick=()=>{if($('at').value)preview($('at').value+'Z').catch(e=>status(e.message))};
+$('live').onclick=()=>{live=true;if(pid)refresh()};
+})();
+</script></html>

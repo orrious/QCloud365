@@ -36,15 +36,35 @@ def publish(p):
 
 
 def verify(p):
+    from qcloud365.timeline import Timeline
     plugin = QCloud365(None)
     plugin.provider.credential = os.environ['OFFICE_TOKEN']
     plugin.initGui()
     meta, = registered.project_choices(plugin.cache,plugin.provider.credential,fetch)
+    timeline = json.loads(fetch("/v2/projects/"+meta["id"]+"/timeline",plugin.provider.credential,{"limit":200}))
+    assert timeline["events"]
+    historic = json.loads(fetch("/v2/projects/"+meta["id"]+"/timeline",plugin.provider.credential,{"at":timeline["now"]}))
+    assert len(historic["layers"])==2 and "readOnly=\"1\"" in historic["xml"]
     path = registered.project_checkout(plugin.cache,meta,plugin.provider.credential,fetch)
     assert p.read(str(path)),p.error()
     if len(plugin.sessions)!=2:
         print(path,[(l.id(),l.isValid(),l.source()) for l in p.mapLayers().values()],flush=True)
     assert len(plugin.sessions)==2
+    from types import SimpleNamespace
+    from qcloud365.plugin import URL
+    plugin.iface = SimpleNamespace(mainWindow=lambda:None)
+    dock = Timeline(plugin,URL)
+    plugin.iface = None
+    dock.reload()
+    for _ in range(300):
+        app.processEvents()
+        if dock.items.count():
+            break
+        time.sleep(.02)
+    assert dock.items.count(),dock.status.text()
+    dock.items.setCurrentRow(0)
+    assert dock.at.text() and not dock.accept.isEnabled()
+    dock.deleteLater()
     assert p.relationManager().relation('trail_stops').isValid()
     assert p.readEntry('Survey','/season')[0]=='summer'
     for session in plugin.sessions:

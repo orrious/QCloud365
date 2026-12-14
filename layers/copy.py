@@ -73,7 +73,7 @@ def local_value(field, value):
     return str(value) if field['storage']=='TEXT' else value
 
 
-def generate(c, spec, native=False):
+def generate(c, spec, native=False, at=None):
     srid = spec['srid']
     c.execute('SELECT auth_name,auth_srid,srtext FROM public.spatial_ref_sys WHERE srid=%s',(srid,))
     crs = c.fetchone()
@@ -81,12 +81,12 @@ def generate(c, spec, native=False):
         raise ValueError('An EPSG coordinate system is required')
     c.execute("""WITH latest AS (
           SELECT DISTINCT ON(uid) uid,rev,value FROM qcloud365.feature_history
-          WHERE layer=%s ORDER BY uid,rev DESC
+          WHERE layer=%s AND (%s::timestamptz IS NULL OR NOT EXISTS (SELECT FROM qcloud365.boundary b WHERE b.xid=transaction_id AND b.stamp>%s)) ORDER BY uid,rev DESC
         ), data AS (
           SELECT uid,rev,value,ST_GeomFromGeoJSON(NULLIF(value->%s,'null'::jsonb)) AS g
           FROM latest WHERE value IS NOT NULL
         ) SELECT uid,rev,value,ST_AsBinary(g,'NDR'),ST_XMin(g),ST_YMin(g),ST_XMax(g),ST_YMax(g)
-          FROM data ORDER BY uid""",(spec['id'],spec['geometry']))
+          FROM data ORDER BY uid""",(spec["id"],at,at,spec["geometry"]))
     rows = c.fetchall()
     bounds = [r[4:] for r in rows if r[4] is not None]
     extent = [fn(b[i] for b in bounds) for i,fn in enumerate([min,min,max,max])] if bounds else [-1,-1,1,1]

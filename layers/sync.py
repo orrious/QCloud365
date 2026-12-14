@@ -22,8 +22,8 @@ def pull(c, layer, body):
              WHERE rev>coalesce((%s::jsonb->>uid)::integer,0)""",(layer,Json(known)))
     features = {k:dict(rev=r,v=v,ephemeral_id=str(n)) for k,r,v,n in c.fetchall()}
     c.execute("""SELECT id,uid,fields,ephemeral_id FROM qcloud365.feature_conflict
-                 WHERE layer=%s AND id>%s ORDER BY id""",(layer,body['conflict']))
-    return dict(features=features,conflicts=[dict(id=i,uid=k,fields=f,ephemeral_id=str(n))
+                 WHERE layer=%s AND NOT EXISTS (SELECT FROM qcloud365.decision d WHERE d.proposal=(feature_conflict.proposal->>'id')::uuid) ORDER BY id""",(layer,))
+    return dict(features=features,replaceConflicts=True,conflicts=[dict(id=i,uid=k,fields=f,ephemeral_id=str(n))
                                             for i,k,f,n in c.fetchall()])
 
 
@@ -110,7 +110,7 @@ def mutate(c,spec,edit,staged):
                 args.append(Json({field:val}))
         comma = sql.SQL(',')
         if op=='insert':
-            statement = (sql.SQL('INSERT INTO {} ({}) VALUES ({})').format(
+            statement = (sql.SQL('INSERT INTO {} ({}) OVERRIDING SYSTEM VALUE VALUES ({})').format(
                 relation,comma.join(names),comma.join(expressions)) if names else
                 sql.SQL('INSERT INTO {} DEFAULT VALUES').format(relation))
         else:
@@ -130,6 +130,23 @@ def mutate(c,spec,edit,staged):
     return actual,*row
 
 
+def disputed(c,spec,edits,staged):
+    """Further proposals for contested fields must not bypass review."""
+    c.execute("""SELECT f.uid,f.proposal FROM qcloud365.feature_conflict f
+        WHERE f.layer=%s AND f.uid=ANY(%s) AND NOT EXISTS (
+            SELECT FROM qcloud365.decision d WHERE d.proposal=(f.proposal->>'id')::uuid)""",
+        (spec['id'],[e['uid'] for e in edits]))
+    by_key = {e['uid']:(e,s) for e,s in zip(edits,staged)}
+    for uid,proposal in c.fetchall():
+        edit,(_,patch,reasons) = by_key[uid]
+        if reasons or patch is None:
+            continue
+        if edit['kind']!='update' or proposal['kind']!='update':
+            reasons.append('deletion' if 'delete' in (edit['kind'],proposal['kind']) else 'duplicate')
+        else:
+            reasons.extend(sorted(set(patch).intersection(proposal['changes'])))
+
+
 def push(c,spec,body,actor):
     edits = body['edits']
     ids = validate(spec,edits)
@@ -143,6 +160,7 @@ def push(c,spec,body,actor):
             c.execute(sql.SQL('SELECT 1 FROM {} WHERE {}=%s FOR UPDATE').format(
                 table(spec),sql.Identifier(spec['key'])),(edit['uid'],))
     staged = [stage(c,spec,e) for e in edits]
+    disputed(c,spec,edits,staged)
     held = any(s[2] for s in staged)
     rows = []
     if not held:

@@ -67,6 +67,7 @@ def handle(handler, cursor):
             if payload != {'action':'scan'}:
                 raise ValueError('Expected a schema scan')
             layers.register(cursor)
+            layers.events.watch_projects(cursor)
             return dict(layers=layers.catalog(cursor))
         if handler.path == '/admin/plugins':
             return dict(plugins=integrations.control(cursor, payload))

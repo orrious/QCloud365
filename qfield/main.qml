@@ -81,6 +81,7 @@ Item {
         stream.active = true
     }
     function notified(event) {
+        if (historyPanel.visible && !historyRefresh.running) historyRefresh.start()
         const all = event.type==="ready" || event.type==="settings"
         if (activeProject && (all || event.type==="projects" || event.type==="catalog"))
             checkProjects()
@@ -93,7 +94,7 @@ Item {
         if (updateTarget) switchWhenReady.restart()
     }
     function safeToSwitch() {
-        return activeProject && !pendingProject && !pendingLayer && !importingDemo && !picker.visible &&
+        return activeProject && !pendingProject && !pendingLayer && !importingDemo && !picker.visible && !historyPanel.visible &&
                [primary].concat(workers).every(w=>w.readyForUpdate())
     }
     function tryUpdate() {
@@ -171,6 +172,7 @@ Item {
         })
     }
     function detach() {
+        historyPanel.close()
         activeProject = null
         projectEpoch++
         ticketTimeout.stop()
@@ -371,6 +373,155 @@ Item {
             }
         }
     }
+    Drawer {
+        id: historyPanel
+        parent: toolbar.Overlay.overlay
+        edge: Qt.LeftEdge
+        interactive: visible
+        width: Math.min(410, parent ? parent.width * 0.92 : 340)
+        height: parent ? parent.height : 500
+        property var entries: []
+        property var pluginActions: []
+        property var selected: null
+        property string before: ""
+        property int serial: 0
+        function load(older) {
+            if (!root.activeProject || !visible) return
+            const ticket = ++serial
+            root.request("/v2/projects/"+root.activeProject.id+"/timeline",older ? {before:before} : {},function(data) {
+                if (ticket!==serial) return
+                if (!data) { entries=[]; detail.text="Timeline unavailable"; return }
+                pluginActions=data.actions || []
+                entries=data.conflicts.concat(data.events)
+                before=data.events.length>=200 ? data.events[data.events.length-1].at : ""
+            })
+        }
+        function preview(entry) {
+            if (!root.activeProject) return
+            selected=null
+            const ticket=++serial
+            const body={at:stamp.text}
+            if (entry) body.entry=entry
+            root.request("/v2/projects/"+root.activeProject.id+"/timeline",body,function(data){
+                if (serial!==ticket) return
+                historyMap.layers=data && !entry ? data.layers : []
+                if (data && entry) { detail.text=JSON.stringify(data.data,null,2); return }
+                detail.text=data ? "Read only · "+data.at+"\n"+data.layers.map(s=>s.table+"\n"+JSON.stringify(s.features,null,2)).join("\n") : "Snapshot unavailable"
+            })
+        }
+        function decide(choice) {
+            if (!selected || !root.activeProject) return
+            const id="xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,function(k){
+                const n=Math.floor(Math.random()*16)
+                return (k==="x"?n:8+(n%4)).toString(16)
+            })
+            const body={choice:choice,id:id,proposal:selected.id,version:selected.version}
+            selected=null
+            const epoch=root.projectEpoch
+            root.request("/v2/projects/"+root.activeProject.id+"/resolve",body,function(result){
+                if (epoch!==root.projectEpoch) return
+                detail.text=result ? "Resolved" : "Unable to resolve. Review the latest values."
+                historyPanel.load(false)
+            })
+        }
+        onOpened: load(false)
+        onClosed: { historyMap.layers=[]; pluginActions=[]; serial++; entries=[]; selected=null; detail.text=""; stamp.text=""; root.reconsiderUpdate() }
+        Timer { id: historyRefresh; interval: 300; onTriggered: historyPanel.load(false) }
+        contentItem: Column {
+            spacing: 4
+            Label { text: "QC365 Timeline"; font.bold: true; padding: 8 }
+            Row {
+                Button { text: "Latest"; onClicked: historyPanel.load(false) }
+                Button { text: "Older"; enabled: !!historyPanel.before; onClicked: historyPanel.load(true) }
+                Button { text: "Close"; onClicked: historyPanel.close() }
+            }
+            ListView {
+                width: parent.width
+                height: Math.max(80,parent.height*0.29)
+                clip: true
+                model: historyPanel.entries
+                delegate: Button {
+                    width: ListView.view.width
+                    text: modelData.at.slice(0,19).replace("T"," ")+" UTC · "+(modelData.kind || "⚠ Conflict")+" · "+modelData.actor
+                    onClicked: {
+                        historyMap.layers=[]
+                        historyPanel.selected=modelData
+                        stamp.text=modelData.at
+                        detail.text=JSON.stringify(modelData,null,2)
+                    }
+                }
+            }
+            TextField { id: stamp; width: parent.width; placeholderText: "YYYY-MM-DDTHH:MM:SSZ" }
+            Button { text: "View read-only snapshot"; enabled: !!stamp.text; onClicked: historyPanel.preview() }
+            Row {
+                visible: !!historyPanel.selected && !!historyPanel.selected.editable
+                Button { text: "Keep current"; onClicked: historyPanel.decide("current") }
+                Button { text: "Apply proposal"; onClicked: historyPanel.decide("proposal") }
+            }
+            ComboBox {
+                visible: count>0
+                model: historyPanel.pluginActions
+                displayText: "Snapshot actions…"
+                onActivated: function(index) { historyPanel.preview(model[index]) }
+            }
+            Canvas {
+                id: historyMap
+                property var layers: []
+                visible: layers.length>0
+                width: parent.width
+                height: visible ? Math.min(145,parent.height*0.18) : 0
+                onLayersChanged: requestPaint()
+                onPaint: {
+                    const ctx=getContext("2d")
+                    ctx.fillStyle="#eff2ea"
+                    ctx.fillRect(0,0,width,height)
+                    let xmin=Infinity, xmax=-Infinity, ymin=Infinity, ymax=-Infinity
+                    const parts=[]
+                    function collect(c) {
+                        if (!c || !c.length) return
+                        if (typeof c[0]==="number") c=[c]
+                        if (typeof c[0][0]!=="number") { for (const child of c) collect(child); return }
+                        for (const p of c) {
+                            xmin=Math.min(xmin,p[0]); xmax=Math.max(xmax,p[0])
+                            ymin=Math.min(ymin,p[1]); ymax=Math.max(ymax,p[1])
+                        }
+                        parts.push(c)
+                    }
+                    for (const layer of layers) {
+                        if (layer.srid!==layers[0].srid) {
+                            ctx.fillStyle="#343934"
+                            ctx.fillText("Multiple CRSs · see feature details",8,25)
+                            return
+                        }
+                        for (const uid in layer.features) {
+                            const geom=layer.features[uid][layer.geometry]
+                            if (geom) collect(geom.coordinates)
+                        }
+                    }
+                    const scale=Math.min((width-18)/(xmax-xmin||1),(height-18)/(ymax-ymin||1))
+                    ctx.strokeStyle="#176798"
+                    ctx.lineWidth=2
+                    for (const line of parts) {
+                        ctx.beginPath()
+                        for (let i=0;i<line.length;i++) {
+                            const x=width/2+(line[i][0]-(xmin+xmax)/2)*scale
+                            const y=height/2-(line[i][1]-(ymin+ymax)/2)*scale
+                            if (line.length===1) ctx.arc(x,y,4,0,Math.PI*2)
+                            else if (i===0) ctx.moveTo(x,y)
+                            else ctx.lineTo(x,y)
+                        }
+                        ctx.stroke()
+                    }
+                }
+            }
+            ScrollView {
+                width: parent.width
+                height: Math.max(60,parent.height-y-10)
+                clip: true
+                TextArea { id: detail; readOnly: true; wrapMode: TextEdit.Wrap; textFormat: TextEdit.PlainText }
+            }
+        }
+    }
     QfWelcomeAction {
         id: welcome
         width: root.cellWidth
@@ -397,6 +548,7 @@ Item {
         contentItem: Column {
             spacing: 12
             Label { color: QfTheme.mainTextColor; text: "QCloud365"; font.bold: true; font.pixelSize: 22 }
+            Button { text: "Project timeline"; visible: !!root.activeProject; onClicked: { historyPanel.open(); picker.close() } }
             Label { color: QfTheme.mainTextColor; visible: root.updated; width: parent.width
                 text: "Project update waiting for sync. Close forms and this picker to continue."
                 wrapMode: Text.Wrap

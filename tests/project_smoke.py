@@ -91,3 +91,84 @@ with closing(psycopg2.connect('')) as db:
         assert c.fetchone()==(3,1)
     print('PASS: office, integration and viewer converge with one held collision and stable receipts')
 print('PASS: project grants, source filtering, ticket replay, credentials, journals and stale revisions')
+
+assert b'Timeline' in call('/timeline',200,auth=False)
+endpoint = '/v2/projects/'+meta['id']
+def timeline(body=None,who=office):
+    return json.loads(call(endpoint+'/timeline',200,body or {},bearer=who))
+
+def decide(issue,choice='proposal'):
+    return dict(proposal=issue['id'],version=issue['version'],choice=choice,id=str(uuid4()))
+
+call(endpoint+'/timeline',403,{},bearer=partial)
+initial = timeline()
+issue, = initial['conflicts']
+assert issue['id']==conflict['id']
+decision = decide(issue,'proposal')
+call(endpoint+'/resolve',403,decision,bearer=full)
+receipt = call(endpoint+'/resolve',200,decision,bearer=office)
+assert receipt==call(endpoint+'/resolve',200,decision,bearer=office)
+call(endpoint+'/resolve',409,decide(issue),bearer=office)
+assert not timeline()['conflicts']
+style_now, = exchange(office,known)['changes']
+assert ET.fromstring(style_now['xml']).get('width')=='2'
+assert ET.fromstring(style_now['xml']).get('color')=='red'
+road = next(s for s in meta['layers'] if s['table']=='Road network')
+with closing(psycopg2.connect('')) as db,db.cursor() as c:
+    with db:
+        c.execute("""INSERT INTO survey_test."Road network"(code,name) VALUES ('test','old');
+            INSERT INTO survey_test.parcels(name) VALUES ('second')""")
+    point = timeline()['events'][0]['at']
+    snap = timeline(dict(at=point))
+    assert all(s['features'] for s in snap['layers'])
+    assert 'sensitive' not in snap['xml']
+    with db:
+        c.execute("""DELETE FROM survey_test."Road network" WHERE code='test'""")
+    deleted = timeline()['events'][0]['at']
+    edit = dict(id=str(uuid4()),uid='test',kind='update',changes=dict(name='restore'),rev=1)
+    held = json.loads(call('/v2/layers/'+road['id']+'/sync',200,dict(client='offline',edits=[edit]),bearer=full))
+    assert held['held']
+    issue, = timeline()['conflicts']
+    assert issue['rows'][0]['current'] is None
+    call(endpoint+'/resolve',409,dict(decide(issue),version=[1]),bearer=office)
+    call(endpoint+'/resolve',200,decide(issue),bearer=office)
+    c.execute("""SELECT name FROM survey_test."Road network" WHERE code='test'""")
+    assert c.fetchone()==('restore',)
+    assert not timeline()['conflicts']
+    for at,expected in [(point,[('old',)]),(deleted,[])]:
+        data = call(endpoint+'/timeline',200,dict(at=at,download=True),bearer=office)
+        with ZipFile(BytesIO(data)) as z,closing(sqlite3.connect(':memory:')) as local:
+            assert b'readOnly="1"' in z.read('History.qgs')
+            local.deserialize(z.read(road['id']+'.gpkg'))
+            assert local.execute("SELECT name FROM features WHERE code='test'").fetchall()==expected
+print('PASS: timeline boundaries, project and feature review, retry, restoration and historical packages')
+
+action = dict(entry='geojson/snapshot',at=point)
+call(endpoint+'/timeline',403,action,bearer=full)
+call('/admin/plugins',200,dict(action='enable',key=action['entry']))
+try:
+    assert action['entry'] in timeline()['actions']
+    assert timeline(action)['data']['counts'][road['id']]==1
+    assert timeline(dict(action,at=deleted))['data']['counts'][road['id']]==0
+    call(endpoint+'/timeline',403,action,bearer=partial)
+finally:
+    call('/admin/plugins',200,dict(action='disable',key=action['entry']))
+print('PASS: opt-in timeline plugin uses the selected authorized snapshot')
+
+# Conflicting proposals stay held, even when another editor has the latest revision.
+def submit(name,rev):
+    proposal = dict(edit,id=str(uuid4()),changes=dict(name=name),rev=rev)
+    return json.loads(call('/v2/layers/'+road['id']+'/sync',200,
+                      dict(client='office',edits=[proposal]),bearer=office))
+
+assert submit('stale',1)['held']
+assert submit('another',3)['held']
+pending = timeline()['conflicts']
+assert len(pending)==2
+for item in pending:
+    call(endpoint+'/resolve',200,decide(item,'current'),bearer=integrator)
+pull = dict(client='other',known={},conflict=0)
+state = json.loads(call('/v2/layers/'+road['id']+'/sync',200,pull,bearer=full))
+assert state['features']['test']['v']['name']=='restore'
+assert state['replaceConflicts'] and not state['conflicts']
+print('PASS: subsequent proposals held, committed value preserved and badges cleared')

@@ -8,6 +8,7 @@
       "owner": "survey-export",
       "format": "geojson",
       "triggers": ["manual", "source.changed", "project.saved"]
-    }
+    },
+    { "id":"snapshot", "source":"gis", "owner":"timeline-preview", "format":"json", "triggers":["timeline"] }
   ]
 }

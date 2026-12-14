@@ -154,6 +154,7 @@ def apply_updates(layer, changes):
 class QCloud365:
     def __init__(self, iface):
         self.iface = iface
+        self.timeline = None
         self.cache = Path(QgsApplication.qgisSettingsDirPath()).resolve() / 'qcloud365-demo'
         self.provider = Browser(self.cache)
         self.timer = QTimer()
@@ -260,6 +261,11 @@ class QCloud365:
 
     def initGui(self):
         if self.iface:
+            from .timeline import Timeline
+            from qgis.PyQt.QtCore import Qt
+            self.timeline = Timeline(self,URL)
+            self.iface.addDockWidget(Qt.LeftDockWidgetArea,self.timeline)
+            self.iface.addPluginToMenu("QCloud365",self.timeline.toggleViewAction())
             self.login = QAction('Sign in', self.iface.mainWindow())
             self.login.triggered.connect(self.sign_in)
             self.iface.addPluginToMenu('QCloud365', self.login)
@@ -274,6 +280,9 @@ class QCloud365:
     def unload(self):
         self.provider.credential = None
         if self.iface:
+            self.iface.removePluginMenu("QCloud365",self.timeline.toggleViewAction())
+            self.iface.removeDockWidget(self.timeline)
+            self.timeline.deleteLater()
             self.iface.removePluginMenu('QCloud365', self.login)
             self.login.deleteLater()
             self.iface.removePluginMenu('QCloud365',self.choose)
@@ -362,6 +371,8 @@ class QCloud365:
         ws.open(QUrl('ws'+URL[4:]+'/v2/events'))
 
     def notified(self,event):
+        if self.timeline:
+            self.timeline.refresh()
         kind = event['type']
         if kind in ('ready','settings'):
             self.check_version()
@@ -412,7 +423,10 @@ class QCloud365:
             if token!=self.generation or reply.error() or self.provider.credential!=credential:
                 return
             try:
-                current = json.loads(bytes(reply.readAll()))['projects']
+                payload = json.loads(bytes(reply.readAll()))
+                current = payload['projects']
+                if self.design and self.design.meta['id'] in payload.get('pending',{}):
+                    self.design.reconcile(payload['pending'][self.design.meta['id']])
                 self.update = next((p for p in current if path.parent.name.startswith(p['id']+'-')
                                     and registered.revision(p)!=path.parent.name),None)
                 self.try_update()
@@ -462,6 +476,8 @@ class QCloud365:
             self.report('Project update deferred: '+str(exc))
 
     def disconnect(self):
+        if self.timeline:
+            self.timeline.clear()
         self.design = None
         self.update = None
         self.reconnect.stop()

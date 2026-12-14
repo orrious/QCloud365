@@ -309,7 +309,10 @@ def run(home):
         field(home,[
             ('root.actions && root.actions.count>=4','welcome.clicked()'),
             ('root.shared.length===1','root.openProject(root.shared[0])'),
-            ('root.workers.length===1 && root.status==="Synced"', '''
+            ('root.workers.length===1 && root.status==="Synced"', 'historyPanel.open()'),
+            ('historyPanel.entries.length>0','stamp.text=historyPanel.entries[0].at; historyPanel.preview()'),
+            ('detail.text.startsWith("Read only")', '''
+                historyPanel.close()
                 for (const worker of [primary,root.workers[0]]) {
                     const key = worker.layerSpec.table==="trails" ? "17":"5"
                     const row = worker.snapshot()[key]

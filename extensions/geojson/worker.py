@@ -4,6 +4,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 def export(request):
+    if request.get("trigger")=="timeline" and request["entry"]=="snapshot":
+        data = request["source"]["data"]
+        return dict(at=data["at"],counts={s["id"]:len(s["features"]) for s in data["layers"]})
     if request['api'] != 1 or request['entry'] != 'export' or request['source']['format'] != 'survey-points':
         raise ValueError('Unsupported input')
     features = []

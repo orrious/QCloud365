@@ -339,6 +339,7 @@ Item {
             s.seen[k] = current
             delete s.refresh[remoteKey]
         }
+        if (reply.replaceConflicts) s.issues = []
         for (const issue of reply.conflicts) {
             s.conflict = issue.id
             s.issues.push((layerSpec?"Feature ":"Point ")+issue.uid+" · "+issue.fields.join(", "))

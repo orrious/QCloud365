@@ -7,6 +7,7 @@ import layers.copy
 import layers.projects
 import layers.design
 import layers.events
+import layers.timeline
 import admin
 import integrations
 from transport import Transport
@@ -50,6 +51,7 @@ def install(template, *, reuse=False):
         engine.install(c)
         layers.install(c)
         layers.design.install(c)
+        c.execute((ROOT/"layers/timeline.sql").read_text())
         integrations.install(c, entries)
         layers.events.install(c)
         return bool(entries)
@@ -165,6 +167,8 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self):
         if not self.server.transport.accepts(self.headers):
             return self.send(403, {})
+        if self.command=='GET' and self.path=='/timeline':
+            return self.send(200,(ROOT/'web/timeline.html').read_text())
         plugin = self.path.removeprefix('/plugins/') if self.path.startswith('/plugins/') else ''
         management = self.path == '/' or self.path.startswith('/admin/') or plugin in PLUGINS
         if management and not admin.authorized(self.headers.get('Authorization','')):
@@ -197,8 +201,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     device, actor, editable = access.authenticate(c, self.headers)
                     data = self.client_request(c, device, actor, editable)
+            if isinstance(data,integrations.TimelineAction):
+                data = data.run()
         except layers.projects.Conflict:
-            return self.send(409, dict(error='This project section changed. Review the latest version.'))
+            return self.send(409, dict(error='The change is stale or violates a constraint. Review the latest values.'))
         except engine.ReusedID:
             return self.send(409, dict(error='Change ID already in use'))
         except Paused:
@@ -220,10 +226,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def client_request(self, c, device, actor, editable):
         if self.command=='GET' and self.path=='/v2/projects':
-            return dict(projects=[m for m,_ in layers.projects.available(c,device,editable)])
+            items = [m for m,_ in layers.projects.available(c,device,editable)]
+            return dict(projects=items,pending={m['id']:layers.timeline.pending(c,m,actor) for m in items})
         if self.path.startswith('/v2/projects/'):
             ref,_,action = self.path[len('/v2/projects/'):].rpartition('/')
-            if ref and self.command=='POST' and action in ('sync','publish'):
+            if ref and self.command=='POST' and action in ('sync','publish','timeline','resolve'):
                 size = int(self.headers.get('Content-Length','0'))
                 if not 0<size<=65536:
                     raise ValueError('Invalid project section size')
@@ -231,6 +238,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not c.fetchone()[0]:
                     raise Paused()
                 body = json.loads(self.rfile.read(size))
+                if action in ('timeline','resolve'):
+                    if not isinstance(body,dict):
+                        raise ValueError('Expected an object')
+                    method = layers.timeline.read if action=='timeline' else layers.timeline.decide
+                    return method(c,device,actor,editable,ref,body)
                 if action=='sync':
                     return layers.design.exchange(c,device,actor,editable,ref,body)
                 return dict(base=layers.projects.publish(c,device,actor,editable,ref,body)['base'])

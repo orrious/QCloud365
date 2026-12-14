@@ -98,6 +98,8 @@ class Outbox:
         with self.transaction() as db:
             for uid, row in reply['points'].items():
                 db.execute('INSERT OR REPLACE INTO state VALUES(?,?,0)',(uid,row['rev']))
+            if reply.get('replaceConflicts'):
+                db.execute('DELETE FROM issues')
             for issue in reply['conflicts']:
                 db.execute('INSERT OR IGNORE INTO issues VALUES(?,?)',(issue['id'],json.dumps(issue)))
             return [json.loads(r[0]) for r in db.execute('SELECT issue FROM issues ORDER BY id')]

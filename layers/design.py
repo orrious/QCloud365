@@ -66,26 +66,28 @@ def children(node):
     return result
 
 
-def merge(old,new,live):
+def merge(old,new,live,prefer=False):
     """Merge independently named elements, attributes and text. Never guess list identity."""
     if normalized(old)==normalized(new) or normalized(new)==normalized(live):
         return live
     if normalized(old)==normalized(live):
         return new
     if old is None or new is None or live is None:
+        if prefer:
+            return new
         raise projects.Conflict()
     merged = deepcopy(live)
     for name in set(old.attrib)|set(new.attrib):
         if old.get(name)==new.get(name):
             continue
-        if live.get(name) not in (old.get(name),new.get(name)):
+        if not prefer and live.get(name) not in (old.get(name),new.get(name)):
             raise projects.Conflict()
         if name in new.attrib:
             merged.set(name,new.get(name))
         else:
             merged.attrib.pop(name,None)
     if content(old)!=content(new):
-        if content(live) not in (content(old),content(new)):
+        if not prefer and content(live) not in (content(old),content(new)):
             raise projects.Conflict()
         merged.text = new.text
     if [normalized(n) for n in old]==[normalized(n) for n in new]:
@@ -96,7 +98,7 @@ def merge(old,new,live):
         if order!=list(prior) and order!=list(proposal):
             raise projects.Conflict()
         order = list(proposal)
-    result = {k:merge(prior.get(k),proposal.get(k),current.get(k))
+    result = {k:merge(prior.get(k),proposal.get(k),current.get(k),prefer)
               for k in set(prior)|set(proposal)|set(current)}
     merged[:] = [result[k] for k in order if result[k] is not None]
     return merged
@@ -132,6 +134,11 @@ def exchange(c,device,actor,editable,pid,body):
         held = False
         after = original
         try:
+            c.execute("""SELECT 1 FROM qcloud365.project_history h WHERE project=%s
+                AND layer_id=%s AND section=%s AND held AND NOT EXISTS (
+                    SELECT FROM qcloud365.decision WHERE proposal=h.change_id) LIMIT 1""",(pid,mid,key))
+            if c.fetchone():
+                raise projects.Conflict()
             result = projects.publish(c,device,actor,editable,pid,body,(meta,xml,table,blob))
             base = result['base']
             # Record what every reader sees after the merge, without native database URIs.
@@ -150,5 +157,9 @@ def exchange(c,device,actor,editable,pid,body):
             (change_id,project,layer_id,section,before_xml,after_xml,held)
             VALUES (%s,%s,%s,%s,%s,%s,%s)""",
             (change,pid,mid,key,text(original),text(after),held))
+        if held:
+            c.execute("INSERT INTO qcloud365.timeline(topic,kind,actor,ref) VALUES (%s,'conflict',%s,%s)",
+                      ("review:"+pid,actor,change))
+            c.execute("SELECT pg_notify('qc365',%s)",("review:"+pid,))
         return reply
     raise access.Forbidden()
