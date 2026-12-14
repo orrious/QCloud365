@@ -19,5 +19,5 @@ def exchange(c, spec, payload, actor, editable):
     return Response(reply) if reply.startswith(b'{"features":') else json.loads(reply)
 
 
-def resolve_change(c, spec, edit, rev, patch):
-    access.run(c, _oneqgis.resolve_change, json.dumps(spec), json.dumps(edit), rev, json.dumps(patch))
+def resolve_group(c, spec, rows, actor):
+    access.run(c, _oneqgis.resolve_group, json.dumps(spec), json.dumps(rows), actor)

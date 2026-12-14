@@ -259,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
     def client_request(self, c, device, actor, editable):
         if self.command=='GET' and self.path=='/v2/projects':
             items = [m for m,_ in layers.projects.available(c,device,editable)]
-            return dict(projects=items,pending={m['id']:layers.timeline.pending(c,m,actor) for m in items})
+            return dict(projects=items,pending=layers.timeline.pending(c,items,actor))
         if self.path.startswith('/v2/projects/'):
             ref,_,action = self.path[len('/v2/projects/'):].rpartition('/')
             if ref and self.command=='POST' and action in ('sync','publish','timeline','resolve'):

@@ -1,3 +1,4 @@
+#include "timeline.hpp"
 #include "access.hpp"
 #include "db.hpp"
 #include <pybind11/pybind11.h>
@@ -6,7 +7,7 @@
 namespace py = pybind11;
 namespace qc {
 string exchange(uintptr_t, const string&, const string&, const string&, bool);
-void resolve_change(uintptr_t,const string&,const string&,int,const string&);
+void resolve_group(uintptr_t,const string&,const string&,const string&);
 
 PYBIND11_MODULE(_oneqgis, module) {
     bind_events(module);
@@ -45,6 +46,14 @@ PYBIND11_MODULE(_oneqgis, module) {
         }
         return py::bytes(reply);
     });
-    module.def("resolve_change",&resolve_change,py::call_guard<py::gil_scoped_release>());
+    module.def("pending",&pending,Release());
+    module.def("history",&history,Release());
+    module.def("preview",&preview,Release());
+    module.def("proposals",&proposals,Release());
+    module.def("feature_state",&feature_state,Release());
+    module.def("begin_review",&begin_review,Release());
+    module.def("finish_edit",&finish_edit,Release());
+    module.def("finish_decision",&finish_decision,Release());
+    module.def("resolve_group",&resolve_group,py::call_guard<py::gil_scoped_release>());
 }
 }

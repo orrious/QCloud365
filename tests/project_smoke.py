@@ -104,6 +104,8 @@ call(endpoint+'/timeline',403,{},bearer=partial)
 initial = timeline()
 issue, = initial['conflicts']
 assert issue['id']==conflict['id']
+assert json.loads(call("/v2/projects",200,bearer=integrator))["pending"][meta["id"]]==[conflict["id"]]
+assert not json.loads(call("/v2/projects",200,bearer=office))["pending"][meta["id"]]
 decision = decide(issue,'proposal')
 call(endpoint+'/resolve',403,decision,bearer=full)
 receipt = call(endpoint+'/resolve',200,decision,bearer=office)
@@ -120,6 +122,7 @@ with closing(psycopg2.connect('')) as db,db.cursor() as c:
             INSERT INTO survey_test.parcels(name) VALUES ('second')""")
     point = timeline()['events'][0]['at']
     snap = timeline(dict(at=point))
+    assert all(event["at"] < point for event in timeline(dict(before=point))["events"])
     assert all(s['features'] for s in snap['layers'])
     assert 'sensitive' not in snap['xml']
     with db:
@@ -172,3 +175,34 @@ state = json.loads(call('/v2/layers/'+road['id']+'/sync',200,pull,bearer=full))
 assert state['features']['test']['v']['name']=='restore'
 assert state['replaceConflicts'] and not state['conflicts']
 print('PASS: subsequent proposals held, committed value preserved and badges cleared')
+
+# A grouped proposal preserves command order even when keys lock in reverse.
+with closing(psycopg2.connect('')) as db,db.cursor() as c:
+    with db:
+        c.execute("""INSERT INTO survey_test."Road network"(code,name) VALUES ('aaa','first')""")
+    edits = [dict(edit,id=str(uuid4()),changes=dict(name='grouped')),
+             dict(edit,id=str(uuid4()),uid='aaa',changes=dict(name='second'))]
+    command = dict(client='offline',edits=edits)
+    assert json.loads(call('/v2/layers/'+road['id']+'/sync',200,command,bearer=office))['held']
+    issue, = timeline()['conflicts']
+    assert issue['version']==[3,1]
+    assert [row['base']['name'] for row in issue['rows']]==['old','first']
+    assert [row['current']['name'] for row in issue['rows']]==['restore','first']
+    resolution = decide(issue)
+    with db:
+        c.execute("""UPDATE survey_test."Road network" SET name='concurrent' WHERE code='aaa'""")
+    call(endpoint+'/resolve',409,resolution,bearer=office)
+    issue, = timeline()['conflicts']
+    assert issue['version']==[3,2]
+    resolution = decide(issue)
+    receipt = call(endpoint+'/resolve',200,resolution,bearer=office)
+    assert json.loads(receipt)['resolved']==[e['id'] for e in edits]
+    assert receipt==call(endpoint+'/resolve',200,resolution,bearer=office)
+    call(endpoint+'/resolve',409,resolution,bearer=integrator)
+    call(endpoint+'/resolve',409,dict(resolution,choice='current'),bearer=office)
+    assert not timeline()['conflicts']
+    latest = timeline()["events"][0]["at"]
+    assert len([e for e in timeline()["events"] if e["at"]==latest])>=3
+    c.execute("""SELECT name FROM survey_test."Road network" ORDER BY code""")
+    assert c.fetchall()==[('second',),('grouped',)]
+print('PASS: grouped review preserves order, rejects stale versions and replays once')

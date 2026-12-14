@@ -5,21 +5,18 @@ from uuid import UUID
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile, ZIP_DEFLATED
 
+import json
 import psycopg2
-from psycopg2 import sql
+import _oneqgis
 import access
-import engine
 import integrations
-from . import catalog, copy, design, projects, sync, table
+from . import catalog, copy, design, projects, sync
 
 
-def pending(c, meta, actor):
-    c.execute("""SELECT h.change_id FROM oneqgis.project_history h
-        JOIN oneqgis.receipt r USING(change_id)
-        WHERE h.project=%s AND h.held AND r.actor=%s
-        AND NOT EXISTS(SELECT FROM oneqgis.decision WHERE proposal=h.change_id)""",
-        (meta['id'],actor))
-    return [i for i, in c.fetchall()]
+def pending(c, items, actor):
+    ids = [m["id"] for m in items]
+    held = json.loads(access.run(c,_oneqgis.pending,ids,actor)) if ids else {}
+    return {pid:held.get(pid,[]) for pid in ids}
 
 
 def timestamp(value):
@@ -31,16 +28,8 @@ def timestamp(value):
     return dt.astimezone(timezone.utc)
 
 
-def history(c, topics, before):
-    c.execute("""SELECT stamp,kind,actor,topic,ref FROM oneqgis.timeline
-        JOIN oneqgis.boundary USING(xid)
-        WHERE topic=ANY(%s) AND stamp<%s AND stamp>=(
-            SELECT min(stamp) FROM oneqgis.timeline JOIN oneqgis.boundary USING(xid)
-            WHERE topic=%s AND kind='project')
-        ORDER BY stamp DESC FETCH FIRST 200 ROWS WITH TIES""",
-        (topics,before,topics[0]))
-    rows = c.fetchall()
-    return [dict(at=t.astimezone(timezone.utc).isoformat(),kind=k,actor=a,topic=p,ref=r) for t,k,a,p,r in rows]
+def history(c,topics,before):
+    return json.loads(access.run(c,_oneqgis.history,topics,before.isoformat()))
 
 
 def snapshot(c,device,topic,at,download):
@@ -60,80 +49,32 @@ def snapshot(c,device,topic,at,download):
                 z.writestr(spec['id']+'.gpkg',copy.generate(c,copy.describe(spec,False),native=True,at=at))
         return buf.getvalue()
     for spec in specs:
-        c.execute("""SELECT uid,value FROM (SELECT DISTINCT ON(uid) uid,value
-            FROM oneqgis.feature_history h LEFT JOIN oneqgis.boundary b ON b.xid=h.transaction_id
-            WHERE layer=%s AND (b.xid IS NULL OR stamp<=%s) ORDER BY uid,rev DESC) current_rows
-            WHERE value IS NOT NULL LIMIT 10001""",(spec['id'],at))
-        spec['features'] = dict(c.fetchall())
-        if len(spec['features'])>10000:
-            raise ValueError('Preview exceeds 10,000 features per layer. Download the snapshot.')
+        spec['features'] = json.loads(access.run(c,_oneqgis.preview,spec['id'],at.isoformat()))
     return dict(at=at.astimezone(timezone.utc).isoformat(),layers=specs,xml=xml.decode())
 
 
-def feature_state(c, spec, edits, lock=False):
-    if lock:
-        for key in sorted(e['uid'] for e in edits if e['kind']!='insert' or not spec['automatic']):
-            c.execute(sql.SQL('SELECT 1 FROM {} WHERE {}=%s FOR UPDATE').format(
-                table(spec),sql.Identifier(spec['key'])),(key,))
-    result = []
-    for edit in edits:
-        c.execute("""SELECT rev,value,(SELECT value FROM oneqgis.feature_history b
-            WHERE b.layer=h.layer AND b.uid=h.uid AND b.rev=%s)
-            FROM oneqgis.feature_history h WHERE layer=%s AND uid=%s ORDER BY rev DESC LIMIT 1""",
-            (edit['rev'],spec['id'],edit['uid']))
-        rev,current,base = c.fetchone() or (0,None,None)
-        result.append(dict(rev=rev,current=current,base=base,proposal=edit))
-    return result
-
-
 def reviews(c,meta,xml,actor,editable,only=None):
-    pid = meta['id']
     specs = {s['id']:s for s in meta['layers']}
-    c.execute("""SELECT r.change_id,r.actor,r.request,r.recorded_at
-        FROM oneqgis.receipt r JOIN oneqgis.project_history h USING(change_id)
-        WHERE h.project=%s AND h.held AND NOT EXISTS(
-            SELECT FROM oneqgis.decision WHERE proposal=r.change_id)""",(pid,))
-    root = ET.fromstring(xml)
-    for uid,author,req,at in c.fetchall():
-        if only and uid!=only:
-            continue
-        edit = req['edit']
-        mid,key = edit['layer'],edit['section']
-        if mid not in meta['bases']:
-            continue
-        current = design.text(design.lookup(root,mid).find(key))
-        yield dict(id=uid,actor=author,at=at.astimezone(timezone.utc).isoformat(),section=key,proposal=edit,
-                   version=meta['bases'][mid][key],current=current,
-                   editable=editable and actor in projects.configured('ONEQGIS_PROJECT_EDITORS'))
-    c.execute("""SELECT r.change_id,r.actor,r.request,r.recorded_at FROM oneqgis.feature_conflict f
-        JOIN oneqgis.receipt r ON r.change_id=(f.proposal->>'id')::uuid
-        WHERE f.layer=ANY(%s::uuid[]) AND r.request->'edits'->0->>'id'=r.change_id::text
-        AND NOT EXISTS(SELECT FROM oneqgis.decision WHERE proposal=r.change_id)""",(list(specs),))
-    for uid,author,req,at in c.fetchall():
-        if only and uid!=only:
-            continue
-        spec = specs[req['layer']]
-        rows = feature_state(c,spec,req['edits'],bool(only))
-        yield dict(id=uid,actor=author,at=at.astimezone(timezone.utc).isoformat(),layer=spec['id'],name=spec['table'],
-                   version=[r['rev'] for r in rows],rows=rows,editable=editable)
-
-
-def apply_features(c,spec,rows):
-    for row in rows:
-        edit = dict(row['proposal'])
-        patch = edit['changes']
-        target = spec
-        if edit['kind']=='update' and row['current'] is None:
-            # Restore a deleted feature under its original primary key.
-            writable = {col['name'] for col in spec['columns'] if col['writable']}
-            patch = {**{k:v for k,v in row['base'].items() if k in writable},**patch}
-            target = dict(spec,automatic=False)
-            edit['kind'] = 'insert'
-        elif edit['kind']=='delete' and row['current'] is None:
-            continue
-        elif edit['kind']=='insert' and row['current'] is not None and not spec['automatic']:
-            edit['kind'] = 'update'
-        sync.resolve_change(c,target,edit,row["rev"],patch)
+    proposals = access.run(c,_oneqgis.proposals,meta['id'],list(specs),only or '')
+    root = None
+    for issue in json.loads(proposals):
+        req = issue.pop('request')
+        if 'edit' in req:
+            edit = req['edit']
+            mid,key = edit['layer'],edit['section']
+            if mid not in meta['bases']:
+                continue
+            if root is None:
+                root = ET.fromstring(xml)
+            current = design.text(design.lookup(root,mid).find(key))
+            yield dict(issue,section=key,proposal=edit,version=meta['bases'][mid][key],current=current,
+                       editable=editable and actor in projects.configured('ONEQGIS_PROJECT_EDITORS'))
+        else:
+            spec = specs[req['layer']]
+            rows = json.loads(access.run(c,_oneqgis.feature_state,json.dumps(spec),
+                                         json.dumps(req['edits']),bool(only)))
+            yield dict(issue,layer=spec['id'],name=spec['table'],version=[r['rev'] for r in rows],
+                       rows=rows,editable=editable)
 
 
 def decide(c,device,actor,editable,pid,body):
@@ -144,16 +85,14 @@ def decide(c,device,actor,editable,pid,body):
     for k in ('id','proposal'):
         if not isinstance(body[k],str) or str(UUID(body[k]))!=body[k]:
             raise ValueError('Invalid UUID')
-    uid = body['id']
     locked = next(projects.available(c,device,editable,editing=pid),None)
     if not locked:
         raise access.Forbidden()
-    request = dict(project=pid,resolution=body)
-    prior = engine.replay(c,[uid],actor,request)
+    request = json.dumps(dict(project=pid,resolution=body))
+    prior,_ = design.begin_review(c,actor,request)
     if prior:
         return prior
     meta,xml = locked[:2]
-    c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,367))',(body['proposal'],))
     issue = next(reviews(c,meta,xml,actor,editable,body['proposal']),None)
     if not issue or issue['version']!=body['version']:
         raise projects.Conflict()
@@ -167,22 +106,14 @@ def decide(c,device,actor,editable,pid,body):
     if body['choice']=='proposal':
         if 'rows' in issue:
             spec = next(s for s in meta['layers'] if s['id']==issue['layer'])
-            c.execute("SELECT set_config('oneqgis.client',%s,true)",(actor,))
             try:
-                apply_features(c,spec,issue['rows'])
+                sync.resolve_group(c,spec,issue["rows"],actor)
             except (psycopg2.IntegrityError,psycopg2.DataError):
                 raise projects.Conflict()
         else:
             edit = issue['proposal']
             projects.publish(c,device,actor,editable,pid,edit,locked,prefer=True)
-    c.execute("SELECT nextval('oneqgis.change_number')")
-    result = dict(ack={uid:str(c.fetchone()[0])},resolved=ids)
-    engine.record(c,[uid],actor,request,result)
-    c.executemany('INSERT INTO oneqgis.decision VALUES (%s,%s,%s)',[(i,uid,body['choice']) for i in ids])
-    c.execute("""INSERT INTO oneqgis.timeline(topic,kind,actor,ref)
-        VALUES (%s,%s,%s,%s)""",(topic,'resolved-'+body['choice'],actor,issue['id']))
-    c.execute("SELECT pg_notify('oneqgis',%s)",(topic,))
-    return result
+    return json.loads(access.run(c,_oneqgis.finish_decision,actor,request,topic,ids))
 
 
 def read(c,device,actor,editable,pid,body):

@@ -28,6 +28,19 @@ Timeline proposal acceptance uses the same mutation implementation. Pulls
 stream JSONB values into an encoded JSON response without building Python
 feature objects.
 
+## Timeline and review
+
+C++ reads project history, previews and pending proposals using the authorized
+project and layer IDs. A grouped proposal reads current and base revisions in
+one query in proposal order. Resolution locks source keys in sorted order and
+uses the same mutation code as layer sync. The host checks permissions and
+versions, merges project XML and builds historical packages.
+
+Feature commands, project edits and decisions share UUID locks and receipt
+checks. A retry by the same actor with the same request returns the original
+acknowledgment before checking the current version. The decision, timeline
+event and notification commit with the mutations.
+
 ## Administration
 
 C++ reads the project settings, counters, latest revisions and recent conflicts

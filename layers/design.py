@@ -1,8 +1,10 @@
 """Client-independent incremental exchange for shared project properties."""
 from copy import deepcopy
+import json
 import uuid
 from xml.etree import ElementTree as ET
 
+import _oneqgis
 import access
 import engine
 from . import projects
@@ -104,6 +106,14 @@ def merge(old,new,live,prefer=False):
     return merged
 
 
+def begin_review(c,actor,request):
+    try:
+        prior,blocked = access.run(c,_oneqgis.begin_review,actor,request)
+    except _oneqgis.Reused:
+        raise engine.ReusedID() from None
+    return json.loads(prior) if prior else None,blocked
+
+
 def exchange(c,device,actor,editable,pid,body):
     if not isinstance(body,dict):
         raise ValueError('Invalid project exchange')
@@ -123,9 +133,9 @@ def exchange(c,device,actor,editable,pid,body):
     mid,key = body['layer'],body['section']
     if key not in (projects.LAYER_SECTIONS if mid else projects.PROJECT_SECTIONS):
         raise ValueError('Unknown project property')
-    request = dict(project=pid,edit=body)
+    request = json.dumps(dict(project=pid,edit=body))
     for meta,xml,table,blob in projects.available(c,device,editable,editing=pid):
-        prior = engine.replay(c,[change],actor,request)
+        prior,blocked = begin_review(c,actor,request)
         if prior:
             return prior
         if mid not in meta['bases']:
@@ -134,10 +144,7 @@ def exchange(c,device,actor,editable,pid,body):
         held = False
         after = original
         try:
-            c.execute("""SELECT 1 FROM oneqgis.project_history h WHERE project=%s
-                AND layer_id=%s AND section=%s AND held AND NOT EXISTS (
-                    SELECT FROM oneqgis.decision WHERE proposal=h.change_id) LIMIT 1""",(pid,mid,key))
-            if c.fetchone():
+            if blocked:
                 raise projects.Conflict()
             result = projects.publish(c,device,actor,editable,pid,body,(meta,xml,table,blob))
             base = result['base']
@@ -149,17 +156,7 @@ def exchange(c,device,actor,editable,pid,body):
         except projects.Conflict:
             held = True
             base = meta['bases'][mid][key]
-        c.execute("SELECT nextval('oneqgis.change_number')")
-        reply = dict(ack={change:str(c.fetchone()[0])},base=base,held=held,
-                     merged=not held and body['base']!=meta['bases'][mid][key])
-        engine.record(c,[change],actor,request,reply)
-        c.execute("""INSERT INTO oneqgis.project_history
-            (change_id,project,layer_id,section,before_xml,after_xml,held)
-            VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-            (change,pid,mid,key,text(original),text(after),held))
-        if held:
-            c.execute("INSERT INTO oneqgis.timeline(topic,kind,actor,ref) VALUES (%s,'conflict',%s,%s)",
-                      ("review:"+pid,actor,change))
-            c.execute("SELECT pg_notify('oneqgis',%s)",("review:"+pid,))
-        return reply
+        merged = not held and body['base']!=meta['bases'][mid][key]
+        return json.loads(access.run(c,_oneqgis.finish_edit,actor,request,base,
+                                     held,merged,text(original),text(after)))
     raise access.Forbidden()

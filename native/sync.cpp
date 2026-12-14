@@ -1,3 +1,4 @@
+#include "receipt.hpp"
 #include "db.hpp"
 #include <algorithm>
 #include <map>
@@ -186,19 +187,8 @@ struct Layer {
             require(ids.insert(edits[i].at("id")).second, "Duplicate change ID");
             require(keys.emplace(edits[i].at("uid").get<string>(),i).second, "Duplicate feature key");
         }
-        // Always lock IDs and source rows in deterministic order across clients.
-        for (const auto& uuid : ids)
-            db("SELECT pg_advisory_xact_lock(hashtextextended($1,365))",{uuid});
         const string payload = request.dump();
-        auto prior = db(R"(SELECT actor,request=$1::jsonb,result FROM oneqgis.receipt
-            WHERE change_id IN (SELECT (e->>'id')::uuid FROM jsonb_array_elements($1::jsonb->'edits') e))",
-            {payload});
-        if (prior.size()) {
-            if (prior.size()!=int(ids.size())) throw Reused("Partial replay");
-            for (int i=0; i<prior.size(); ++i)
-                if (prior.at(i)!=actor || prior.at(i,1)!="t") throw Reused("Change ID already in use");
-            return prior.at(0,2);
-        }
+        if (auto prior = replay(db,ids,actor,payload)) return *prior;
 
         db("SELECT set_config('oneqgis.client',$1,true)", {actor});
         for (auto& [uid,index] : keys)
@@ -262,8 +252,7 @@ struct Layer {
         }
         const string reply = result.dump();
         for (size_t i=0; i<edits.size(); ++i)
-            db("INSERT INTO oneqgis.receipt(change_id,ephemeral_id,actor,request,result) VALUES ($1,$2,$3,$4,$5)",
-               {edits[i].at("id"),changes[i].number,actor,payload,reply});
+            record(db,edits[i].at("id"),changes[i].number,actor,payload,reply);
         return reply;
     }
 };
@@ -283,7 +272,33 @@ string exchange(uintptr_t conn, const string& metadata, const string& payload,
     return layer.push(std::move(body),actor);
 }
 
-void resolve_change(uintptr_t conn,const string& metadata,const string& edit,int rev,const string& patch) {
-    Layer(conn,metadata).mutate(parse(edit),{rev,parse(patch),{}});
+void resolve_group(uintptr_t conn,const string& metadata,const string& payload,const string& actor) {
+    Layer layer(conn,metadata);
+    layer.db("SELECT set_config('oneqgis.client',$1,true)",{actor});
+    for (const auto& row : parse(payload)) {
+        auto edit = row.at("proposal");
+        layer.validate(edit);
+        Stage staged{row.at("rev").get<int>(),edit.at("changes"),{}};
+        if (row.at("current").is_null()) {
+            if (edit.at("kind")=="delete") continue;
+            if (edit.at("kind")=="update") {
+                // Restore only writable fields and preserve the original key,
+                // even if the next edit in the group uses an identity default.
+                const auto& base = row.at("base");
+                require(base.is_object(),"Missing restoration base");
+                for (const auto& name : layer.writable)
+                    if (base.contains(name) && !staged.patch.contains(name))
+                        staged.patch[name] = base.at(name);
+                auto restore = layer;
+                restore.automatic = false;
+                edit["kind"] = "insert";
+                restore.mutate(edit,staged);
+                continue;
+            }
+        } else if (edit.at("kind")=="insert" && !layer.automatic) {
+            edit["kind"] = "update";
+        }
+        layer.mutate(edit,staged);
+    }
 }
 }
