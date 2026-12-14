@@ -2,6 +2,7 @@
 import io
 import uuid
 from . import registered
+from .design import Design
 import json
 from .outbox import Outbox
 from pathlib import Path
@@ -160,9 +161,10 @@ class QCloud365:
         self.spec = None
         self.sessions = []
         self.member = None
+        self.design = None
         self.synced = False
         self.version_check = QTimer()
-        self.version_check.setInterval(30000)
+        self.version_check.setInterval(5000)
         self.version_check.timeout.connect(self.check_version)
         self.checking = False
         self.update = None
@@ -198,25 +200,50 @@ class QCloud365:
         except Exception as exc:
             self.report(str(exc))
 
-    def publish(self):
+    def sync_design(self):
+        design = self.design
+        project = QgsProject.instance()
+        if not design or Path(project.fileName())!=design.path:
+            return
         try:
-            project = QgsProject.instance()
-            _,choices = registered.design_sections(self.cache,project)
-            labels = [x[0] for x in choices]
-            name,ok = QInputDialog.getItem(self.iface.mainWindow(),'QCloud365',
-                    'Publish one saved section to PostgreSQL',labels,0,False)
-            if ok:
-                registered.publish(self.cache,project,self.provider.credential,fetch,labels.index(name))
-                self.report('Published. Refresh Browser to see the latest project.')
+            design.capture(project)
+            if design.sending or not self.provider.credential:
+                return
+            body = design.next()
+            if not body:
+                return
+            req = QNetworkRequest(QUrl(URL+design.route))
+            req.setAttribute(QNetworkRequest.RedirectPolicyAttribute,QNetworkRequest.ManualRedirectPolicy)
+            req.setRawHeader(b'Authorization',('Bearer '+self.provider.credential).encode())
+            req.setRawHeader(b'Content-Type',b'application/json')
+            req.setTransferTimeout(5000)
+            reply = QgsNetworkAccessManager.instance().post(req,json.dumps(body).encode())
+            design.sending = True
         except Exception as exc:
-            self.report('This section changed on the server. Review the latest project.'
-                        if getattr(exc,'code',None)==409 else str(exc))
+            self.report('Project changes pending: '+str(exc))
+            return
+
+        def finished():
+            design.sending = False
+            reply.deleteLater()
+            if reply.error():
+                if self.design is design:
+                    self.report('Project edit queued. Check connectivity and design permissions.')
+                return
+            try:
+                result = json.loads(bytes(reply.readAll()))
+                design.acknowledge(body,result)
+                if self.design is design:
+                    if result['held']:
+                        self.report('Project conflict in '+body['section']+'. Local edit retained.')
+                    elif not design.blocked():
+                        self.check_version()
+            except Exception as exc:
+                self.report(str(exc))
+        reply.finished.connect(finished)
 
     def initGui(self):
         if self.iface:
-            self.publish_action = QAction('Publish project section…',self.iface.mainWindow())
-            self.publish_action.triggered.connect(self.publish)
-            self.iface.addPluginToMenu('QCloud365',self.publish_action)
             self.login = QAction('Sign in', self.iface.mainWindow())
             self.login.triggered.connect(self.sign_in)
             self.iface.addPluginToMenu('QCloud365', self.login)
@@ -233,8 +260,6 @@ class QCloud365:
         if self.iface:
             self.iface.removePluginMenu('QCloud365', self.login)
             self.login.deleteLater()
-            self.iface.removePluginMenu('QCloud365',self.publish_action)
-            self.publish_action.deleteLater()
             self.iface.removePluginMenu('QCloud365',self.choose)
             self.choose.deleteLater()
         self.timer.stop()
@@ -319,7 +344,10 @@ class QCloud365:
             if (not layer or child.reply is not None or not child.synced
                     or child.scan(layer)!=child.seen or 'edits' in child.outbox.request()):
                 return False
-        return registered.pristine(path)
+        if not self.design or self.design.blocked():
+            return False
+        return (registered.pristine(path) and
+                self.design.snapshot(project)==self.design.observed)
 
     def try_update(self):
         if not self.update or not self.provider.credential or not self.sessions:
@@ -348,6 +376,7 @@ class QCloud365:
             self.report('Project update deferred: '+str(exc))
 
     def disconnect(self):
+        self.design = None
         self.update = None
         self.version_check.stop()
         for child in self.sessions:
@@ -378,6 +407,7 @@ class QCloud365:
                     child.member = project.fileName()
                     self.sessions.append(child)
                     child.bind(item)
+                self.design = Design(project)
                 self.version_check.start()
                 self.check_version()
                 return
@@ -437,6 +467,7 @@ class QCloud365:
 
     def tick(self):
         if self.sessions:
+            self.sync_design()
             self.try_update()
             for child in self.sessions:
                 child.tick()

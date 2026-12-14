@@ -167,8 +167,7 @@ def get(c, device, editable, wanted, ticket=False):
         return out.getvalue()
     raise access.Forbidden()
 
-# The editor selects a single native XML section. Compare only that section,
-# so an unrelated change made by another author survives the update.
+# Only shared design sections are writable. Personal view state stays on the client.
 LAYER_SECTIONS = ('renderer-v2','labeling','fieldConfiguration','aliases','defaults',
                   'attributeEditorForm','editorlayout','constraints','constraintExpressions')
 PROJECT_SECTIONS = ('relations','projectCrs','projectColors','Variables','properties')
@@ -196,6 +195,16 @@ def publish(c,device,actor,editable,pid,body):
     mid,key = body['layer'],body['section']
     if key not in (LAYER_SECTIONS if mid else PROJECT_SECTIONS):
         raise ValueError('Unsupported project section')
+    from . import design
+    if 'before' in body:
+        if '<!' in body['before'] or '\x00' in body['before']:
+            raise ValueError('Unsupported XML')
+        try:
+            previous = ET.fromstring(body['before']) if body['before'] else None
+        except ET.ParseError:
+            raise ValueError('Invalid prior XML') from None
+        if previous is not None and previous.tag!=key:
+            raise ValueError('Invalid prior section')
     try:
         if '<!' in body['xml'] or '\x00' in body['xml']:
             raise ValueError('Unsupported XML')
@@ -231,10 +240,20 @@ def publish(c,device,actor,editable,pid,body):
                     raise ValueError('Unknown relationship layer')
                 if rel.get('layerId') in sources:
                     rel.attrib.update(dataSource=sources[rel.get('layerId')],providerKey='postgres')
+        if digest(current)!=body['base'] and digest(current)!=digest(replacement):
+            if 'before' not in body:
+                raise Conflict()
+            if previous is not None and key=='properties':
+                for n in list(previous):
+                    if n.tag in ('Macros','Paths'):
+                        previous.remove(n)
+                if current is not None:
+                    for n in current:
+                        if n.tag in ('Macros','Paths'):
+                            previous.append(n)
+            replacement = design.merge(previous,replacement,current)
         if digest(current)==digest(replacement):
-            return dict(base=digest(current))
-        if digest(current)!=body['base']:
-            raise Conflict()
+            return dict(base=digest(current),xml=design.text(current))
         if current is not None:
             target.remove(current)
         target.append(replacement)
@@ -250,5 +269,5 @@ def publish(c,device,actor,editable,pid,body):
         c.execute(sql.SQL("""UPDATE {} SET content=%s,
             metadata=metadata || jsonb_build_object('last_modified_time',now(),'last_modified_user',%s::text)
             WHERE name=%s""").format(table),(out.getvalue(),actor,meta['name']))
-        return dict(base=digest(replacement))
+        return dict(base=digest(replacement),xml=design.text(replacement))
     raise access.Forbidden()

@@ -4,7 +4,6 @@ from pathlib import Path
 import sys
 import time
 import json
-from urllib.error import HTTPError
 
 sys.path.insert(0,os.environ['TEST_PLUGIN'])
 from qgis.core import (QgsApplication,QgsProject,QgsDataSourceUri,QgsVectorLayer,
@@ -66,24 +65,39 @@ def verify(p):
     else:
         raise TimeoutError('Project edits did not synchronize')
     trails = p.mapLayersByName('trails')[0]
+    plugin.provider.credential = None
     trails.renderer().symbol().setColor(QColor('#da3045'))
-    assert p.write(),p.error()
-    _,choices = registered.design_sections(plugin.cache,p)
-    index = next(i for i,(_,b) in enumerate(choices) if b['layer']==trails.id() and b['section']=='renderer-v2')
-    registered.publish(plugin.cache,p,plugin.provider.credential,fetch,index)
-    route = '/v2/projects/'+meta['id']+'/publish'
-    stale = dict(choices[index][1],xml='<renderer-v2 type="wrong"/>')
-    try:
-        fetch(route,plugin.provider.credential,stale)
-    except HTTPError as exc:
-        assert exc.code==409
-    else:
-        raise AssertionError('A stale style overwrote a newer style')
     p.writeEntry('Survey','/season','winter')
-    assert p.write()
-    _,choices = registered.design_sections(plugin.cache,p)
-    index = next(i for i,(_,b) in enumerate(choices) if b['section']=='properties')
-    registered.publish(plugin.cache,p,plugin.provider.credential,fetch,index)
+    for _ in range(180):
+        app.processEvents()
+        if plugin.design.blocked():
+            break
+        time.sleep(.02)
+    first = plugin.design.next()
+    assert first,plugin.message
+    plugin.unload()
+    p.clear()
+    plugin = QCloud365(None)
+    plugin.initGui()
+    assert p.read(str(path))
+    assert plugin.design.next()==first
+    queue = plugin.design
+    plugin.provider.credential = os.environ['OFFICE_TOKEN']
+    for _ in range(600):
+        app.processEvents()
+        if not queue.blocked():
+            break
+        time.sleep(.02)
+    assert not queue.blocked(),(plugin.message,queue.next())
+    with queue.transaction() as db:
+        receipts = dict(db.execute('SELECT local_id,server_id FROM changes'))
+        assert len(receipts)>=2 and all(n.isdigit() for n in receipts.values())
+    route = '/v2/projects/'+meta['id']+'/sync'
+    retry = json.loads(fetch(route,plugin.provider.credential,first))
+    assert receipts[first['id']]==retry['ack'][first['id']]
+    delta = json.loads(fetch(route,os.environ['FIELD_TOKEN'],dict(known=meta['bases'])))
+    assert {'renderer-v2','properties'} <= {c['section'] for c in delta['changes']},delta
+    print('PASS: automatic style and setting capture, offline restart, stable project receipts, incremental read')
     updated, = json.loads(fetch('/v2/projects',plugin.provider.credential))['projects']
     assert updated['version']!=meta['version']
     fresh = registered.project_checkout(plugin.cache,updated,plugin.provider.credential,fetch)

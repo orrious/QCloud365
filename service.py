@@ -5,6 +5,7 @@ import journal
 import layers.sync
 import layers.copy
 import layers.projects
+import layers.design
 import admin
 import integrations
 from transport import Transport
@@ -47,6 +48,7 @@ def install(template, *, reuse=False):
         access.install(c)
         engine.install(c)
         layers.install(c)
+        layers.design.install(c)
         integrations.install(c, entries)
         return bool(entries)
 
@@ -217,14 +219,17 @@ class Handler(BaseHTTPRequestHandler):
             return dict(projects=[m for m,_ in layers.projects.available(c,device,editable)])
         if self.path.startswith('/v2/projects/'):
             ref,_,action = self.path[len('/v2/projects/'):].rpartition('/')
-            if ref and self.command=='POST' and action=='publish':
+            if ref and self.command=='POST' and action in ('sync','publish'):
                 size = int(self.headers.get('Content-Length','0'))
                 if not 0<size<=65536:
                     raise ValueError('Invalid project section size')
                 c.execute('SELECT enabled FROM qcloud365.project FOR SHARE')
                 if not c.fetchone()[0]:
                     raise Paused()
-                return layers.projects.publish(c,device,actor,editable,ref,json.loads(self.rfile.read(size)))
+                body = json.loads(self.rfile.read(size))
+                if action=='sync':
+                    return layers.design.exchange(c,device,actor,editable,ref,body)
+                return dict(base=layers.projects.publish(c,device,actor,editable,ref,body)['base'])
             if ref and (self.command,action) in [('GET','copy'),('POST','tickets')]:
                 return layers.projects.get(c,device,editable,ref,action=='tickets')
         if self.command == 'GET' and self.path == '/v2/layers':
