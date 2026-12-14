@@ -4,6 +4,10 @@
 
 [Sync v2 and upgrade instructions](SYNC.md) · [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
 
+## Native server components
+
+The [C++20 sync engine and WebSocket event loop](native/README.md) build inside the app image. Rebuild with `docker compose up -d --build` after changing native code. The HTTP host, project services, administration and plugin orchestration still run in Python.
+
 ## Live synchronization
 
 [WebSocket notifications and upgrade instructions](layers/NOTIFICATIONS.md) cover PostgreSQL triggers, Nginx and integration clients. The server tracks each connection’s active workspace. Clients receive notifications for the open project and its layers and catch up after reconnecting. Existing deployments need the updated proxy include for WebSocket upgrades.

@@ -5,8 +5,7 @@ import json
 import logging
 import queue
 import os
-import random
-import socket
+import _qc365
 from email.message import Message
 from wsproto import WSConnection, ConnectionType
 from wsproto.events import Request, AcceptConnection, TextMessage, Ping, Pong, CloseConnection
@@ -178,11 +177,7 @@ def dashboard(handler):
 class Subscription:
     """A single active workspace on one authenticated connection."""
     def __init__(self):
-        self.reader,self.writer = socket.socketpair()
-        self.writer.setblocking(False)
-        self.pending = set()
-        self.delayed = set()
-        self.flush_at = None
+        self.stream = _qc365.Stream()
         self.topics = set()
         self.project = None
         self.name = None
@@ -193,8 +188,7 @@ class Subscription:
             _streams.discard(self)
         if registered:
             broadcast('admin')
-        self.reader.close()
-        self.writer.close()
+        self.stream.close()
 
     def authorize(self,request):
         if not isinstance(request,dict) or not isinstance(request.get('token'),str):
@@ -235,85 +229,73 @@ class Subscription:
             return
         raise access.Forbidden()
 
-    def push(self,topic):
-        # Called under _lock. Duplicate pending topics collapse into a single hint.
+    @property
+    def flush_at(self):
+        return self.stream.flush_at
+
+    def push(self, topic):
         if topic in self.topics:
-            if topic.startswith("layer:"):
-                # Wake once per window. Subsequent hints cannot delay the flush.
-                self.delayed.add(topic)
-                if self.flush_at is not None:
-                    return
-                self.flush_at = time.monotonic() + random.uniform(0.75, 1.25)
-            if not self.pending:
-                self.writer.send(b'x')
-            self.pending.add("batch" if topic.startswith("layer:") else topic)
+            self.stream.push(topic)
 
     def take(self):
-        self.reader.recv(1)
-        with _lock:
-            topics,self.pending = self.pending,set()
-        return topics
+        return self.stream.take()
 
-    def due(self,now):
-        with _lock:
-            if self.flush_at is None or now < self.flush_at:
-                return ()
-            self.flush_at = None
-            ready = self.delayed & self.topics
-            self.delayed.clear()
-            return sorted(ready)
+    def due(self, now):
+        return self.stream.due(now, self.topics)
 
-    def run(self,handler,ws):
-        sock = handler.connection
-        deadline = time.monotonic()+8
-        ping = None
-        def send(kind,**fields):
-            handler.wfile.write(ws.send(TextMessage(data=json.dumps(dict(type=kind,**fields)))))
-        send('ready')
-        while _listening.is_set() and datetime.now(timezone.utc)<self.expires:
-            remaining = deadline-time.monotonic()
-            if remaining<=0:
-                if ping:
-                    return
-                ping = os.urandom(8)
-                handler.wfile.write(ws.send(Ping(payload=ping)))
-                deadline = time.monotonic()+8
-                continue
-            flush_at = self.flush_at
-            if flush_at is not None:
-                remaining = min(remaining,max(0,flush_at-time.monotonic()))
-            ready,_,_ = select.select([sock,self.reader],[],[],remaining)
-            if sock in ready:
-                data = handler.rfile.read1(4096)
-                if not data:
-                    return
-                ws.receive_data(data)
-                for event in ws.events():
-                    if isinstance(event,Pong) and event.payload==ping:
-                        ping = None
-                    elif isinstance(event,(Ping,CloseConnection)):
-                        handler.wfile.write(ws.send(event.response()))
-                        if isinstance(event,CloseConnection):
-                            return
-                    else:
-                        return
-            if self.reader in ready:
-                topics = self.take()
-                if 'disconnect' in topics or self.revoked in topics:
-                    return
-                if self.project and ('catalog' in topics or self.project_topic in topics):
-                    previous = self.version
-                    with pool.requests.borrow() as db,db,db.cursor() as c:
-                        self.refresh(c)
-                    if previous!=self.version:
-                        send('projects',project=self.project)
-                for topic in topics & self.topics:
-                    if topic.startswith('review:'):
-                        send('projects',project=self.project)
-                    elif topic in ("demo","settings"):
-                        send(topic)
-            for topic in self.due(time.monotonic()):
-                send("layer",layer=topic[6:])
+    listening = staticmethod(_listening.is_set)
+
+    def send_hint(self, kind, layer=None):
+        message = dict(type=kind)
+        if layer is not None:
+            message['layer'] = layer
+        if kind == 'projects':
+            message['project'] = self.project
+        self.handler.wfile.write(self.ws.send(TextMessage(data=json.dumps(message))))
+
+    def heartbeat(self):
+        if self.ping:
+            return False
+        self.ping = os.urandom(8)
+        self.handler.wfile.write(self.ws.send(Ping(payload=self.ping)))
+        return True
+
+    def receive(self):
+        data = self.handler.rfile.read1(4096)
+        if not data:
+            return False
+        self.ws.receive_data(data)
+        for event in self.ws.events():
+            if isinstance(event,Pong) and event.payload==self.ping:
+                self.ping = None
+            elif isinstance(event,(Ping,CloseConnection)):
+                self.handler.wfile.write(self.ws.send(event.response()))
+                if isinstance(event,CloseConnection):
+                    return False
+            else:
+                return False
+        return True
+
+    def dispatch(self, topics):
+        if 'disconnect' in topics or self.revoked in topics:
+            return False
+        if self.project and ('catalog' in topics or self.project_topic in topics):
+            previous = self.version
+            with pool.requests.borrow() as db,db,db.cursor() as c:
+                self.refresh(c)
+            if previous!=self.version:
+                self.send_hint('projects')
+        for topic in topics & self.topics:
+            if topic.startswith('review:'):
+                self.send_hint('projects')
+            elif topic in ('demo','settings'):
+                self.send_hint(topic)
+        return True
+
+    def run(self, handler, ws):
+        self.handler, self.ws, self.ping = handler, ws, None
+        lifetime = (self.expires - datetime.now(timezone.utc)).total_seconds()
+        self.stream.run(handler.connection.fileno(), lifetime, self)
 
 
 def websocket(handler):

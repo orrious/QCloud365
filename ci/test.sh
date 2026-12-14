@@ -22,6 +22,7 @@ chmod +x /tmp/QField.AppImage
 export QFIELD="$work/squashfs-root/AppRun"
 echo "Verified QField 4.4.1 Linux x64"
 python3 -c 'from qgis.core import Qgis; print("QGIS",Qgis.QGIS_VERSION)'
+sh native/build.sh
 python3 tests/check_packages.py
 python3 -m unittest discover -s tests -v
 initdb -D "$work/db" --auth-local=peer --auth-host=reject --locale=C.UTF-8 >/dev/null

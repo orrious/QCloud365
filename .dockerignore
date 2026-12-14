@@ -15,3 +15,5 @@
 !qfield/
 **/__pycache__
 !transport.py
+!native/
+native/*.md

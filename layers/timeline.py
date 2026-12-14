@@ -133,7 +133,7 @@ def apply_features(c,spec,rows):
             continue
         elif edit['kind']=='insert' and row['current'] is not None and not spec['automatic']:
             edit['kind'] = 'update'
-        sync.mutate(c,target,edit,(row['rev'],patch,[]))
+        sync.resolve_change(c,target,edit,row["rev"],patch)
 
 
 def decide(c,device,actor,editable,pid,body):

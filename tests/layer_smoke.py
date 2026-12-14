@@ -126,6 +126,29 @@ def run(db):
         assert post(spec,delete,editor)==post(spec,delete,editor)
         assert post(spec,pull,editor)['features'][key]['v'] is None
         post(spec,dict(edits=[dict(edit,changes={'name':'reused'})]),editor,409)
+    # Malformed native requests must not poison a pooled connection.
+    for bad in (True, -1, 2147483648, '1', None):
+        post(point,dict(known={'1':bad},conflict=0),editor,400)
+    post(point,dict(edits=[dict(independent,expected=[])]),editor,400)
+    post(point,dict(edits=[independent,independent]),editor,400)
+    assert post(point,pull,reader)['features']['1']==row
+
+    # Two clients retry a single logical insert concurrently. The quoted text
+    # key must round-trip in the JSON property name as well as in the receipt.
+    from concurrent.futures import ThreadPoolExecutor
+    road = tables['Road network']
+    quoted = 'bridge "north" \\ 田'
+    insert = dict(edits=[change(quoted,'insert',0,name='same')])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        replies = list(pool.map(lambda _: post(road,insert,editor),range(2)))
+    assert replies[0]==replies[1] and not replies[0]['held']
+    saved = post(road,pull,reader,403)
+    assert not saved
+    item = post(road,pull,editor)['features'][quoted]
+    assert item['rev']==1 and item['ephemeral_id']==replies[0]['ack'][insert['edits'][0]['id']]
+    no_op = dict(edits=[change(quoted,'update',1,name='same')])
+    assert post(road,no_op,editor)['revisions'][quoted]==1
+    assert not post(road,dict(edits=[change(quoted,'delete',1)]),editor)['held']
     with db, db.cursor() as c:
         c.execute("SELECT actor FROM qcloud365.feature_history WHERE layer=%s AND uid='1' ORDER BY rev",(point['id'],))
         assert [a for a, in c.fetchall()]==['qcloud365_app','qcloud365_app','inspector']

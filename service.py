@@ -155,9 +155,9 @@ class Handler(BaseHTTPRequestHandler):
         self.log_message('%s %s', self.command, code)
 
     def send(self, status, data):
-        binary = isinstance(data, bytes)
+        binary = isinstance(data, bytes) and not isinstance(data, layers.sync.Response)
         html = isinstance(data, str)
-        body = data if binary else (data if html else json.dumps(data, allow_nan=False)).encode()
+        body = data if isinstance(data, bytes) else (data if html else json.dumps(data, allow_nan=False)).encode()
         self.send_response(status)
         if status == 401:
             scheme = 'Basic' if self.path == '/' or self.path.startswith(('/admin/', '/plugins/')) else 'Bearer'
@@ -276,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             if not c.fetchone()[0]:
                 raise Paused()
             spec = layers.resolve(c,device,self.path[len('/v2/layers/'):-len('/sync')])
-            return layers.sync.exchange(c,spec,json.loads(self.sync_payload),actor,editable)
+            return layers.sync.exchange(c,spec,self.sync_payload,actor,editable)
         if self.command == 'POST' and self.path in ('/sync','/v2/sync'):
             n = int(self.headers.get('Content-Length','0'))
             if not 0 < n <= 65536 or self.headers.get('X-QCloud365') != 'demo':
