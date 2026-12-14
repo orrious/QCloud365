@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         if management and not admin.authorized(self.headers.get('Authorization','')):
             return self.send(401, {})
         if self.command=='GET' and self.path in ('/v2/events','/admin/events'):
-            return layers.events.stream(self,management)
+            return layers.events.dashboard(self) if management else layers.events.websocket(self)
         if plugin in PLUGINS and self.command == 'GET':
             return self.send(200, archive(plugin, self.server.transport.origin))
         try:

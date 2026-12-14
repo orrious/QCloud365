@@ -1,4 +1,5 @@
 import QtQuick
+import QtWebSockets
 import QtQuick.Controls
 import QtQuick.LocalStorage
 import org.qfield.core
@@ -44,50 +45,40 @@ Item {
     }
     property var stream: null
     Timer { id: reconnect; interval: 1500; onTriggered: root.subscribe() }
-    Timer { id: watchdog; interval: 25000; onTriggered: root.subscribe() }
     Timer { id: switchWhenReady; interval: 100; onTriggered: root.tryUpdate() }
     onCredentialChanged: Qt.callLater(subscribe)
     onPointsLayerChanged: Qt.callLater(subscribe)
     onUpdateTargetChanged: if (updateTarget) switchWhenReady.restart()
-    function subscribe() {
-        watchdog.stop()
-        reconnect.stop()
-        const old = stream
-        stream = null
-        if (old) old.abort()
-        if (!credential || !pointsLayer) return
-        const xhr = new XMLHttpRequest()
-        stream = xhr
-        let offset = 0
-        xhr.onreadystatechange = function() {
-            if (root.stream!==xhr) return
-            if (xhr.readyState===XMLHttpRequest.LOADING && xhr.status===200) {
-                watchdog.restart()
-                const text = xhr.responseText
-                let end
-                while ((end=text.indexOf("\n\n",offset))>=0) {
-                    const frame = text.slice(offset,end)
-                    offset = end+2
-                    if (frame.startsWith("data: ")) root.notified(JSON.parse(frame.slice(6)))
-                }
-                // Qt keeps the complete response in memory. Bound it per connection.
-                if (offset>262144) Qt.callLater(root.subscribe)
-            } else if (xhr.readyState===XMLHttpRequest.DONE) {
-                watchdog.stop()
-                root.stream = null
-                if (xhr.status===401 || xhr.status===403) {
-                    root.credential = ""
-                    root.report("Access denied · sign in again")
-                } else {
+    Component {
+        id: channel
+        WebSocket {
+            id: ws
+            url: "ws"+root.endpoint.slice(4)+"/v2/events"
+            onTextMessageReceived: function(message) {
+                if (root.stream===ws) root.notified(JSON.parse(message))
+            }
+            onStatusChanged: {
+                if (root.stream!==ws) return
+                if (status===WebSocket.Open) {
+                    const scope = root.activeProject ? {project:root.activeProject.id} :
+                        (root.layerSpec ? {layer:root.layerSpec.id} : {demo:true})
+                    scope.token = root.credential
+                    sendTextMessage(JSON.stringify(scope))
+                } else if (status===WebSocket.Error || status===WebSocket.Closed) {
                     root.report("Offline · reconnecting")
                     reconnect.restart()
                 }
             }
         }
-        xhr.open("GET",endpoint+"/v2/events")
-        xhr.setRequestHeader("Authorization","Bearer "+credential)
-        xhr.send()
-        watchdog.restart()
+    }
+    function subscribe() {
+        reconnect.stop()
+        const old = stream
+        stream = null
+        if (old) { old.active = false; old.destroy() }
+        if (!credential || !pointsLayer) return
+        stream = channel.createObject(root)
+        stream.active = true
     }
     function notified(event) {
         const all = event.type==="ready" || event.type==="settings"
@@ -466,7 +457,7 @@ Item {
     Component.onDestruction: {
         const old = stream
         stream = null
-        if (old) old.abort()
+        if (old) old.active = false
     }
     Component.onCompleted: {
         db = LocalStorage.openDatabaseSync("QCloud365_demo","1.0","Revisions",1000000)

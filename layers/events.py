@@ -1,9 +1,15 @@
-"""One PostgreSQL listener per server, bounded fan-out over authenticated SSE."""
+"""One PostgreSQL listener per server, scoped WebSocket delivery."""
 from contextlib import closing
 from datetime import datetime, timezone
 import json
 import logging
 import queue
+import os
+import socket
+from email.message import Message
+from wsproto import WSConnection, ConnectionType
+from wsproto.events import Request, AcceptConnection, TextMessage, Ping, Pong, CloseConnection
+from wsproto.utilities import ProtocolError
 import select
 import threading
 import time
@@ -11,7 +17,7 @@ import time
 import psycopg2
 from psycopg2 import sql
 import access
-from . import projects, register
+from . import projects, register, resolve
 
 _lock = threading.Lock()
 _streams = set()
@@ -24,7 +30,15 @@ def install(c):
         LANGUAGE plpgsql SET search_path=pg_catalog AS $$
         DECLARE topic text := TG_ARGV[0];
         BEGIN
-            IF topic='layer' THEN topic := 'layer:'||NEW.layer::text;
+            IF topic='projects' THEN
+                IF TG_OP<>'INSERT' THEN
+                    PERFORM pg_notify('qc365','project:'||md5(TG_TABLE_SCHEMA)||md5(OLD.name));
+                END IF;
+                IF TG_OP<>'DELETE' THEN
+                    PERFORM pg_notify('qc365','project:'||md5(TG_TABLE_SCHEMA)||md5(NEW.name));
+                END IF;
+                RETURN NULL;
+            ELSIF topic='layer' THEN topic := 'layer:'||NEW.layer::text;
             ELSIF topic='device' THEN topic := 'device:'||COALESCE(NEW.id,OLD.id)::text;
             ELSIF topic='grant' THEN topic := 'device:'||COALESCE(NEW.device,OLD.device)::text;
             END IF;
@@ -56,13 +70,16 @@ def watch_projects(c):
         if not row[1]:
             logging.warning('Grant TRIGGER on %s.qgis_projects for native project notifications',schema)
             continue
-        c.execute(sql.SQL("""CREATE TRIGGER qc365_project_signal AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
-            ON {} FOR EACH STATEMENT EXECUTE FUNCTION qcloud365.signal('projects')""").format(table))
+        c.execute(sql.SQL("""CREATE TRIGGER qc365_project_signal AFTER INSERT OR UPDATE OR DELETE
+            ON {} FOR EACH ROW EXECUTE FUNCTION qcloud365.signal('projects')""").format(table))
 
 
 def broadcast(topic):
     with _lock:
         for mailbox in _streams:
+            if isinstance(mailbox,Subscription):
+                mailbox.push(topic)
+                continue
             try:
                 mailbox.put_nowait(topic)
             except queue.Full:
@@ -113,59 +130,182 @@ def start(wake_jobs=None):
         raise RuntimeError('Could not establish PostgreSQL LISTEN')
 
 
-def stream(handler,admin=False):
-    mailbox = queue.Queue(maxsize=128)
+def dashboard(handler):
+    mailbox = queue.Queue(maxsize=64)
     mailbox.overflow = False
     with _lock:
         _streams.add(mailbox)
     try:
-        if not _listening.is_set():
-            return handler.send(503,{})
-        if not admin:
-            with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
-                device,_,_ = access.authenticate(c,handler.headers)
-                c.execute('SELECT expires_at FROM qcloud365.device WHERE id=%s',(device,))
-                expires = c.fetchone()[0]
-                c.execute('SELECT layer FROM qcloud365.layer_access WHERE device=%s',(device,))
-                granted = {row[0] for row in c.fetchall()}
         handler.send_response(200)
-        handler.send_header('Content-Type','text/event-stream; charset=utf-8')
-        handler.send_header('Cache-Control','no-store, no-transform')
+        handler.send_header('Content-Type','text/event-stream')
+        handler.send_header('Cache-Control','no-store')
         handler.send_header('X-Accel-Buffering','no')
         handler.end_headers()
-        def emit(kind,layer=None):
-            data = dict(type=kind)
-            if layer:
-                data['layer'] = layer
-            handler.wfile.write(b'data: '+json.dumps(data).encode()+b'\n\n')
-            handler.wfile.flush()
-        emit('ready')
-        heartbeat = time.monotonic()+8
         while not mailbox.overflow:
-            remaining = heartbeat-time.monotonic()
-            if remaining<=0:
-                handler.wfile.write(b': keepalive\n\n')
-                handler.wfile.flush()
-                heartbeat = time.monotonic()+8
-                continue
-            try:
-                topic = mailbox.get(timeout=remaining)
-            except queue.Empty:
-                continue
-            if topic=='disconnect':
-                return
-            if admin:
-                emit('refresh')
-            elif datetime.now(timezone.utc)>=expires or topic=='device:'+str(device):
-                return
-            elif topic.startswith('layer:') and topic[6:] in granted:
-                emit('layer',topic[6:])
-            elif topic in ('demo','settings') or (granted and topic in ('projects','catalog')):
-                emit(topic)
-    except access.Unauthorized:
-        handler.send(401,{})
-    except (OSError,ConnectionError):
+            handler.wfile.write(b'data: refresh\n\n')
+            while True:
+                try:
+                    if mailbox.get(timeout=8)=='disconnect':
+                        return
+                    break
+                except queue.Empty:
+                    handler.wfile.write(b': keepalive\n\n')
+    except OSError:
         pass
     finally:
         with _lock:
             _streams.discard(mailbox)
+
+
+class Subscription:
+    """A single active workspace on one authenticated connection."""
+    def __init__(self):
+        self.reader,self.writer = socket.socketpair()
+        self.writer.setblocking(False)
+        self.pending = set()
+        self.topics = set()
+        self.project = None
+
+    def close(self):
+        with _lock:
+            _streams.discard(self)
+        self.reader.close()
+        self.writer.close()
+
+    def authorize(self,request):
+        if not isinstance(request,dict) or not isinstance(request.get('token'),str):
+            raise access.Unauthorized()
+        headers = Message()
+        headers['Authorization'] = 'Bearer '+request['token']
+        with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
+            self.device,_,self.editable = access.authenticate(c,headers)
+            c.execute('SELECT expires_at FROM qcloud365.device WHERE id=%s',(self.device,))
+            self.expires = c.fetchone()[0]
+            self.revoked = 'device:'+str(self.device)
+            self.topics = {'disconnect',self.revoked,'settings'}
+            # Subscribe before building the snapshot. Anything missed before
+            # ready is covered by the client's mandatory catch-up.
+            if set(request)=={'token','project'} and isinstance(request['project'],str):
+                self.project = request['project']
+                self.refresh(c)
+            elif set(request)=={'token','layer'} and isinstance(request['layer'],str):
+                spec = resolve(c,self.device,request['layer'])
+                self.topics.add('layer:'+spec['id'])
+            elif set(request)=={'token','demo'} and request['demo'] is True:
+                self.topics.add('demo')
+            else:
+                raise access.Forbidden()
+            with _lock:
+                _streams.add(self)
+
+    def refresh(self,c):
+        for meta,_,topic in projects.available(c,self.device,self.editable,subscription=self.project):
+            self.version = meta['version']
+            self.project_topic = topic
+            with _lock:
+                self.topics = {'disconnect',self.revoked,'settings',topic,'catalog'} | {
+                    'layer:'+s['id'] for s in meta['layers']}
+            return
+        raise access.Forbidden()
+
+    def push(self,topic):
+        # Called under _lock. Duplicate pending topics collapse into a single hint.
+        if topic in self.topics:
+            if not self.pending:
+                self.writer.send(b'x')
+            self.pending.add(topic)
+
+    def take(self):
+        self.reader.recv(1)
+        with _lock:
+            topics,self.pending = self.pending,set()
+        return topics
+
+    def run(self,handler,ws):
+        sock = handler.connection
+        deadline = time.monotonic()+8
+        ping = None
+        def send(kind,**fields):
+            handler.wfile.write(ws.send(TextMessage(data=json.dumps(dict(type=kind,**fields)))))
+        send('ready')
+        while _listening.is_set() and datetime.now(timezone.utc)<self.expires:
+            remaining = deadline-time.monotonic()
+            if remaining<=0:
+                if ping:
+                    return
+                ping = os.urandom(8)
+                handler.wfile.write(ws.send(Ping(payload=ping)))
+                deadline = time.monotonic()+8
+                continue
+            ready,_,_ = select.select([sock,self.reader],[],[],remaining)
+            if sock in ready:
+                data = handler.rfile.read1(4096)
+                if not data:
+                    return
+                ws.receive_data(data)
+                for event in ws.events():
+                    if isinstance(event,Pong) and event.payload==ping:
+                        ping = None
+                    elif isinstance(event,(Ping,CloseConnection)):
+                        handler.wfile.write(ws.send(event.response()))
+                        if isinstance(event,CloseConnection):
+                            return
+                    else:
+                        return
+            if self.reader in ready:
+                topics = self.take()
+                if 'disconnect' in topics or self.revoked in topics:
+                    return
+                if self.project and ('catalog' in topics or self.project_topic in topics):
+                    previous = self.version
+                    with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
+                        self.refresh(c)
+                    if previous!=self.version:
+                        send('projects',project=self.project)
+                for topic in topics & self.topics:
+                    if topic.startswith('layer:'):
+                        send('layer',layer=topic[6:])
+                    elif topic in ('demo','settings'):
+                        send(topic)
+
+
+def websocket(handler):
+    if not _listening.is_set():
+        return handler.send(503,{})
+    if handler.headers.get('Upgrade','').lower()!='websocket':
+        return handler.send(426,{})
+    if handler.headers.get('Origin') not in (None,'',handler.server.transport.origin):
+        return handler.send(403,{})
+    handler.close_connection = True
+    sub = Subscription()
+    ws = WSConnection(ConnectionType.SERVER)
+    try:
+        headers = [(k.encode('ascii'),v.encode('latin1')) for k,v in handler.headers.items()]
+        ws.initiate_upgrade_connection(headers,handler.path)
+        if not isinstance(next(ws.events()),Request):
+            return
+        handler.wfile.write(ws.send(AcceptConnection()))
+        handler.connection.settimeout(8)
+        message = ''
+        while True:
+            data = handler.rfile.read1(4096)
+            if not data:
+                return
+            ws.receive_data(data)
+            for event in ws.events():
+                if not isinstance(event,TextMessage) or len(message)+len(event.data)>1024:
+                    return
+                message += event.data
+                if event.message_finished:
+                    sub.authorize(json.loads(message))
+                    sub.run(handler,ws)
+                    return
+    except (access.Unauthorized,access.Forbidden):
+        try:
+            handler.wfile.write(ws.send(CloseConnection(code=1008,reason='Access denied')))
+        except (OSError,ProtocolError):
+            pass
+    except (OSError,ProtocolError,ValueError,StopIteration,psycopg2.Error):
+        pass
+    finally:
+        sub.close()

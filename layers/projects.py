@@ -1,5 +1,5 @@
 """Serve versioned working copies of trusted native QGIS PostgreSQL projects."""
-from hashlib import sha256
+from hashlib import sha256, md5
 from io import BytesIO
 import json
 import logging
@@ -109,7 +109,12 @@ def prepare(root, allowed, database):
     return specs,xml
 
 
-def available(c, device, editable, wanted=None, editing=None):
+def project_topic(schema,name):
+    # Match the opaque PostgreSQL trigger payload. This is a routing key only.
+    return 'project:'+md5(schema.encode()).hexdigest()+md5(name.encode()).hexdigest()
+
+
+def available(c, device, editable, wanted=None, editing=None, subscription=None):
     schemas = configured('QC365_PROJECT_SCHEMAS')
     if not schemas:
         return
@@ -125,6 +130,8 @@ def available(c, device, editable, wanted=None, editing=None):
         c.execute(sql.SQL('SELECT name,content FROM {} WHERE octet_length(content)<=33554432 ORDER BY name').format(table))
         for name,blob in c.fetchall():
             pid = str(uuid.uuid5(uuid.NAMESPACE_URL,json.dumps([database,schema,name])))
+            if subscription is not None and pid!=subscription:
+                continue
             if editing:
                 if pid!=editing:
                     continue
@@ -147,7 +154,9 @@ def available(c, device, editable, wanted=None, editing=None):
             version = sha256(bytes(blob)+json.dumps(specs,sort_keys=True).encode()).hexdigest()[:24]
             if not wanted or wanted==pid+'/'+version:
                 meta = dict(id=pid,name=name,version=version,layers=specs,bases=bases)
-                if editing:
+                if subscription is not None:
+                    yield meta,xml,project_topic(schema,name)
+                elif editing:
                     yield meta,xml,table,bytes(blob)
                 else:
                     yield meta,xml
@@ -274,5 +283,5 @@ def publish(c,device,actor,editable,pid,body,locked=None):
     c.execute(sql.SQL("""UPDATE {} SET content=%s,
         metadata=metadata || jsonb_build_object('last_modified_time',now(),'last_modified_user',%s::text)
         WHERE name=%s""").format(table),(out.getvalue(),actor,meta['name']))
-    c.execute("SELECT pg_notify('qc365','projects')")
+    c.execute("SELECT pg_notify('qc365',%s)",(project_topic(table.strings[0],meta['name']),))
     return dict(base=digest(replacement))

@@ -16,6 +16,10 @@ from qgis.core import (Qgis, QgsApplication, QgsDataCollectionItem, QgsDataItemP
 from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QTimer, QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
+try:
+    from qgis.PyQt.QtWebSockets import QWebSocket
+except ImportError:
+    from PyQt5.QtWebSockets import QWebSocket
 from qgis.PyQt.QtWidgets import QAction, QInputDialog, QLineEdit
 
 URL = 'http://127.0.0.1:8765'
@@ -319,40 +323,38 @@ class QCloud365:
         self.reconnect.stop()
         if self.stream is not None:
             old,self.stream = self.stream,None
-            old.abort()
+            old.close()
         if not self.provider.credential or not (self.sessions or self.bound):
             return
-        req = QNetworkRequest(QUrl(URL+'/v2/events'))
-        req.setAttribute(QNetworkRequest.RedirectPolicyAttribute,QNetworkRequest.ManualRedirectPolicy)
-        req.setRawHeader(b'Authorization',('Bearer '+self.provider.credential).encode())
-        req.setTransferTimeout(25000)
-        reply = QgsNetworkAccessManager.instance().get(req)
-        self.stream = reply
-        buffer = bytearray()
+        scope = (dict(project=self.design.meta['id']) if self.design else
+                 dict(layer=self.spec['id']) if self.spec else dict(demo=True))
+        ws = QWebSocket()
+        self.stream = ws
 
-        def incoming():
-            if self.stream is not reply:
-                return
-            buffer.extend(bytes(reply.readAll()))
-            while b'\n\n' in buffer:
-                frame,_,rest = buffer.partition(b'\n\n')
-                buffer[:] = rest
-                if frame.startswith(b'data: '):
-                    self.notified(json.loads(frame[6:]))
+        def connected():
+            if self.stream is ws:
+                ws.sendTextMessage(json.dumps(dict(scope,token=self.provider.credential)))
 
-        def closed():
-            reply.deleteLater()
-            if self.stream is not reply:
+        def incoming(text):
+            if self.stream is ws:
+                self.notified(json.loads(text))
+
+        def closed(*_):
+            if self.stream is not ws:
                 return
             self.stream = None
-            if reply.attribute(QNetworkRequest.HttpStatusCodeAttribute) in (401,403):
+            if ws.closeCode()==1008:
                 self.provider.credential = None
                 self.report('Access denied. Sign in again.')
             elif self.provider.credential:
                 self.report('Offline. Reconnecting to notifications.')
                 self.reconnect.start(1500)
-        reply.readyRead.connect(incoming)
-        reply.finished.connect(closed)
+        ws.connected.connect(connected)
+        ws.textMessageReceived.connect(incoming)
+        ws.disconnected.connect(closed)
+        ws.disconnected.connect(ws.deleteLater)
+        ws.error.connect(closed)
+        ws.open(QUrl('ws'+URL[4:]+'/v2/events'))
 
     def notified(self,event):
         kind = event['type']
@@ -469,7 +471,7 @@ class QCloud365:
         self.design_signals.clear()
         if self.stream is not None:
             old,self.stream = self.stream,None
-            old.abort()
+            old.close()
         for child in self.sessions:
             child.generation += 1
             child.disconnect()
