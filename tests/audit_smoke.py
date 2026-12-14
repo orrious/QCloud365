@@ -11,6 +11,7 @@ expected = {'server.ready','admin.authenticated','auth.failed','access.denied',
             'credential.issued','credential.revoked','session.opened','session.closed',
             'plugin.enable','settings.updated','layers.scanned'}
 assert expected <= events, expected-events
+assert all(r["service"]=="oneQGIS" for r in records)
 assert {'expired','revoked'} <= {r.get('reason') for r in records if r['event']=='auth.failed'}
 assert not any(r.get('target_actor')=='invalid-grant' for r in records)
 assert all(r.get('route')=='/download/*' for r in records if '/download/' in r.get('route',''))

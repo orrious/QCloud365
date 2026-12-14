@@ -3,6 +3,7 @@
 **The tested workflow runs on stock QField 4.4.1 for Linux.** QGIS 3.40.6 gets a Browser provider. QField gets an app plugin that adds a project picker to the welcome screen using the existing `welcomeActionsContainer`. This depends on a named UI component in QField. Future versions may change it.
 
 [Sync v2 and upgrade instructions](SYNC.md) · [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
+
 ## Upgrading from QCloud365
 
 Install the oneQGIS ZIPs over the existing plugins. Keep the same server URL, profile, and Compose project. The plugin directories, local revision stores, queued changes, database schema, Compose volume, `QC365_*` configuration, and demo filenames retain their original identifiers. Existing download links remain valid. Existing project names are preserved.
@@ -10,7 +11,7 @@ Install the oneQGIS ZIPs over the existing plugins. Keep the same server URL, pr
 
 ## Native server components
 
-The [C++20 access checks, layer registry, sync engine and WebSocket event loop](native/README.md) build inside the app image. Rebuild with `docker compose up -d --build` after changing native code. The HTTP host, project services, administration and plugin orchestration still run in Python.
+The [C++20 dashboard queries, project settings, access checks, layer registry, sync engine and WebSocket event loop](native/README.md) build inside the app image. Rebuild with `docker compose up -d --build` after changing native code. The HTTP host, project services, management routing and plugin orchestration still run in Python.
 
 ## Audit logging
 

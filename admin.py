@@ -1,4 +1,4 @@
-"""Local administration for a single demo project."""
+"""oneQGIS management HTTP adapter."""
 import access
 import integrations
 import layers.events
@@ -18,26 +18,15 @@ def update(cursor, payload):
     if not isinstance(payload, dict):
         raise ValueError('Expected project settings')
     name, enabled = payload.get('name'), payload.get('enabled')
-    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 64 or type(enabled) != bool:
+    if not isinstance(name, str) or type(enabled) != bool:
         raise ValueError('Enter a project name of 1–64 characters and a sync state.')
-    cursor.execute('UPDATE qcloud365.project SET name=%s, enabled=%s', (name.strip(), enabled))
+    access.run(cursor, _qc365.update_settings, name.strip(), enabled)
 
 
 def dashboard(cursor):
-    cursor.execute('SELECT name,enabled FROM qcloud365.project')
-    name, enabled = cursor.fetchone()
-    cursor.execute('SELECT count(*) FROM qcloud365.points')
-    points = cursor.fetchone()[0]
-    cursor.execute('SELECT count(*) FROM qcloud365.history')
-    revisions = cursor.fetchone()[0]
-    cursor.execute('''SELECT uid,rev,actor,changed_at FROM qcloud365.history
-                      ORDER BY changed_at DESC LIMIT 12''')
-    history = [[uid,rev,actor,when.isoformat()] for uid,rev,actor,when in cursor.fetchall()]
-    cursor.execute('SELECT uid,fields,client FROM qcloud365.conflicts ORDER BY id DESC LIMIT 20')
-    conflicts = cursor.fetchall()
-    cursor.execute('SELECT count(*) FROM qcloud365.conflicts')
-    return dict(name=name,enabled=enabled,points=points,revisions=revisions,history=history,
-                conflicts=conflicts,total=cursor.fetchone()[0], plugins=integrations.catalog(cursor), devices=access.devices(cursor), connected=layers.events.connected(), layers=layers.catalog(cursor))
+    data = json.loads(access.run(cursor, _qc365.dashboard, layers.configured_schemas()))
+    data.update(plugins=integrations.catalog(cursor), connected=layers.events.connected())
+    return data
 
 
 def handle(handler, cursor):

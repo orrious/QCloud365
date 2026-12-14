@@ -28,6 +28,13 @@ Timeline proposal acceptance uses the same mutation implementation. Pulls
 stream JSONB values into an encoded JSON response without building Python
 feature objects.
 
+## Administration
+
+C++ reads the project settings, counters, latest revisions and recent conflicts
+in one PostgreSQL snapshot. It adds the device and layer catalogs on the same
+transaction. The host supplies active connections and plugin status. Settings
+updates use PostgreSQL character counts and the existing commit boundary.
+
 ## Notifications
 
 The PostgreSQL listener and subscription authorization stay in the host.

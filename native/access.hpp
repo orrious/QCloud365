@@ -17,6 +17,8 @@ string package_name(const OptionalText& layer, const OptionalText& project);
 string ticket(uintptr_t conn, int64_t device, const OptionalText& layer, const OptionalText& project);
 Download redeem(uintptr_t conn, const string& path);
 
+string dashboard(uintptr_t conn, const Strings& schemas);
+void update_settings(uintptr_t conn, const string& name, bool enabled);
 string catalog(uintptr_t conn, const Strings& schemas, std::optional<int64_t> device);
 string resolve(uintptr_t conn, const Strings& schemas, int64_t device, const string& layer);
 void grant(uintptr_t conn, const Strings& schemas, int64_t device, const Strings& layers);

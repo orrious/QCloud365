@@ -51,10 +51,6 @@ def run(c, operation, *args):
         raise psycopg2.DatabaseError('Native database failure', state) from None
 
 
-def devices(c):
-    return json.loads(run(c, _qc365.devices))
-
-
 def manage(c, body):
     return json.loads(run(c, _qc365.manage, json.dumps(body)))
 

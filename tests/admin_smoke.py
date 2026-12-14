@@ -33,8 +33,11 @@ if __name__ == '__main__':
     path = '/admin/settings'
     call('/',401,auth=False)
     call(path,401,auth=False)
-    assert b'Project settings' in call('/',200)
+    page = call("/",200)
+    assert b"Project settings" in page and b"oneQGIS" in page
+    assert b"oneQGIS" in call("/timeline",200)
     for plugin in ('QField','QGIS'):
+        assert f"/plugins/oneQGIS-{plugin}.zip".encode() in page
         route = '/plugins/oneQGIS-' + plugin + '.zip'
         call(route,401,auth=False)
         with ZipFile(BytesIO(call(route,200))) as z:
@@ -91,7 +94,15 @@ if __name__ == '__main__':
     pause = dict(name='Temporary catalog',enabled=False)
     call(path,400,pause,origin='https://example.invalid')
     call(path,400,dict(name=' ',enabled=True))
+    call(path,400,dict(name="a"*65, enabled=True))
+    call(path,400,dict(name="Valid", enabled=1))
+    assert isinstance(old["history"], list) and isinstance(old["conflicts"], list)
+    assert old["revisions"] >= len(old["history"])
+    assert old["total"] >= len(old["conflicts"])
     try:
+        unicode_name = "水"*64
+        changed = json.loads(call(path,200,dict(name="  "+unicode_name+"  ",enabled=True)))
+        assert changed["name"] == unicode_name
         call(path,200,pause)
         assert not json.loads(call(path,200))['enabled']
         assert json.loads(call('/projects',200,bearer=key))[0]['name']==pause['name']

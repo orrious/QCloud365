@@ -13,9 +13,11 @@ PYBIND11_MODULE(_qc365, module) {
     py::register_exception<Unauthorized>(module,"Unauthorized");
     using Release = py::call_guard<py::gil_scoped_release>;
     module.def("admin_authorized",&admin_authorized);
+    module.def("dashboard",&dashboard,Release());
+    module.def("update_settings",&update_settings,py::arg("conn"),py::arg("name"),
+               py::arg("enabled").noconvert(),Release());
     module.def("authenticate",&authenticate,Release());
     module.def("manage",&manage,Release());
-    module.def("devices",&devices,Release());
     module.def("package_name",&package_name);
     module.def("ticket",&ticket,Release());
     module.def("redeem",&redeem,Release());
