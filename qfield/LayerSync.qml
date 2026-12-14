@@ -16,6 +16,7 @@ Item {
     function report(message) { host.report(message) }
     function request(route, data, done) { return host.request(route, data, done) }
     function reset() {
+        synced = false
         generation++
         pointsLayer = null
         editing = false
@@ -32,6 +33,12 @@ Item {
     property string issues: ""
     property bool editing: false
     property bool busy: false
+    property bool synced: false
+    function readyForUpdate() {
+        if (!synced || busy || blocked() || !pointsLayer) return false
+        const s = state()
+        return !s.applying && !s.issues.length && !Object.keys(s.refresh).length && journalEnd()===s.seq
+    }
     property int generation: 0
     property var activeRequest: null
 
@@ -331,10 +338,12 @@ Item {
         }
         checkpoint(s,[])
         issues = s.issues.join("\n")
+        synced = true
         report(issues ? "Conflict recorded" : "Synced")
     }
     function tick() {
-        if (!credential || !pointsLayer || busy || editing) return
+        if (!credential || !pointsLayer || busy || editing || host.upgrading) return
+        synced = false
         try {
             const s = state()
             const sent = prepare(s)

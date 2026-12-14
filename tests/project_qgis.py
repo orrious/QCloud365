@@ -102,9 +102,46 @@ def verify(p):
     assert p.relationManager().relation('trail_stops').isValid()
 
 
+def upgrade(p):
+    plugin = QCloud365(None)
+    plugin.initGui()
+    token = os.environ['OFFICE_TOKEN']
+    meta, = json.loads(fetch('/v2/projects',token))['projects']
+    path = registered.project_checkout(plugin.cache,meta,token,fetch)
+    assert p.read(str(path))
+    trail = next(s for s in plugin.sessions if s.spec['table']=='trails')
+    layer = trail.bound
+    assert layer.startEditing()
+    layer.beginEditCommand('Offline trails')
+    assert layer.changeAttributeValue(next(layer.getFeatures()).id(),layer.fields().indexOf('name'),'Replayed office')
+    layer.endEditCommand()
+    assert layer.commitChanges()
+    assert 'edits' in trail.outbox.request()
+    # A different author publishes a new project while both clients are offline.
+    import xml.etree.ElementTree as ET
+    properties = ET.parse(path).find('properties')
+    properties.find('Survey/season').text = 'spring'
+    fetch('/v2/projects/'+meta['id']+'/publish',token,dict(layer='',section='properties',
+        base=meta['bases']['']['properties'],xml=ET.tostring(properties,encoding='unicode')))
+    plugin.provider.credential = token
+    plugin.check_version()
+    for _ in range(700):
+        app.processEvents()
+        if p.fileName()!=str(path):
+            break
+        time.sleep(.02)
+    else:
+        raise TimeoutError((plugin.message,trail.message,p.isDirty(),trail.outbox.request()))
+    assert path.exists() and 'edits' not in trail.outbox.request()
+    assert p.readEntry('Survey','/season')[0]=='spring'
+    assert next(p.mapLayersByName('trails')[0].getFeatures())['name']=='Replayed office'
+    plugin.unload()
+    print('PASS: QGIS replayed offline edits before automatic project update')
+
+
 app = QgsApplication([],False)
 app.initQgis()
 p = QgsProject.instance()
-(publish if sys.argv[1]=='publish' else verify)(p)
+{'publish':publish,'verify':verify,'upgrade':upgrade}[sys.argv[1]](p)
 p.clear()
 app.exitQgis()

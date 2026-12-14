@@ -26,7 +26,48 @@ Item {
     property var savedProjects: ({})
     property var pendingProject: null
     property var activeProject: null
-    property bool updated: false
+    property var updateTarget: null
+    property bool upgrading: false
+    readonly property bool updated: !!updateTarget
+    property int projectEpoch: 0
+    property int catalogRequest: 0
+    Timer {
+        interval: 200
+        repeat: true
+        running: root.updated && !root.upgrading && !!root.credential
+        onTriggered: root.tryUpdate()
+    }
+    function safeToSwitch() {
+        return activeProject && !pendingProject && !pendingLayer && !importingDemo && !picker.visible &&
+               [primary].concat(workers).every(w=>w.readyForUpdate())
+    }
+    function tryUpdate() {
+        if (!updateTarget || !safeToSwitch()) return
+        const meta = updateTarget
+        const epoch = projectEpoch
+        const key = revision(meta)
+        const cached = savedProjects[key]
+        if (cached && QfFileUtils.fileExists(cached.path)) {
+            updateTarget = null
+            iface.loadFile(cached.path)
+            return
+        }
+        upgrading = true
+        request("/v2/projects/"+meta.id+"/"+meta.version+"/tickets",{},function(ticket) {
+            if (epoch!==projectEpoch) return
+            upgrading = false
+            if (!ticket || !ticket.path.startsWith("/download/")) {
+                updateTarget = null
+                report("Update deferred · retrying on refresh")
+                return
+            }
+            if (!updateTarget || revision(updateTarget)!==key || !safeToSwitch()) return
+            pendingProject = meta
+            upgrading = true
+            updateTarget = null
+            iface.importUrl(endpoint+ticket.path,"QP-"+key,true)
+        })
+    }
     Timer {
         interval: 30000
         running: !!root.activeProject && !!root.credential
@@ -35,10 +76,12 @@ Item {
         onTriggered: root.checkProjects()
     }
     function checkProjects() {
+        const seq = ++catalogRequest
+        const epoch = projectEpoch
         request("/v2/projects",null,function(reply) {
-            if (!reply) return
+            if (!reply || seq!==catalogRequest || epoch!==projectEpoch) return
             listProjects(reply.projects)
-            updated = !!activeProject && reply.projects.some(p=>p.id===activeProject.id && p.version!==activeProject.version)
+            updateTarget = activeProject && reply.projects.find(p=>p.id===activeProject.id && p.version!==activeProject.version) || null
         })
     }
     function revision(meta) { return meta.id+"-"+meta.version }
@@ -69,7 +112,9 @@ Item {
     }
     function detach() {
         activeProject = null
-        updated = false
+        projectEpoch++
+        updateTarget = null
+        upgrading = false
         primary.reset()
         for (const worker of workers) { worker.reset(); worker.destroy() }
         workers = []
@@ -239,7 +284,14 @@ Item {
     }
     Connections {
         target: iface
-        function onImportEnded(path, originalUrl) { if (!path) root.importingDemo = false }
+        function onImportEnded(path, originalUrl) {
+            if (!path) {
+                root.importingDemo = false
+                root.pendingProject = null
+                root.pendingLayer = null
+                root.upgrading = false
+            }
+        }
         function onLoadProjectTriggered() { root.detach() }
         function onLoadProjectEnded() { root.attach() }
     }
@@ -284,7 +336,7 @@ Item {
             spacing: 12
             Label { color: QfTheme.mainTextColor; text: "QCloud365"; font.bold: true; font.pixelSize: 22 }
             Label { color: QfTheme.mainTextColor; visible: root.updated; width: parent.width
-                text: "New project version available. Sync pending edits before switching."
+                text: "Project update waiting for sync. Close forms and this picker to continue."
                 wrapMode: Text.Wrap
             }
             Label { color: QfTheme.mainTextColor; text: root.status; width: parent.width; wrapMode: Text.Wrap }

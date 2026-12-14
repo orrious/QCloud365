@@ -1,4 +1,5 @@
 """One offline QGIS project per authorized registered layer."""
+import hashlib
 import io
 import json
 import tempfile
@@ -208,6 +209,15 @@ def project_choices(cache,token,fetch):
     return result.values()
 
 
+def definition_hash(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def pristine(path):
+    baseline = path.parent/'baseline.sha256'
+    return baseline.is_file() and baseline.read_text()==definition_hash(path)
+
+
 def project_checkout(cache,meta,token,fetch):
     ref = revision(meta)
     folder = projects(cache)/ref
@@ -224,6 +234,7 @@ def project_checkout(cache,meta,token,fetch):
                 files = [str(uuid.UUID(s['id']))+'.gpkg' for s in meta['layers']]
                 for member in [name,'project.json']+files:
                     (dest/member).write_bytes(package.read(member))
+                (dest/'baseline.sha256').write_text(definition_hash(dest/name))
             if not folder.exists():
                 dest.rename(folder)
     return folder/name

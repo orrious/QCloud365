@@ -311,9 +311,26 @@ def run(home):
         ('root.workers.length===1 && root.status.startsWith("Offline")','''
             for (const w of [primary,root.workers[0]]) {
                 const key = w.layerSpec.table==="trails" ? "17" : "5"
-                console.log("CHECK cached",w.snapshot()[key].v.name,w.state().rev[key])
+                const row = w.snapshot()[key]
+                console.log("CHECK cached",row.v.name,w.state().rev[key])
+                if (key==="5") w.apply(key,row,Object.assign({},row.v,{name:"Replayed field"}))
             }''')
     ],['CHECK cached Field trails','CHECK cached Field stops'])
+    with service():
+        subprocess.run([sys.executable,ROOT/'tests/project_qgis.py','upgrade'],check=True,timeout=35,
+            env=dict(os.environ,TEST_PLUGIN=str(home/'qgis'),HOME=str(home),QT_QPA_PLATFORM='offscreen'))
+        field(home,[
+            ('root.actions && root.shared.length===1','root.openProject(root.shared[0])'),
+            ('root.workers.length===1 && Object.keys(root.savedProjects).length===2 && root.status==="Synced"', '''
+                for (const w of [primary,root.workers[0]]) {
+                    const key = w.layerSpec.table==="trails" ? "17" : "5"
+                    console.log("CHECK updated",w.snapshot()[key].v.name)
+                }''')
+        ],['CHECK updated Replayed office','CHECK updated Replayed field'])
+    with closing(psycopg2.connect('')) as db,db.cursor() as c:
+        c.execute('SELECT trails.name,stops.name FROM client_test.trails JOIN client_test.stops ON code=trail')
+        assert c.fetchall()==[('Replayed office','Replayed field')]
+    print('PASS: QField replayed offline edits and switched to the new revision automatically.')
     print('PASS: PostgreSQL project, styles, form widgets, relation, settings and both queues.')
 
 

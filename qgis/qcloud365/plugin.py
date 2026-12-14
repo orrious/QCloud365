@@ -164,6 +164,7 @@ class QCloud365:
         self.version_check.setInterval(30000)
         self.version_check.timeout.connect(self.check_version)
         self.checking = False
+        self.update = None
 
     def sign_in(self):
         value, ok = QInputDialog.getText(self.iface.mainWindow(), 'QCloud365',
@@ -288,21 +289,62 @@ class QCloud365:
         self.checking = True
         reply = QgsNetworkAccessManager.instance().get(request)
 
+        credential = self.provider.credential
+
         def finished():
             self.checking = False
             reply.deleteLater()
-            if token!=self.generation or reply.error():
+            if token!=self.generation or reply.error() or self.provider.credential!=credential:
                 return
             try:
                 current = json.loads(bytes(reply.readAll()))['projects']
-                if any(path.parent.name.startswith(p['id']+'-') and
-                       registered.revision(p)!=path.parent.name for p in current):
-                    self.report('Project updated. Sync outstanding edits, then refresh QCloud365 in Browser.')
+                self.update = next((p for p in current if path.parent.name.startswith(p['id']+'-')
+                                    and registered.revision(p)!=path.parent.name),None)
+                self.try_update()
             except (KeyError,ValueError):
                 self.report('Could not read project catalog')
         reply.finished.connect(finished)
 
+    def ready_for_update(self,path):
+        project = QgsProject.instance()
+        if (Path(project.fileName())!=path or project.isDirty() or
+                any(getattr(layer,'isEditable',lambda:False)() for layer in project.mapLayers().values())):
+            return False
+        for child in self.sessions:
+            layer = child.layer()
+            if (not layer or child.reply is not None or child.message!='Synced'
+                    or child.scan(layer)!=child.seen or 'edits' in child.outbox.request()):
+                return False
+        return registered.pristine(path)
+
+    def try_update(self):
+        if not self.update or not self.provider.credential or not self.sessions:
+            return
+        path = Path(self.sessions[0].member)
+        try:
+            if not self.ready_for_update(path):
+                self.report('Project update waiting for sync, closed edits and an unchanged project file.')
+                return
+            meta = self.update
+            self.update = None
+            target = registered.project_checkout(self.cache,meta,self.provider.credential,fetch)
+            if not registered.pristine(target) or not self.ready_for_update(path):
+                self.report('Local changes protected. Review the project in Browser.')
+                return
+            if self.iface:
+                opened = self.iface.addProject(str(target))
+            else:
+                opened = QgsProject.instance().read(str(target))
+            if not opened:
+                self.report('Project update failed. Previous copy retained in Browser.')
+            else:
+                self.report('Opened updated project '+meta['name'])
+        except Exception as exc:
+            self.update = None
+            self.report('Project update deferred: '+str(exc))
+
     def disconnect(self):
+        self.update = None
         self.version_check.stop()
         for child in self.sessions:
             child.generation += 1
@@ -391,6 +433,7 @@ class QCloud365:
 
     def tick(self):
         if self.sessions:
+            self.try_update()
             for child in self.sessions:
                 child.tick()
             return
