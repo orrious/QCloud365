@@ -1,7 +1,7 @@
 <!DOCTYPE qgis PUBLIC 'http://mrcc.com/qgis.dtd' 'SYSTEM'>
-<qgis version="3.40.6-Bratislava" projectname="QCloud365 demo" saveUser="" saveUserFull="" saveDateTime="2026-12-13T05:56:03">
+<qgis version="3.40.6-Bratislava" projectname="oneQGIS demo" saveUser="" saveUserFull="" saveDateTime="2026-12-13T05:56:03">
   <homePath path=""/>
-  <title>QCloud365 demo</title>
+  <title>oneQGIS demo</title>
   <transaction mode="Disabled"/>
   <projectFlags set=""/>
   <projectCrs>
@@ -533,7 +533,7 @@
     <parentidentifier></parentidentifier>
     <language></language>
     <type></type>
-    <title>QCloud365 demo</title>
+    <title>oneQGIS demo</title>
     <abstract></abstract>
     <links/>
     <dates>

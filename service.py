@@ -12,7 +12,7 @@ import layers.timeline
 import admin
 import integrations
 from transport import Transport
-from package import PLUGINS, archive
+from package import PLUGINS, PLUGIN_ALIASES, archive
 import argparse
 import os
 import io
@@ -46,7 +46,7 @@ def install(template, *, reuse=False):
             c.execute("ALTER TABLE qcloud365.project ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT true")
         else:
             c.execute((ROOT / 'schema.sql').read_text())
-            c.execute('INSERT INTO qcloud365.project (name, package) VALUES (%s,%s)', ('QCloud365 demo', package.getvalue()))
+            c.execute('INSERT INTO qcloud365.project (name, package) VALUES (%s,%s)', ('oneQGIS demo', package.getvalue()))
         entries = integrations.load(ROOT / 'extensions')
         access.install(c)
         engine.install(c)
@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         if status == 401:
             scheme = 'Basic' if self.path == '/' or self.path.startswith(('/admin/', '/plugins/')) else 'Bearer'
-            self.send_header('WWW-Authenticate', scheme + ' realm="QCloud365"')
+            self.send_header('WWW-Authenticate', scheme + ' realm="oneQGIS"')
         self.send_header('Content-Type', 'text/html; charset=utf-8' if html else ('application/zip' if binary else 'application/json'))
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
@@ -186,6 +186,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command=='GET' and self.path=='/timeline':
             return self.send(200,(ROOT/'web/timeline.html').read_text())
         plugin = self.path.removeprefix('/plugins/') if self.path.startswith('/plugins/') else ''
+        plugin = PLUGIN_ALIASES.get(plugin, plugin)
         management = self.path == '/' or self.path.startswith('/admin/') or plugin in PLUGINS
         if management and (len(self.headers.get_all("Authorization", [])) != 1 or
                            not admin.authorized(self.headers["Authorization"])):

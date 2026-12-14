@@ -7,7 +7,7 @@ LAYER = b"""
     <maplayer type="vector" geometry="Point" wkbType="Point" readOnly="1">
       <id>qc365_events</id>
       <datasource>./points.gpkg|layername=qc365_events</datasource>
-      <layername>QC365 local journal</layername>
+      <layername>oneQGIS local journal</layername>
       <provider encoding="UTF-8">ogr</provider>
       <flags><Private>1</Private><Identifiable>0</Identifiable></flags>
     </maplayer>

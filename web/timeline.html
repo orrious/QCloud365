@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>QC365 · Project Timeline</title>
+<title>oneQGIS · Project Timeline</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eceeea;color:#252c27;font:14px system-ui}
 header,nav{display:flex;flex-wrap:wrap;gap:8px;padding:10px;align-items:center}
@@ -17,7 +17,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin:0}
 svg{display:block;width:100%;height:46vh;background:#f0f3ec}#state{margin-left:auto}
 @media(max-width:650px){main{grid-template-columns:38% 1fr}aside,button{font-size:12px}}
 </style>
-<header><b>QC365</b> Project timeline
+<header><b>oneQGIS</b> Project timeline
 <form id="login"><input id="key" type="password" placeholder="Device token" required autocomplete="off"> <button>Connect</button></form>
 <select id="project" aria-label="Active project"></select><span id="state" role="status">Sign in with an authorized device</span></header>
 <main><aside><h2>Timeline · UTC</h2>
@@ -53,7 +53,7 @@ function plugins(){
  });
  if(selected)for(const a of actions.values())button('plugins',a.label,()=>a.run(selected));
 }
-window.QC365Timeline=Object.freeze({version:1,register({id,label,run}){
+window.oneQGISTimeline=window.QC365Timeline=Object.freeze({version:1,register({id,label,run}){
  if(!id||!label||typeof run!=='function'||actions.has(id))throw Error('Invalid timeline action');
  actions.set(id,{label,run});plugins();
  return ()=>{if(actions.get(id)?.run===run){actions.delete(id);plugins()}};

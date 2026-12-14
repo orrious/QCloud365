@@ -4,7 +4,7 @@ Use a dedicated HTTPS hostname at the site root. Both examples use a private tes
 
 ## Existing Nginx proxy (preferred)
 
-Your Nginx instance keeps its certificate, key, renewal job and TLS policy. QCloud365 needs no certificate files in this mode.
+Your Nginx instance keeps its certificate, key, renewal job and TLS policy. oneQGIS needs no certificate files in this mode.
 
 1. From the repository root, run `sh ci/config.sh` once for a fresh installation. Reuse an existing `.env` and database volume on upgrades.
 2. Add the following to `.env`, replacing the example with your external address. Include any nonstandard HTTPS port. Omit paths and query strings.

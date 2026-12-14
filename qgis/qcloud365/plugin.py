@@ -33,7 +33,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def fetch(route, credential, body=None):
     if not credential:
-        raise ValueError('Use Plugins → QCloud365 → Sign in, then refresh')
+        raise ValueError('Use Plugins → oneQGIS → Sign in, then refresh')
     request = urllib.request.Request(URL + route, data=json.dumps(body).encode() if body else None,
                                      headers={'Authorization':'Bearer ' + credential,'Content-Type':'application/json'})
     with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=3) as r:
@@ -60,7 +60,7 @@ def checkout(cache, credential):
 
 class Projects(QgsDataCollectionItem):
     def __init__(self, provider):
-        super().__init__(None, 'QCloud365', 'qcloud365:/', 'qcloud365')
+        super().__init__(None, 'oneQGIS', 'qcloud365:/', 'qcloud365')
         self.source = provider
         self.setIconName('mIconDbSchema.svg')
 
@@ -68,7 +68,7 @@ class Projects(QgsDataCollectionItem):
         items = []
         try:
             path = checkout(self.source.cache, self.source.credential)
-            items.append(QgsProjectItem(self, 'QCloud365 demo', str(path), 'qcloud365'))
+            items.append(QgsProjectItem(self, 'oneQGIS demo', str(path), 'qcloud365'))
         except Exception as exc:
             items.append(QgsErrorItem(self,str(exc),'qcloud365:/demo-error'))
         try:
@@ -98,7 +98,7 @@ class Browser(QgsDataItemProvider):
         self.credential = None
 
     def name(self):
-        return 'QCloud365'
+        return 'oneQGIS'
 
     def capabilities(self):
         return Qgis.DataItemProviderCapability.NetworkSources
@@ -151,7 +151,7 @@ def apply_updates(layer, changes):
     layer.triggerRepaint()
 
 
-class QCloud365:
+class OneQGIS:
     def __init__(self, iface):
         self.iface = iface
         self.timeline = None
@@ -184,7 +184,7 @@ class QCloud365:
         self.update = None
 
     def sign_in(self):
-        value, ok = QInputDialog.getText(self.iface.mainWindow(), 'QCloud365',
+        value, ok = QInputDialog.getText(self.iface.mainWindow(), 'oneQGIS',
                                          'Device token for ' + URL, QLineEdit.Password)
         if ok:
             self.update = None
@@ -192,7 +192,7 @@ class QCloud365:
                 child.synced = False
             self.provider.credential = value.strip()
             self.subscribe()
-            self.report('Refresh QCloud365 in Browser')
+            self.report('Refresh oneQGIS in Browser')
 
     def choices(self):
         return registered.choices(self.cache,self.provider.credential,fetch)
@@ -207,7 +207,7 @@ class QCloud365:
                 self.report('Sign in with a token that grants layer access.')
                 return
             names = [item['schema']+'.'+item['table']+' · '+item['shape'] for item in specs]
-            name,ok = QInputDialog.getItem(self.iface.mainWindow(),'QCloud365','Registered layer',names,0,False)
+            name,ok = QInputDialog.getItem(self.iface.mainWindow(),'oneQGIS','Registered layer',names,0,False)
             if ok:
                 path = self.open_copy(specs[names.index(name)])
                 self.iface.addProject(str(path))
@@ -265,13 +265,13 @@ class QCloud365:
             from qgis.PyQt.QtCore import Qt
             self.timeline = Timeline(self,URL)
             self.iface.addDockWidget(Qt.LeftDockWidgetArea,self.timeline)
-            self.iface.addPluginToMenu("QCloud365",self.timeline.toggleViewAction())
+            self.iface.addPluginToMenu("oneQGIS",self.timeline.toggleViewAction())
             self.login = QAction('Sign in', self.iface.mainWindow())
             self.login.triggered.connect(self.sign_in)
-            self.iface.addPluginToMenu('QCloud365', self.login)
+            self.iface.addPluginToMenu('oneQGIS', self.login)
             self.choose = QAction('Open registered layer…',self.iface.mainWindow())
             self.choose.triggered.connect(self.choose_layer)
-            self.iface.addPluginToMenu('QCloud365',self.choose)
+            self.iface.addPluginToMenu('oneQGIS',self.choose)
         QgsApplication.dataItemProviderRegistry().addProvider(self.provider)
         QgsProject.instance().readProject.connect(self.attach)
         QgsProject.instance().aboutToBeCleared.connect(self.disconnect)
@@ -280,12 +280,12 @@ class QCloud365:
     def unload(self):
         self.provider.credential = None
         if self.iface:
-            self.iface.removePluginMenu("QCloud365",self.timeline.toggleViewAction())
+            self.iface.removePluginMenu("oneQGIS",self.timeline.toggleViewAction())
             self.iface.removeDockWidget(self.timeline)
             self.timeline.deleteLater()
-            self.iface.removePluginMenu('QCloud365', self.login)
+            self.iface.removePluginMenu('oneQGIS', self.login)
             self.login.deleteLater()
-            self.iface.removePluginMenu('QCloud365',self.choose)
+            self.iface.removePluginMenu('oneQGIS',self.choose)
             self.choose.deleteLater()
         self.timer.stop()
         self.generation += 1
@@ -516,7 +516,7 @@ class QCloud365:
             if members:
                 self.spec = None
                 for item in members:
-                    child = QCloud365(self.iface)
+                    child = OneQGIS(self.iface)
                     child.provider = self.provider
                     child.member = project.fileName()
                     child.parent_sync = self
@@ -545,7 +545,7 @@ class QCloud365:
             self.observe()
             for signal,slot in self.signals():
                 signal.connect(slot)
-            self.report('QCloud365 active. Completed edits synchronize immediately.')
+            self.report('oneQGIS active. Completed edits synchronize immediately.')
 
     def observe(self):
         self.seen = self.scan(self.bound)
@@ -579,9 +579,9 @@ class QCloud365:
         if message != self.message:
             self.message = message
             if self.iface:
-                self.iface.messageBar().pushMessage('QCloud365', message, duration=5)
+                self.iface.messageBar().pushMessage('oneQGIS', message, duration=5)
             else:
-                print('QCloud365', message, flush=True)
+                print('oneQGIS', message, flush=True)
 
     def tick(self):
         if self.sessions:
@@ -674,3 +674,7 @@ class QCloud365:
             except Exception as e:
                 self.report(str(e))
         reply.finished.connect(finished)
+
+
+# Compatibility for existing plugin imports.
+QCloud365 = OneQGIS

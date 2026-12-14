@@ -35,10 +35,12 @@ if __name__ == '__main__':
     call(path,401,auth=False)
     assert b'Project settings' in call('/',200)
     for plugin in ('QField','QGIS'):
-        route = '/plugins/QCloud365-' + plugin + '.zip'
+        route = '/plugins/oneQGIS-' + plugin + '.zip'
         call(route,401,auth=False)
         with ZipFile(BytesIO(call(route,200))) as z:
             assert base.encode() in b''.join(z.read(f) for f in z.namelist())
+            assert b'name=oneQGIS' in z.read('qcloud365/metadata.txt')
+        call(route.replace('oneQGIS-', 'QCloud365-'),200)
     for route in ('/projects', '/QCloud365.zip'):
         call(route,401,auth=False)
         call(route,401)

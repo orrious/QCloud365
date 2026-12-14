@@ -3,7 +3,7 @@
 set -euo pipefail
 mkdir -p /tmp/test-tls
 cd /tmp/test-tls
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=QCloud365-Test-CA \
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=oneQGIS-Test-CA \
   -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
   -keyout ca.key -out ca.crt 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj /CN=localhost -keyout server.key -out server.csr 2>/dev/null

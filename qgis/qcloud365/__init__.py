@@ -1,3 +1,3 @@
 def classFactory(iface):
-    from .plugin import QCloud365
-    return QCloud365(iface)
+    from .plugin import OneQGIS
+    return OneQGIS(iface)

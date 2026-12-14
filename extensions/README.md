@@ -1,4 +1,4 @@
-# QCloud365 service plugins
+# oneQGIS service plugins
 
 ## Try the GeoJSON exporter
 
@@ -33,7 +33,7 @@ The app sends JSON via `POST /v1/run` on port 8080. A shortened request looks li
 
 ```json
 {
-  "api": 1, "job": 42, "project": "QCloud365 demo",
+  "api": 1, "job": 42, "project": "oneQGIS demo",
   "entry": "export", "trigger": "source.changed",
   "owner": "survey-export", "format": "geojson",
   "source": {
@@ -43,7 +43,7 @@ The app sends JSON via `POST /v1/run` on port 8080. A shortened request looks li
 }
 ```
 
-Point values contain owner, status, longitude and latitude in EPSG 4326. Deletions carry a null value. Plugin sources include the producing job ID and that worker's data. Return HTTP 200 and exactly one JSON field, e.g. `{"data":{"type":"FeatureCollection","features":[]}}`. Data must be an object or array. QCloud365 supplies the job, format and owner. It retains the latest successful publication. Failures appear on the dashboard and leave that publication intact.
+Point values contain owner, status, longitude and latitude in EPSG 4326. Deletions carry a null value. Plugin sources include the producing job ID and that worker's data. Return HTTP 200 and exactly one JSON field, e.g. `{"data":{"type":"FeatureCollection","features":[]}}`. Data must be an object or array. oneQGIS supplies the job, format and owner. It retains the latest successful publication. Failures appear on the dashboard and leave that publication intact.
 
 The prototype processes one job at a time, using the latest committed snapshot at execution. Pausing sync stops new dispatches. A crash can replay a job, so make external operations idempotent using the job ID. Failed jobs require a new trigger. Requests and responses are limited to 1 MiB each with a 10-second socket timeout. Job history currently has no retention limit.
 

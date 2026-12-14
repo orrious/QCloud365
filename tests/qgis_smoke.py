@@ -6,11 +6,11 @@ import os
 import time
 sys.path.insert(0, os.environ.get('TEST_PLUGIN',str(Path(__file__).resolve().parents[1] / 'qgis')))
 from qgis.core import QgsApplication, QgsBrowserModel, QgsProject, QgsFeature, QgsGeometry
-from qcloud365.plugin import QCloud365, scan
+from qcloud365.plugin import OneQGIS, scan
 
 app = QgsApplication([], False)
 app.initQgis()
-plugin = QCloud365(None)
+plugin = OneQGIS(None)
 plugin.cache = Path(sys.argv[1]).resolve()
 plugin.provider.cache = plugin.cache
 plugin.provider.credential = os.environ['OFFICE_TOKEN']
@@ -23,11 +23,11 @@ if registered:
         assert plugin.open_copy(selected).is_file()
 model = QgsBrowserModel()
 model.initialize()
-index = next(model.index(i,0) for i in range(model.rowCount()) if model.index(i,0).data() == 'QCloud365')
+index = next(model.index(i,0) for i in range(model.rowCount()) if model.index(i,0).data() == 'oneQGIS')
 root = model.dataItem(index)
 print('Browser:', root.name(),root.path(),flush=True)
 root.populate(True)
-label = 'client_test.trails' if registered else 'QCloud365 demo'
+label = 'client_test.trails' if registered else 'oneQGIS demo'
 children = [model.index(i,0,index) for i in range(model.rowCount(index))]
 print('Catalog:',[i.data() for i in children],flush=True)
 child_index = next(i for i in children if i.data()==label)

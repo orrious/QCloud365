@@ -9,12 +9,14 @@ from transport import LOCAL, origin
 
 ROOT = Path(__file__).parent
 PLUGINS = {
-    'QCloud365-QGIS.zip': ('qgis/qcloud365', ['__init__.py', 'metadata.txt', 'plugin.py', 'outbox.py', 'registered.py', 'design.py', 'timeline.py']),
-    'QCloud365-QField.zip': ('qfield', ['main.qml', 'LayerSync.qml', 'metadata.txt']),
+    'oneQGIS-QGIS.zip': ('qgis/qcloud365', ['__init__.py', 'metadata.txt', 'plugin.py', 'outbox.py', 'registered.py', 'design.py', 'timeline.py']),
+    'oneQGIS-QField.zip': ('qfield', ['main.qml', 'LayerSync.qml', 'metadata.txt']),
 }
+PLUGIN_ALIASES = {name.replace("oneQGIS-", "QCloud365-"): name for name in PLUGINS}
 
 
 def archive(name, public_url):
+    name = PLUGIN_ALIASES.get(name, name)
     endpoint = origin(public_url)
     folder, files = PLUGINS[name]
     stream = io.BytesIO()

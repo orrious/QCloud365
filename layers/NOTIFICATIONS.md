@@ -1,12 +1,12 @@
 # Live notifications
 
-QC365 keeps one PostgreSQL LISTEN connection per service process. Transactional triggers call `pg_notify` when a tracked table, project or conflict changes. A rollback produces no message. Connected applications keep a WebSocket open while a managed project or standalone layer is active. The service looks up membership and grants before routing any hints.
+oneQGIS keeps one PostgreSQL LISTEN connection per service process. Transactional triggers call `pg_notify` when a tracked table, project or conflict changes. A rollback produces no message. Connected applications keep a WebSocket open while a managed project or standalone layer is active. The service looks up membership and grants before routing any hints.
 
 ## Upgrading an installation
 
 - Update the app and both plugin packages. The QGIS 3 client needs the matching Qt WebSockets Python binding (`python3-pyqt5.qtwebsockets` on Ubuntu with Qt 5). Stock QField 4.4.1 on Ubuntu includes the QML module.
 - For Nginx, update the [proxy include](../deploy/nginx.conf) and reload the proxy. The upgrade needs HTTP/1.1 and the Upgrade and Connection headers. Deploy with WSS on the same HTTPS origin as the REST API. Only the local demo uses WS.
-- Grant the service role `TRIGGER` on each native `qgis_projects` table to detect changes from direct PostgreSQL writers. Restart the app to install the hooks. QC365 API writes also signal changes directly.
+- Grant the service role `TRIGGER` on each native `qgis_projects` table to detect changes from direct PostgreSQL writers. Restart the app to install the hooks. oneQGIS API writes also signal changes directly.
 - New Compose databases install [the DDL event trigger](../ci/ddl.sql) on first initialization. To enable automatic discovery on an existing Compose database, run `docker compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d qcloud365 < ci/ddl.sql` once as a database administrator. This is optional for existing registered layers. Without event-trigger privileges, restart or scan after changes to the schema. Keep elevated privileges out of the service account.
 
 ## Connecting an integration

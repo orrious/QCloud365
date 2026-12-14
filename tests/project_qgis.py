@@ -9,7 +9,7 @@ sys.path.insert(0,os.environ['TEST_PLUGIN'])
 from qgis.core import (QgsApplication,QgsProject,QgsDataSourceUri,QgsVectorLayer,
                        QgsRelation,QgsEditorWidgetSetup)
 from qgis.PyQt.QtGui import QColor
-from qcloud365.plugin import QCloud365,fetch,registered
+from qcloud365.plugin import OneQGIS,fetch,registered
 
 
 def publish(p):
@@ -37,7 +37,7 @@ def publish(p):
 
 def verify(p):
     from qcloud365.timeline import Timeline
-    plugin = QCloud365(None)
+    plugin = OneQGIS(None)
     plugin.provider.credential = os.environ['OFFICE_TOKEN']
     plugin.initGui()
     meta, = registered.project_choices(plugin.cache,plugin.provider.credential,fetch)
@@ -98,7 +98,7 @@ def verify(p):
     assert first,plugin.message
     plugin.unload()
     p.clear()
-    plugin = QCloud365(None)
+    plugin = OneQGIS(None)
     plugin.initGui()
     assert p.read(str(path))
     assert plugin.design.next()==first
@@ -139,7 +139,7 @@ def verify(p):
 
 
 def upgrade(p):
-    plugin = QCloud365(None)
+    plugin = OneQGIS(None)
     plugin.initGui()
     token = os.environ['OFFICE_TOKEN']
     meta, = json.loads(fetch('/v2/projects',token))['projects']

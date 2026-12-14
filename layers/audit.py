@@ -1,4 +1,4 @@
-"""QC365 container log. Never pass raw paths, headers, payloads or SQL."""
+"""oneQGIS container log. Never pass raw paths, headers, payloads or SQL."""
 import json
 import logging
 import sys
@@ -32,7 +32,7 @@ def route(path):
 class JsonLog(logging.Formatter):
     def format(self, record):
         data = dict(time=datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
-                    level=record.levelname, service='qc365',
+                    level=record.levelname, service="oneQGIS",
                     event=getattr(record, 'event', 'service.message'))
         if hasattr(record, 'fields'):
             data.update({k:v for k,v in record.fields.items() if k in _FIELDS})

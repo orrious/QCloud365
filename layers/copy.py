@@ -55,7 +55,7 @@ def project(spec, extent):
         </maplayer>
         <maplayer type="vector" geometry="{geom}" wkbType="{shape}" readOnly="1">
           <id>qc365_events</id><datasource>./features.gpkg|layername=qc365_events</datasource>
-          <layername>QC365 local journal</layername><provider encoding="UTF-8">ogr</provider>
+          <layername>oneQGIS local journal</layername><provider encoding="UTF-8">ogr</provider>
           <flags><Private>1</Private><Identifiable>0</Identifiable></flags>
         </maplayer>
       </projectlayers>

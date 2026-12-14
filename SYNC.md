@@ -4,7 +4,7 @@
 
 Each local feature change gets a UUID before the first request. A point's `uid` identifies the feature, and `rev` identifies the revision being edited. Neither is a change identifier.
 
-QC365 assigns each accepted change an independent database-local `ephemeral_id`. The API represents this number as a decimal string to preserve 64-bit precision. Keep using the UUID for retries. Never use the server number as a global identifier or synchronization cursor. Gaps are normal and concurrent transactions can commit out of sequence.
+oneQGIS assigns each accepted change an independent database-local `ephemeral_id`. The API represents this number as a decimal string to preserve 64-bit precision. Keep using the UUID for retries. Never use the server number as a global identifier or synchronization cursor. Gaps are normal and concurrent transactions can commit out of sequence.
 
 The server commits a receipt, the resulting history or conflict rows, and any plugin jobs in the same PostgreSQL transaction. Direct PostGIS changes get server numbers through the history table default. A no-op gets a receipt without an extra feature revision. A held proposal gets a conflict number and remains available for review. It has not changed the disputed feature.
 
@@ -29,7 +29,7 @@ Push one completed command at a time. The example changes only the status.
 ]}
 ```
 
-Clients send the locally observed values of edited fields in `expected` so that a queued edit cannot silently overwrite an unseen field merged by a preceding command. The service supports owner, status and geometry (a longitude and latitude pair). A deletion requires `"kind":"delete","changes":{}`. An explicitly grouped command has at most one change per feature. QC365 locks the affected rows in key order. A conflict holds the whole command. Separate commands can proceed independently.
+Clients send the locally observed values of edited fields in `expected` so that a queued edit cannot silently overwrite an unseen field merged by a preceding command. The service supports owner, status and geometry (a longitude and latitude pair). A deletion requires `"kind":"delete","changes":{}`. An explicitly grouped command has at most one change per feature. oneQGIS locks the affected rows in key order. A conflict holds the whole command. Separate commands can proceed independently.
 
 ```json
 {"ack":{"a2742e56-894c-4ce3-ab4a-5bb24d33e1b2":"742"},"held":false,"revisions":{"1":3}}

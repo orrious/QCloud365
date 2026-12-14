@@ -88,7 +88,7 @@ def field(home, actions, expected, launch=False):
         conf.write_text('[General]\nenableInfoCollection=false\nwidth=410\nheight=720\n'
                         '[QField]\nCollectionFormShownV2=true\n[qfield]\n'
                         +key+'uuid=qcloud365\n'+key+'userEnabled=true\n'+key+'permissionGranted=true\n')
-    with ZipFile(io.BytesIO(archive('QCloud365-QField.zip', Transport.environment().origin))) as z:
+    with ZipFile(io.BytesIO(archive('oneQGIS-QField.zip', Transport.environment().origin))) as z:
         source = z.read('qcloud365/main.qml').decode().rstrip()[:-1]
         (folder/'LayerSync.qml').write_bytes(z.read('qcloud365/LayerSync.qml'))
     source = source.replace('property string credential: ""', 'property string credential: "' + os.environ['FIELD_TOKEN'] + '"')
@@ -141,7 +141,7 @@ def field(home, actions, expected, launch=False):
                     raise RuntimeError("QField did not stop")
         if "REPLAY_DONE" not in trace:
             raise TimeoutError("QField never reached the expected state\n" + trace[-3000:])
-    print('\n'.join(s for s in trace.splitlines() if 'QCloud365' in s or 'CHECK' in s),flush=True)
+    print('\n'.join(s for s in trace.splitlines() if 'oneQGIS' in s or 'CHECK' in s),flush=True)
     for item in expected:
         if item not in trace:
             raise AssertionError('Missing '+item+'\n'+trace[-2500:])
@@ -165,7 +165,7 @@ def check_external_client():
 
 
 def run(home):
-    with ZipFile(io.BytesIO(archive('QCloud365-QGIS.zip', Transport.environment().origin))) as z:
+    with ZipFile(io.BytesIO(archive('oneQGIS-QGIS.zip', Transport.environment().origin))) as z:
         z.extractall(home/'qgis')
     install(ROOT/'seed')
     import layers.events
@@ -285,7 +285,7 @@ def run(home):
         assert c.fetchall()==[('INSERT','office'),('DELETE','field')]
     print('PASS: Catalog, dynamic working copies, office and field edits on a registered LineString.')
     assert LoseFirstReceipt.recovered == {'office','field'}
-    print('PASS: Both clients retried the original local UUID and recovered identical QC365 IDs.')
+    print('PASS: Both clients retried the original local UUID and recovered identical oneQGIS IDs.')
     print('PASS: Both clients, offline restart, direct SQL, merge and move/delete conflict.')
     os.environ['QC365_PROJECT_SCHEMAS'] = 'client_projects'
     os.environ['QC365_PROJECT_EDITORS'] = 'office'

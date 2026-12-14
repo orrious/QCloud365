@@ -1,4 +1,4 @@
-# QCloud365 GIS synchronization service
+# oneQGIS GIS synchronization service
 Working requirements · Draft 47
 
 **Goal** — Office and field staff share the same projects and layers. They can work through connectivity loss, see other users’ committed changes and reconcile conflicting edits without silently losing work.
@@ -90,7 +90,7 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 ## Decision 12 · Authentication
 
-**Agreed.** Authenticate the person using QC365. A device identifies a session and must not own user permissions or authorship. Support any standards-compliant OpenID Connect provider.
+**Agreed.** Authenticate the person using oneQGIS. A device identifies a session and must not own user permissions or authorship. Support any standards-compliant OpenID Connect provider.
 
 **Proposed implementation.** Use the system browser and Authorization Code with PKCE for native clients. Map the verified issuer and subject together to an internal user ID. Use this stable ID for authorship and offline retry ownership. Allow a user to revoke an individual session. Bind pending changes to their original author across sign-outs and account switches.
 
@@ -173,7 +173,7 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 **Agreed.** Users can browse and synchronize authorized PostGIS layers without opening a synchronized project. Whenever a user adds a layer from any data source, offer two choices.
 
-- **Import into QCloud365 project** — Carry out the import. If QCloud365 already has access to the source PostGIS layer, mount it by reference in the selected project. Reuse the existing data and history without copying the table. Apply the existing permissions, registration and view rules. For other sources, follow Decision 27.
+- **Import into oneQGIS project** — Carry out the import. If oneQGIS already has access to the source PostGIS layer, mount it by reference in the selected project. Reuse the existing data and history without copying the table. Apply the existing permissions, registration and view rules. For other sources, follow Decision 27.
 - **Keep separate** — Leave the layer out of the saved project. Standalone PostGIS layers retain independent synchronization. Local reference files follow Decision 28.
 
 ## Decision 30 · Project storage and layer import destinations
@@ -182,7 +182,7 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 ## Decision 31 · Multiple PostgreSQL databases
 
-**Agreed.** A single QCloud365 project can reference layers from multiple registered PostgreSQL databases, including databases on different servers. Mount accessible layers in place and respect each source database’s permissions and row-level security.
+**Agreed.** A single oneQGIS project can reference layers from multiple registered PostgreSQL databases, including databases on different servers. Mount accessible layers in place and respect each source database’s permissions and row-level security.
 
 ## Decision 32 · Partial database availability
 
@@ -190,17 +190,17 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 ## Decision 33 · User identity across databases
 
-**Agreed.** Allow one authenticated QCloud365 identity to map to a different approved PostgreSQL role on each registered server. Users sign in once. Each database enforces its own grants and row-level security for the mapped role.
+**Agreed.** Allow one authenticated oneQGIS identity to map to a different approved PostgreSQL role on each registered server. Users sign in once. Each database enforces its own grants and row-level security for the mapped role.
 
 **Agreed.** Support direct user mappings and identity-provider group mappings on each database server. Combine all approved permissions through PostgreSQL role memberships.
 
-**Agreed.** Preserve existing PostgreSQL login access. Linking, unlinking, provisioning, revoking a QC365 session or removing a mapping must never change an existing role’s LOGIN attribute, password, validity period or independently managed memberships. If a role cannot be assumed safely, deny the QC365 mapping and leave the database role unchanged.
+**Agreed.** Preserve existing PostgreSQL login access. Linking, unlinking, provisioning, revoking a oneQGIS session or removing a mapping must never change an existing role’s LOGIN attribute, password, validity period or independently managed memberships. If a role cannot be assumed safely, deny the oneQGIS mapping and leave the database role unchanged.
 
-**Agreed.** Show a **PostGIS login** checkbox next to each user for the selected PostgreSQL server. Administrators can explicitly grant direct login. Track who authorized the change, the affected user and server, the mapped role, the previous and resulting LOGIN attributes and the time. Display the current database state separately from whether QC365 manages it.
+**Agreed.** Show a **PostGIS login** checkbox next to each user for the selected PostgreSQL server. Administrators can explicitly grant direct login. Track who authorized the change, the affected user and server, the mapped role, the previous and resulting LOGIN attributes and the time. Display the current database state separately from whether oneQGIS manages it.
 
 **Proposed implementation.** Read rolcanlogin from pg_roles. PostgreSQL LOGIN applies to the role across the cluster. Explain that database CONNECT privileges, authentication configuration and credentials still determine whether a connection succeeds. Only a dedicated administration operation may change LOGIN. Check the role identity and current state again at submission, reject stale changes and audit the result. Never modify passwords as a side effect. Disable the checkbox when status is unknown or when a role is shared by multiple users.
 
-**Proposed implementation.** Map an existing approved role when available. Only newly provisioned QC365 roles default to NOLOGIN. A separate provisioning process reconciles only QC365-managed memberships from approved direct grants and verified group claims. Reject unapproved roles and privileged membership paths. Never use an identity claim directly as a SQL role name. Keep membership administration out of the request login. Fail closed when membership information is stale, and ensure revocations apply before accepting offline work. Test PostgreSQL policy composition, including restrictive policies, under the resulting user role.
+**Proposed implementation.** Map an existing approved role when available. Only newly provisioned oneQGIS roles default to NOLOGIN. A separate provisioning process reconciles only oneQGIS-managed memberships from approved direct grants and verified group claims. Reject unapproved roles and privileged membership paths. Never use an identity claim directly as a SQL role name. Keep membership administration out of the request login. Fail closed when membership information is stale, and ensure revocations apply before accepting offline work. Test PostgreSQL policy composition, including restrictive policies, under the resulting user role.
 
 ## Decision 34 · Restricted layers
 
@@ -208,7 +208,7 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 ## Decision 35 · Revoked read access to cached layers
 
-**Agreed.** Once QCloud365 confirms that read access has been revoked, automatically remove the affected layer data from the user’s local cache and show the restricted-layer placeholder from Decision 34. Securely isolate pending edits for authorized review under Decision 14 before removing the cache. A network outage or expired session alone does not establish revocation.
+**Agreed.** Once oneQGIS confirms that read access has been revoked, automatically remove the affected layer data from the user’s local cache and show the restricted-layer placeholder from Decision 34. Securely isolate pending edits for authorized review under Decision 14 before removing the cache. A network outage or expired session alone does not establish revocation.
 
 ## Decision 36 · Local data encryption
 
@@ -226,11 +226,11 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 ## Decision 39 · Concurrent users per layer
 
-**Agreed.** QCloud365 should meet the synchronization target in Decision 38 with 100 users connected to the same layer at once across QGIS and QField.
+**Agreed.** oneQGIS should meet the synchronization target in Decision 38 with 100 users connected to the same layer at once across QGIS and QField.
 
 ## Decision 40 · Editing throughput per layer
 
-**Agreed.** With 100 concurrent users on one layer, QCloud365 should meet the two-second target for at least 95% of routine edits at a sustained rate of 10 edits per second and during bursts of 50 edits per second.
+**Agreed.** With 100 concurrent users on one layer, oneQGIS should meet the two-second target for at least 95% of routine edits at a sustained rate of 10 edits per second and during bursts of 50 edits per second.
 
 ## Decision 41 · QField acceptance environment
 
@@ -244,7 +244,7 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 ## Decision 43 · Containers and management
 
-**Agreed.** Develop, package, test and deploy QCloud365 using containers. Provide a web interface for management and configuration. Keep stock QField on Ubuntu as the client acceptance gate.
+**Agreed.** Develop, package, test and deploy oneQGIS using containers. Provide a web interface for management and configuration. Keep stock QField on Ubuntu as the client acceptance gate.
 
 **Prototype scope.** Docker Compose runs PostGIS and the service, including the local management UI. Administrators can inspect activity, edit the project catalog name and pause or resume client synchronization. The QGIS and QField plugins install into their respective applications.
 
@@ -254,6 +254,6 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 ## Decision 45 · Service plugins
 
-**Agreed.** QCloud365 supports server-side plugins for workflows such as DXF synchronization. Additional formats, data owners and entry points can be introduced independently of the QGIS and QField plugins.
+**Agreed.** oneQGIS supports server-side plugins for workflows such as DXF synchronization. Additional formats, data owners and entry points can be introduced independently of the QGIS and QField plugins.
 
 **Prototype scope.** An operator installs a container and a versioned manifest. An administrator enables individual entry points. Each can read a declared source and publish under its own output owner. The first example exports GeoJSON. DXF import and write-back to managed layers remain future work.

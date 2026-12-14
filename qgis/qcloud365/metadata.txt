@@ -1,9 +1,9 @@
 [general]
-name=QCloud365
+name=oneQGIS
 qgisMinimumVersion=3.40
-description=Browse and synchronize QCloud365 projects and layers
+description=Browse and synchronize oneQGIS projects and layers
 about=Shared projects, registered layers and demo. Completed commands synchronize independently of local saves.
-version=0.7.0
-author=QCloud365 prototype
+version=0.8.0
+author=oneQGIS prototype
 email=demo@example.invalid
 experimental=True

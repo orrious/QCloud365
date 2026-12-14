@@ -287,7 +287,7 @@ Item {
         }
     }
     function report(message) {
-        if (status !== message) console.log("QCloud365", message)
+        if (status !== message) console.log("oneQGIS", message)
         status = message
     }
     function request(route, data, done) {
@@ -326,7 +326,7 @@ Item {
             projects = items || []
             if (!items) report("Offline · retrying")
             else if (!pointsLayer) report("Choose a project")
-            console.log("QCloud365 catalog", projects.length)
+            console.log("oneQGIS catalog", projects.length)
         })
     }
     function openDemo() {
@@ -341,7 +341,7 @@ Item {
                     return
                 }
                 root.importingDemo = true
-                iface.importUrl(endpoint + ticket.path, "QCloud365 demo", true)
+                iface.importUrl(endpoint + ticket.path, "oneQGIS demo", true)
             })
         }
     }
@@ -429,7 +429,7 @@ Item {
         Timer { id: historyRefresh; interval: 300; onTriggered: historyPanel.load(false) }
         contentItem: Column {
             spacing: 4
-            Label { text: "QC365 Timeline"; font.bold: true; padding: 8 }
+            Label { text: "oneQGIS Timeline"; font.bold: true; padding: 8 }
             Row {
                 Button { text: "Latest"; onClicked: historyPanel.load(false) }
                 Button { text: "Older"; enabled: !!historyPanel.before; onClicked: historyPanel.load(true) }
@@ -527,12 +527,12 @@ Item {
         width: root.cellWidth
         iconSource: QfTheme.getThemeVectorIcon("ic_cloud_active_24dp")
         iconColor: "#137865"
-        label: "QCloud365\nprojects"
+        label: "oneQGIS\nprojects"
         onClicked: root.browse()
     }
     Button {
         id: toolbar
-        text: root.issues || root.updated ? "365 !" : "365"
+        text: root.issues || root.updated ? "oneQGIS !" : "oneQGIS"
         visible: !!root.pointsLayer
         onClicked: root.browse()
     }
@@ -547,7 +547,7 @@ Item {
         background: Rectangle { radius: 12; color: QfTheme.mainBackgroundColor }
         contentItem: Column {
             spacing: 12
-            Label { color: QfTheme.mainTextColor; text: "QCloud365"; font.bold: true; font.pixelSize: 22 }
+            Label { color: QfTheme.mainTextColor; text: "oneQGIS"; font.bold: true; font.pixelSize: 22 }
             Button { text: "Project timeline"; visible: !!root.activeProject; onClicked: { historyPanel.open(); picker.close() } }
             Label { color: QfTheme.mainTextColor; visible: root.updated; width: parent.width
                 text: "Project update waiting for sync. Close forms and this picker to continue."
@@ -590,7 +590,7 @@ Item {
             }
             Button {
                 id: openButton
-                text: root.cached ? "Open QCloud365 demo · cached" : (root.projects.length ? root.projects[0].name : "Waiting for service")
+                text: root.cached ? "Open oneQGIS demo · cached" : (root.projects.length ? root.projects[0].name : "Waiting for service")
                 enabled: !!root.cached || root.projects.length > 0
                 width: parent.width
                 height: 48
@@ -623,7 +623,7 @@ Item {
         actions = iface.findItemByObjectName("welcomeActionsContainer")
         if (actions) actions.insertItem(1,welcome)
         iface.addItemToPluginsToolbar(toolbar)
-        console.log("QCloud365 ready", actions)
+        console.log("oneQGIS ready", actions)
         attach()
     }
 }

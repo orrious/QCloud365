@@ -1,4 +1,4 @@
-name: QCloud365
+name: oneQGIS
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read

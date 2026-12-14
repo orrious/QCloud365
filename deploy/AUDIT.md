@@ -1,4 +1,4 @@
-# QC365 container audit log
+# oneQGIS container audit log
 
 The application container writes newline-delimited JSON to stdout. To follow
 the records locally, run the command below from the Compose project directory.
@@ -38,6 +38,6 @@ delivery across crashes or provide tamper-proof retention.
 Direct PostgreSQL logins, role edits, password resets and changes at an
 external identity provider take place outside this HTTP process. Collect those
 events at the database and provider. Use their security event records, never
-raw password-bearing statements. QC365 does not yet ingest these feeds or
+raw password-bearing statements. oneQGIS does not yet ingest these feeds or
 schedule notifications for dormant credentials reaching expiry. Data edits
 made directly in PostGIS remain tracked by registered-layer history triggers.

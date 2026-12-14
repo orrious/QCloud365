@@ -1,8 +1,12 @@
-# QCloud365 · Offline PostGIS synchronization
+# oneQGIS · Offline PostGIS synchronization
 
 **The tested workflow runs on stock QField 4.4.1 for Linux.** QGIS 3.40.6 gets a Browser provider. QField gets an app plugin that adds a project picker to the welcome screen using the existing `welcomeActionsContainer`. This depends on a named UI component in QField. Future versions may change it.
 
 [Sync v2 and upgrade instructions](SYNC.md) · [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
+## Upgrading from QCloud365
+
+Install the oneQGIS ZIPs over the existing plugins. Keep the same server URL, profile, and Compose project. The plugin directories, local revision stores, queued changes, database schema, Compose volume, `QC365_*` configuration, and demo filenames retain their original identifiers. Existing download links remain valid. Existing project names are preserved.
+
 
 ## Native server components
 
@@ -28,8 +32,8 @@ The [C++20 access checks, layer registry, sync engine and WebSocket event loop](
 
 [Configure automatic discovery and synchronize additional layers](layers/README.md). In **Device access**, select the registered layers to grant when issuing a token. Each layer opens as its own local project. The original two-point demo remains available separately.
 
-- **QGIS** — Sign in, refresh **QCloud365** in Browser and expand a registered layer to download it. Open the project underneath it. You can also choose **Plugins → QCloud365 → Open registered layer…**. After refresh, cached projects open directly.
-- **QField** — Open **QCloud365 projects**, sign in and choose a layer. A cached entry can reopen offline. Use **365** to sign in again after restarting.
+- **QGIS** — Sign in, refresh **oneQGIS** in Browser and expand a registered layer to download it. Open the project underneath it. You can also choose **Plugins → oneQGIS → Open registered layer…**. After refresh, cached projects open directly.
+- **QField** — Open **oneQGIS projects**, sign in and choose a layer. A cached entry can reopen offline. Use **oneQGIS** to sign in again after restarting.
 
 Both clients download a GeoPackage on first use and exchange changes through the layer API thereafter. Use a separate profile per person and service. Back up working copies and checkpoints together. See [client limitations](layers/README.md#client-working-copies) before testing.
 
@@ -54,7 +58,7 @@ docker compose up --build --wait -d
 
 Run the configuration script once. It generates separate passwords in a local, ignored `.env` file. Keep this file with your deployment. The database initializes its roles only on the first start. PostGIS persists in a named volume and has no published port.
 
-Open [QCloud365 management](http://127.0.0.1:8765/) and sign in as **admin** using `ADMIN_PASSWORD` from `.env`. Inspect the latest changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
+Open [oneQGIS management](http://127.0.0.1:8765/) and sign in as **admin** using `ADMIN_PASSWORD` from `.env`. Inspect the latest changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
 
 **Local proof of concept only.** Use synthetic data and disposable profiles. The local demo uses HTTP Basic authentication on loopback. The service requires a device token for client access. Each token covers the demo and any selected layers. Keep separate profiles per person. Cached copies survive sign-out and revocation.
 
@@ -64,8 +68,8 @@ Use **Device access** in the dashboard to issue one token per person and device.
 
 Use the current ZIPs from the dashboard, including when upgrading an existing deployment. Plugin version 0.3 adds the registered layer picker. Back up your database and local working copies before upgrading. New QField working copies include the change journal. Finish syncing and back up older copies before switching to a fresh profile and downloading again. Existing history and conflicts remain in place.
 
-1. **QGIS** — Install `QCloud365-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable QCloud365. Choose Plugins → QCloud365 → Sign in and paste the token. Refresh and expand QCloud365 in Browser and open QCloud365 demo. Completed commands enter the local queue immediately. QGIS controls when the working layer is saved. Exit edit mode to receive incoming changes.
-2. **QField** — Install `QCloud365-QField.zip` as an app plugin in Settings → Plugins, then enable it. Choose QCloud365 projects on the welcome screen, enter the token and open the demo. On subsequent launches use the cached copy. The **365** button shows status and lets you sign in again. Close forms and return to browse mode to receive incoming changes.
+1. **QGIS** — Install `oneQGIS-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable oneQGIS. Choose Plugins → oneQGIS → Sign in and paste the token. Refresh and expand oneQGIS in Browser and open oneQGIS demo. Completed commands enter the local queue immediately. QGIS controls when the working layer is saved. Exit edit mode to receive incoming changes.
+2. **QField** — Install `oneQGIS-QField.zip` as an app plugin in Settings → Plugins, then enable it. Choose oneQGIS projects on the welcome screen, enter the token and open the demo. On subsequent launches use the cached copy. The **oneQGIS** button shows status and lets you sign in again. Close forms and return to browse mode to receive incoming changes.
 3. **Edit** — Change the owner or status of either existing point, or move it. Keep both attributes populated. The two applications maintain separate local working copies. No desktop export or manual transfer is needed.
 4. **Offline test** — Run `docker compose stop app`. Change the owner of the left point in QField and save the form. Move the right point. Close QField. In `docker compose exec db psql -U qcloud365_app -d qcloud365`, execute the following SQL.
 
@@ -122,7 +126,7 @@ docker compose restart app
 docker compose exec app python3 -m unittest discover -s tests -v
 docker compose exec app python3 tests/admin_smoke.py
 docker compose exec app python3 package.py
-docker compose exec -T app tar -C /app/dist -cf - QCloud365-QField.zip QCloud365-QGIS.zip | tar -C dist -xf -
+docker compose exec -T app tar -C /app/dist -cf - oneQGIS-QField.zip oneQGIS-QGIS.zip | tar -C dist -xf -
 docker compose down
 ```
 

@@ -1,6 +1,6 @@
 # Shared PostgreSQL projects
 
-Use a trusted QGIS author and a disposable database for this prototype. QGIS saves the authoritative project as a QGZ in the native `qgis_projects` table. QCloud365 reads that table and the registered layer histories. QField can download the complete project without a desktop export.
+Use a trusted QGIS author and a disposable database for this prototype. QGIS saves the authoritative project as a QGZ in the native `qgis_projects` table. oneQGIS reads that table and the registered layer histories. QField can download the complete project without a desktop export.
 
 ## Configure the service
 
@@ -20,7 +20,7 @@ Use a trusted QGIS author and a disposable database for this prototype. QGIS sav
 
 ## Work with a project
 
-In QGIS, sign in, refresh **QCloud365** in Browser, expand the project and open the item under it. In QField, sign in from **QCloud365 projects** and choose the same project. Each managed project appears once. Reopening resumes the last working copy first so that pending changes can reach the service before an update. Both clients retain the QGIS layer IDs and original field names, tree, renderer, form configuration, relations and settings. Each source has its own GeoPackage, journal and checkpoint. Editing two layers produces separate sync requests. PostgreSQL constraints still apply, including when a child insert reaches the database before its parent.
+In QGIS, sign in, refresh **oneQGIS** in Browser, expand the project and open the item under it. In QField, sign in from **oneQGIS projects** and choose the same project. Each managed project appears once. Reopening resumes the last working copy first so that pending changes can reach the service before an update. Both clients retain the QGIS layer IDs and original field names, tree, renderer, form configuration, relations and settings. Each source has its own GeoPackage, journal and checkpoint. Editing two layers produces separate sync requests. PostgreSQL constraints still apply, including when a child insert reaches the database before its parent.
 
 ## Automatic design changes
 
@@ -28,7 +28,7 @@ Authorized QGIS authors edit the project normally. The plugin listens for QGIS p
 
 The service accepts edits from any authorized client. Clients [subscribe to WebSocket notifications](NOTIFICATIONS.md) for their active workspace. QGIS and QField reconcile on connection and after a matching change. QField consumes design changes and edits features. Design authoring is available through QGIS and the REST API.
 
-The service combines edits to separate sections. Within a section, it compares the original, proposed and current XML values. Independent attributes, text and identifiable child elements can merge. Conflicting values and ambiguous lists are held for review. QC365 retains the proposal and original receipt. Reusing the UUID with another payload is rejected. An unresolved design conflict holds back automatic project replacement. There is no conflict resolution dialog yet.
+The service combines edits to separate sections. Within a section, it compares the original, proposed and current XML values. Independent attributes, text and identifiable child elements can merge. Conflicting values and ambiguous lists are held for review. oneQGIS retains the proposal and original receipt. Reusing the UUID with another payload is rejected. An unresolved design conflict holds back automatic project replacement. There is no conflict resolution dialog yet.
 
 ## REST integration
 
@@ -48,7 +48,7 @@ Use the same HTTPS origin and bearer device token as for feature sync. Every int
 | before | Original XML at the time of editing |
 | xml | Proposed section XML |
 
-A success response contains `ack` mapping the UUID to a decimal server ID, `held` and the resulting `base`. Save the receipt locally. On timeout retry the identical request. If held, retain the proposed edit and show the conflict. Pull the latest merged XML using the previous checkpoint before making further edits. The history table `qcloud365.project_history` joins `qcloud365.receipt` on `change_id` for the actor, timestamp, request and receipt. The PostgreSQL project trigger signals direct native QGIS writes. These writes do not produce QC365 receipts.
+A success response contains `ack` mapping the UUID to a decimal server ID, `held` and the resulting `base`. Save the receipt locally. On timeout retry the identical request. If held, retain the proposed edit and show the conflict. Pull the latest merged XML using the previous checkpoint before making further edits. The history table `qcloud365.project_history` joins `qcloud365.receipt` on `change_id` for the actor, timestamp, request and receipt. The PostgreSQL project trigger signals direct native QGIS writes. These writes do not produce oneQGIS receipts.
 
 ## Switching versions
 
@@ -62,6 +62,6 @@ The active copy stays open while every layer and design queue sends pending edit
 
 - This is a full download for small projects. The source must be a QGZ containing one QGS, up to 32 MiB. Only direct, unfiltered, single-use registered vector tables in the same database are supported. Projects with missing grants or unsupported sources are omitted entirely.
 - Reserve `geom`, `_qc_fid` and `qc_rev` in the attribute list. Keys are represented locally as text. Test joins and generated keys with your own data. Offline remapping of new parent and child keys across tables is unsupported.
-- Embedded QGIS form widgets are supported. External UI files, custom SVGs, auxiliary databases, Python initialization and other bundled resources are outside this checkout. QC365 preserves other archive members on the server.
+- Embedded QGIS form widgets are supported. External UI files, custom SVGs, auxiliary databases, Python initialization and other bundled resources are outside this checkout. oneQGIS preserves other archive members on the server.
 - The 64 KiB request limit includes original and proposed XML. Larger edits remain queued. Existing native QGIS writers can still overwrite the entire project when they save directly.
 - Use a separate profile per identity. Revoking access blocks further transfers and leaves downloaded files on the device. Keep the service private.

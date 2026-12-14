@@ -210,7 +210,7 @@ class Subscription:
                 self.name = spec['schema']+'.'+spec['table']
                 self.topics.add('layer:'+spec['id'])
             elif set(request)=={'token','demo'} and request['demo'] is True:
-                self.name = 'QCloud365 demo'
+                self.name = 'oneQGIS demo'
                 self.topics.add('demo')
             else:
                 raise access.Forbidden()

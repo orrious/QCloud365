@@ -1,4 +1,4 @@
-# QC365 native server components
+# oneQGIS native server components
 
 The application container builds a C++20 extension with pybind11, libpq, OpenSSL and
 nlohmann/json. Rebuild the app image after changes to native code, including

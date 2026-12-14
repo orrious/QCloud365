@@ -11,7 +11,7 @@ if (root / 'points.gpkg').exists():
     raise SystemExit("Use a new directory, never replace a working copy")
 p = QgsProject.instance()
 p.setFileName(str(root / 'QCloud365.qgs'))
-p.setTitle('QCloud365 demo')
+p.setTitle('oneQGIS demo')
 mem = QgsVectorLayer('Point?crs=EPSG:4326&field=uid:string&field=owner:string&field=status:string', 'points', 'memory')
 for i in [1,2]:
     f = QgsFeature(mem.fields())

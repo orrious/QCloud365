@@ -80,7 +80,7 @@ class Outbox:
                 key = edit['uid']
                 server_id = reply['ack'][edit['id']]
                 if not isinstance(server_id,str) or not server_id.isdigit():
-                    raise ValueError('Invalid QC365 ID')
+                    raise ValueError('Invalid oneQGIS ID')
                 db.execute('INSERT INTO receipts VALUES(?,?,?,?)',
                            (edit['id'],server_id,reply['held'],reply['revisions'][key]))
                 rev = edit['rev'] if reply['held'] else reply['revisions'][key]

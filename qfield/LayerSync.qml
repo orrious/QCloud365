@@ -301,7 +301,7 @@ Item {
             const receipts = []
             for (const e of sent.body.edits) {
                 const number = reply.ack[e.id]
-                if (typeof number !== "string" || !/^[0-9]+$/.test(number)) throw Error("Unexpected QC365 receipt")
+                if (typeof number !== "string" || !/^[0-9]+$/.test(number)) throw Error("Unexpected oneQGIS receipt")
                 let key = e.uid
                 if (layerSpec && e.kind==="insert" && !reply.held) {
                     key = reply.keys[e.uid]
