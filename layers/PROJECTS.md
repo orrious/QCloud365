@@ -24,7 +24,15 @@ In QGIS, sign in, refresh **QCloud365** in Browser, expand the project and open 
 
 In QGIS, save local design edits, then choose **Plugins → QCloud365 → Publish project section…**. Select one section at a time. For example, `renderer-v2` controls symbology, `fieldConfiguration` controls widgets, `attributeEditorForm` controls form layout and `relations` contains project relationships. Publish each affected section. Zoom, current extent, layer visibility and temporary filters are excluded. Publishing locks the project row, compares the section to the downloaded baseline and updates only that section. A conflicting edit returns HTTP 409. Open the newest revision, compare both copies and reapply the desired change. An offline author can save locally and publish after reconnecting.
 
-Active clients check the catalog every 30 seconds. Refresh Browser or reopen the picker to get the new revision. Finish syncing the previous copy before switching. Each revision has separate working files. Reopen an old cached entry to finish its outstanding work. No pending edits move automatically. Feature changes use the same registered layer history across versions and projects.
+## Automatic project updates
+
+Both clients check the catalog on connection and every 30 seconds while a shared project is open. When the project changes, the current copy stays active while every layer sends its pending edits and checks for conflicts. This includes layers removed from the new definition. Once all layers are synchronized, the client opens the new revision automatically. Each revision retains its own working files and checkpoints.
+
+- In QField, close forms and the project picker and finish digitizing. The plugin checks each GeoPackage journal before requesting a download and again before starting the import.
+- In QGIS, finish editing and close edit mode. Unsaved project changes, a locally saved project definition or a working copy created before version 0.5 prevent automatic switching. Publish any desired design changes and open the latest entry in Browser manually in these cases.
+- If synchronization fails, a grant is lost or a conflict is recorded, the previous copy remains available. Review any outstanding changes before manually switching. The previous revision stays on disk even after a successful update.
+
+Feature changes use the same registered layer history across versions and projects. Project updates download a complete working copy. Budget local space for both revisions.
 
 ## Limits
 

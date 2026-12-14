@@ -31,6 +31,17 @@ Item {
     readonly property bool updated: !!updateTarget
     property int projectEpoch: 0
     property int catalogRequest: 0
+    property var updateRequest: null
+    Timer {
+        id: ticketTimeout
+        interval: 5000
+        onTriggered: {
+            if (root.updateRequest) root.updateRequest.abort()
+            root.updateRequest = null
+            root.upgrading = false
+            root.updateTarget = null
+        }
+    }
     Timer {
         interval: 200
         repeat: true
@@ -53,8 +64,11 @@ Item {
             return
         }
         upgrading = true
-        request("/v2/projects/"+meta.id+"/"+meta.version+"/tickets",{},function(ticket) {
+        ticketTimeout.restart()
+        updateRequest = request("/v2/projects/"+meta.id+"/"+meta.version+"/tickets",{},function(ticket) {
             if (epoch!==projectEpoch) return
+            ticketTimeout.stop()
+            updateRequest = null
             upgrading = false
             if (!ticket || !ticket.path.startsWith("/download/")) {
                 updateTarget = null
@@ -113,6 +127,9 @@ Item {
     function detach() {
         activeProject = null
         projectEpoch++
+        ticketTimeout.stop()
+        if (updateRequest) updateRequest.abort()
+        updateRequest = null
         updateTarget = null
         upgrading = false
         primary.reset()

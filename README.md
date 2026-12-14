@@ -6,7 +6,7 @@
 
 ## Multi-layer projects
 
-[Set up PostgreSQL project synchronization](layers/PROJECTS.md). Open the same version in QGIS and QField with its symbology, forms, relationships and settings. Authorized QGIS authors can publish individual design sections. Each layer synchronizes edits independently.
+[Set up PostgreSQL project synchronization](layers/PROJECTS.md). Open the same version in QGIS and QField with its symbology, forms, relationships and settings. Authorized QGIS authors can publish individual design sections. Each layer synchronizes edits independently. Clients automatically open a new project revision after pending edits have synchronized and editing has stopped.
 
 ## Registered PostGIS layers
 
@@ -70,7 +70,7 @@ SELECT uid, base_rev, server_rev, fields, proposal FROM qcloud365.conflicts;
 - **Shared projects** use GET /v2/projects. The original demo uses GET /projects and GET /QCloud365.zip. PostgreSQL holds a static starter package with two points at revision 1. Each client opens the local copy and catches up from history. The table qcloud365.points is authoritative for live features.
 - **Capture** uses a PostgreSQL trigger in the same transaction as every insert, update or delete, including direct SQL. An offline device retains its latest local feature values in GeoPackage. QField stores the base revision per point in Qt Quick LocalStorage (SQLite). QGIS uses a SQLite queue. Both clients store local UUIDs and server-issued IDs.
 - **Exchange** uses [incremental sync](SYNC.md) for changes, explicit deletes, server receipts and revision-based pulls. Retries of a committed command return its original IDs. Independent fields merge, and conflicts are recorded for review.
-- **Scope** includes versioned multi-layer working copies, standalone registered layers and the original two-point demo. Automatic project replacement, conflict resolution UI, WebSockets, production authorization and the planned load targets remain open.
+- **Scope** includes versioned multi-layer working copies, standalone registered layers and the original two-point demo. Conflict resolution UI, WebSockets, production authorization and the planned load targets remain open.
 - **Next test** uses an actual mobile device and native editing gestures. Validate app suspension, incoming edits while a form is open, and recovery after force-close. Android and iOS packaging, plugin availability and device network policies remain unverified.
 
 ## Future CAD interoperability

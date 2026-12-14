@@ -160,6 +160,7 @@ class QCloud365:
         self.spec = None
         self.sessions = []
         self.member = None
+        self.synced = False
         self.version_check = QTimer()
         self.version_check.setInterval(30000)
         self.version_check.timeout.connect(self.check_version)
@@ -170,6 +171,9 @@ class QCloud365:
         value, ok = QInputDialog.getText(self.iface.mainWindow(), 'QCloud365',
                                          'Device token for ' + URL, QLineEdit.Password)
         if ok:
+            self.update = None
+            for child in self.sessions:
+                child.synced = False
             self.provider.credential = value.strip()
             self.check_version()
             self.report('Refresh QCloud365 in Browser')
@@ -312,7 +316,7 @@ class QCloud365:
             return False
         for child in self.sessions:
             layer = child.layer()
-            if (not layer or child.reply is not None or child.message!='Synced'
+            if (not layer or child.reply is not None or not child.synced
                     or child.scan(layer)!=child.seen or 'edits' in child.outbox.request()):
                 return False
         return registered.pristine(path)
@@ -443,6 +447,7 @@ class QCloud365:
         if not layer or layer is not self.bound or self.reply is not None or layer.isEditCommandActive():
             return
         try:
+            self.synced = False
             sent = self.outbox.request()
             if 'known' in sent and (layer.isModified() or self.scan(layer) != self.seen):
                 return
@@ -505,6 +510,7 @@ class QCloud365:
                     finally:
                         self.applying = False
                 conflicts = self.outbox.checkpoint(response)
+                self.synced = not conflicts
                 issues = ['Point {} ({})'.format(c['uid'], ', '.join(c['fields'])) for c in conflicts]
                 self.report('Conflicts: ' + ', '.join(issues) if issues else 'Synced')
             except Exception as e:

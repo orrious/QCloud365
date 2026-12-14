@@ -109,8 +109,19 @@ def upgrade(p):
     meta, = json.loads(fetch('/v2/projects',token))['projects']
     path = registered.project_checkout(plugin.cache,meta,token,fetch)
     assert p.read(str(path))
+    # Receive the field team's last online edits before working offline.
+    plugin.provider.credential = token
+    for _ in range(500):
+        app.processEvents()
+        if all(s.synced for s in plugin.sessions):
+            break
+        time.sleep(.02)
+    else:
+        raise TimeoutError('Office could not establish a common baseline')
+    plugin.provider.credential = None
     trail = next(s for s in plugin.sessions if s.spec['table']=='trails')
     layer = trail.bound
+    assert next(layer.getFeatures())['name']=='Field trails'
     assert layer.startEditing()
     layer.beginEditCommand('Offline trails')
     assert layer.changeAttributeValue(next(layer.getFeatures()).id(),layer.fields().indexOf('name'),'Replayed office')
