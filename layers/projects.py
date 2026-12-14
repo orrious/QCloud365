@@ -149,7 +149,7 @@ def available(c, device, editable, wanted=None, editing=None, subscription=None)
             except access.Forbidden:
                 continue
             except (ValueError,ET.ParseError,BadZipFile,RuntimeError) as exc:
-                logging.warning('Unsupported QGIS project %s (%s)',pid,exc if isinstance(exc,ValueError) else type(exc).__name__)
+                logging.warning('Unsupported QGIS project %s (%s)',pid,type(exc).__name__)
                 continue
             version = sha256(bytes(blob)+json.dumps(specs,sort_keys=True).encode()).hexdigest()[:24]
             if not wanted or wanted==pid+'/'+version:

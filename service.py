@@ -18,7 +18,7 @@ import os
 import io
 import json
 import math
-import traceback
+from layers import audit
 import zipfile
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -146,13 +146,22 @@ class RequestServer(ThreadingHTTPServer):
     # Let Nginx queue short bursts while workers accept connections.
     request_queue_size = 128
 
+    def handle_error(self, request, client_address):
+        audit.emit("request.error", warning=True)
+
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 15
 
-    def log_request(self, code='-', size='-'):
-        # Never log query strings, download capabilities or arbitrary paths.
-        self.log_message('%s %s', self.command, code)
+    def log_message(self, format, *args):
+        # BaseHTTPRequestHandler may include entire request lines in errors.
+        audit.emit("http.protocol_error", warning=True)
+
+    def log_request(self, code="-", size="-"):
+        fields = getattr(self, "context", {})
+        status = int(code) if str(code).isdigit() else 0
+        event = {401:"auth.failed", 403:"access.denied"}.get(status, "http.request")
+        audit.emit(event, status=status, warning=status>=400, **fields)
 
     def send(self, status, data):
         binary = isinstance(data, bytes) and not isinstance(data, layers.sync.Response)
@@ -171,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def dispatch(self):
+        audit.begin(self)
         if not self.server.transport.accepts(self.headers):
             return self.send(403, {})
         if self.command=='GET' and self.path=='/timeline':
@@ -180,6 +190,10 @@ class Handler(BaseHTTPRequestHandler):
         if management and (len(self.headers.get_all("Authorization", [])) != 1 or
                            not admin.authorized(self.headers["Authorization"])):
             return self.send(401, {})
+        if management:
+            self.context.update(actor="admin", auth="basic")
+            if self.path == "/":
+                audit.emit("admin.authenticated", **self.context)
         if self.command=='GET' and self.path in ('/v2/events','/admin/events'):
             return layers.events.dashboard(self) if management else layers.events.websocket(self)
         if plugin in PLUGINS and self.command == 'GET':
@@ -201,6 +215,7 @@ class Handler(BaseHTTPRequestHandler):
                     data = admin.handle(self, c)
                 elif self.command == 'GET' and self.path.startswith('/download/'):
                     device, layer, project, editable = access.redeem(c, self.path)
+                    self.context.update(device=device, auth="ticket")
                     if project:
                         data = layers.projects.get(c,device,editable,project)
                     elif layer:
@@ -210,7 +225,11 @@ class Handler(BaseHTTPRequestHandler):
                         data = journal.augment(bytes(c.fetchone()[0]))
                 else:
                     device, actor, editable = access.authenticate(c, self.headers)
+                    self.context.update(device=device, actor=actor, auth="bearer")
                     data = self.client_request(c, device, actor, editable)
+            audit.committed(self)
+            if isinstance(data, dict) and isinstance(data.get("held"), bool):
+                self.context["held"] = data["held"]
             if isinstance(data,integrations.TimelineAction):
                 data = data.run()
         except layers.projects.Conflict:
@@ -219,7 +238,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(409, dict(error='Change ID already in use'))
         except Paused:
             return self.send(503, dict(error='Synchronization paused'))
-        except access.Unauthorized:
+        except access.Unauthorized as exc:
+            self.context["reason"] = str(exc) if str(exc) in ("expired","revoked") else "invalid"
             return self.send(401, {})
         except access.Forbidden:
             return self.send(403, {})
@@ -231,8 +251,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {})
         except psycopg2.DataError:
             return self.send(400, dict(error='Invalid feature data'))
-        except psycopg2.Error:
-            traceback.print_exc()
+        except psycopg2.Error as exc:
+            audit.emit("database.error", warning=True, sqlstate=exc.pgcode, **self.context)
             return self.send(503, dict(error='Database unavailable'))
         self.send(200, data)  # Only acknowledge committed transactions.
 
@@ -300,6 +320,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    audit.configure()
     p = argparse.ArgumentParser()
     p.add_argument('--container', action='store_true', required=True)
     p.parse_args()
@@ -310,4 +331,5 @@ if __name__ == '__main__':
     layers.events.start(integrations.start() if plugins else None)
     with RequestServer(('0.0.0.0',8765), Handler) as server:
         transport.configure(server)
+        audit.emit("server.ready")
         server.serve_forever()

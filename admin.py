@@ -57,16 +57,25 @@ def handle(handler, cursor):
             result = access.manage(cursor, payload)
             if 'token' in result:
                 layers.grant(cursor,result['id'],payload.get('layers',[]))
+                handler.change = ("credential.issued", dict(target_actor=payload["actor"],
+                                  target_device=result["id"], editable=payload["editable"],
+                                  grants=payload.get("layers", [])))
+            else:
+                handler.change = ("credential.revoked", dict(target_device=payload["id"]))
             return result
         if handler.path == '/admin/layers':
             if payload != {'action':'scan'}:
                 raise ValueError('Expected a schema scan')
             layers.register(cursor)
             layers.events.watch_projects(cursor)
+            handler.change = ("layers.scanned", {})
             return dict(layers=layers.catalog(cursor))
         if handler.path == '/admin/plugins':
-            return dict(plugins=integrations.control(cursor, payload))
+            plugins = integrations.control(cursor, payload)
+            handler.change = ("plugin."+payload["action"], dict(plugin=payload["key"]))
+            return dict(plugins=plugins)
         update(cursor, payload)
+        handler.change = ("settings.updated", dict(enabled=payload["enabled"]))
     elif handler.path == '/admin/plugins':
         return dict(plugins=integrations.catalog(cursor))
     return dashboard(cursor)

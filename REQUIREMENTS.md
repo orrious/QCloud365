@@ -190,6 +190,10 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 **Agreed.** Preserve existing PostgreSQL login access. Linking, unlinking, provisioning, revoking a QC365 session or removing a mapping must never change an existing role’s LOGIN attribute, password, validity period or independently managed memberships. If a role cannot be assumed safely, deny the QC365 mapping and leave the database role unchanged.
 
+**Agreed.** Show a **PostGIS login** checkbox next to each user for the selected PostgreSQL server. Administrators can explicitly grant direct login. Track who authorized the change, the affected user and server, the mapped role, the previous and resulting LOGIN attributes and the time. Display the current database state separately from whether QC365 manages it.
+
+**Proposed implementation.** Read rolcanlogin from pg_roles. PostgreSQL LOGIN applies to the role across the cluster. Explain that database CONNECT privileges, authentication configuration and credentials still determine whether a connection succeeds. Only a dedicated administration operation may change LOGIN. Check the role identity and current state again at submission, reject stale changes and audit the result. Never modify passwords as a side effect. Disable the checkbox when status is unknown or when a role is shared by multiple users.
+
 **Proposed implementation.** Map an existing approved role when available. Only newly provisioned QC365 roles default to NOLOGIN. A separate provisioning process reconciles only QC365-managed memberships from approved direct grants and verified group claims. Reject unapproved roles and privileged membership paths. Never use an identity claim directly as a SQL role name. Keep membership administration out of the request login. Fail closed when membership information is stale, and ensure revocations apply before accepting offline work. Test PostgreSQL policy composition, including restrictive policies, under the resulting user role.
 
 ## Decision 34 · Restricted layers

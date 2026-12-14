@@ -17,7 +17,7 @@ import time
 import psycopg2
 from psycopg2 import sql
 import access
-from . import pool, projects, register, resolve
+from . import audit, pool, projects, register, resolve
 
 _lock = threading.Lock()
 _streams = set()
@@ -196,7 +196,7 @@ class Subscription:
         headers = Message()
         headers['Authorization'] = 'Bearer '+request['token']
         with pool.requests.borrow() as db,db,db.cursor() as c:
-            self.device,_,self.editable = access.authenticate(c,headers)
+            self.device,self.actor,self.editable = access.authenticate(c,headers)
             c.execute('SELECT expires_at FROM qcloud365.device WHERE id=%s',(self.device,))
             self.expires = c.fetchone()[0]
             self.revoked = 'device:'+str(self.device)
@@ -294,6 +294,8 @@ class Subscription:
 
     def run(self, handler, ws):
         self.handler, self.ws, self.ping = handler, ws, None
+        handler.context.update(device=self.device, actor=self.actor, auth="bearer")
+        audit.emit("session.opened", **handler.context)
         lifetime = (self.expires - datetime.now(timezone.utc)).total_seconds()
         self.stream.run(handler.connection.fileno(), lifetime, self)
 
@@ -329,7 +331,10 @@ def websocket(handler):
                     sub.authorize(json.loads(message))
                     sub.run(handler,ws)
                     return
-    except (access.Unauthorized,access.Forbidden):
+    except (access.Unauthorized,access.Forbidden) as exc:
+        event = "auth.failed" if isinstance(exc,access.Unauthorized) else "access.denied"
+        reason = str(exc) if str(exc) in ("expired","revoked") else "invalid"
+        audit.emit(event, warning=True, reason=reason, **handler.context)
         try:
             handler.wfile.write(ws.send(CloseConnection(code=1008,reason='Access denied')))
         except (OSError,ProtocolError):
@@ -338,3 +343,6 @@ def websocket(handler):
         pass
     finally:
         sub.close()
+        if hasattr(sub,"handler"):
+            reason = "expired" if datetime.now(timezone.utc)>=sub.expires else "disconnected"
+            audit.emit("session.closed", reason=reason, **handler.context)

@@ -56,10 +56,12 @@ Device authenticate(uintptr_t conn, const Strings& headers) {
     if (headers.size()!=1 || !headers.front().starts_with("Bearer "))
         throw Unauthorized("Expected one bearer token");
     Transaction db(conn);
-    auto row = db(R"(SELECT id,actor,editable FROM qcloud365.device
-        WHERE digest=decode($1,'hex') AND NOT revoked AND expires_at>clock_timestamp()
+    auto row = db(R"(SELECT id,actor,editable,revoked,expires_at<=clock_timestamp() FROM qcloud365.device
+        WHERE digest=decode($1,'hex')
         FOR SHARE)",{digest(headers.front().substr(7))});
     if (!row.size()) throw Unauthorized("Invalid credentials");
+    if (row.at(0,3)=="t") throw Unauthorized("revoked");
+    if (row.at(0,4)=="t") throw Unauthorized("expired");
     return {std::stoll(row.at()),row.at(0,1),row.at(0,2)=="t"};
 }
 

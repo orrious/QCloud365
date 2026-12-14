@@ -1,0 +1,18 @@
+"""Read the application container's stdout after the Compose smoke tests."""
+import json
+import os
+import sys
+
+lines = sys.stdin.read()
+assert os.environ['ADMIN_PASSWORD'] not in lines
+records = [json.loads(line) for line in lines.splitlines() if line.strip()]
+events = {r['event'] for r in records}
+expected = {'server.ready','admin.authenticated','auth.failed','access.denied',
+            'credential.issued','credential.revoked','session.opened','session.closed',
+            'plugin.enable','settings.updated','layers.scanned'}
+assert expected <= events, expected-events
+assert {'expired','revoked'} <= {r.get('reason') for r in records if r['event']=='auth.failed'}
+assert not any(r.get('target_actor')=='invalid-grant' for r in records)
+assert all(r.get('route')=='/download/*' for r in records if '/download/' in r.get('route',''))
+assert all('token' not in r and 'password' not in r for r in records)
+print('PASS: structured stdout audit, authentication, grants, session lifecycle and rollback')

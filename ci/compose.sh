@@ -24,4 +24,5 @@ run_test -m unittest discover -s tests -v
 for suite in plugin sync layer project socket; do
     run_test "tests/${suite}_smoke.py"
 done
+docker compose logs --no-color --no-log-prefix app | docker compose exec -T app python3 tests/audit_smoke.py
 curl -fsS --noproxy 127.0.0.1 -H "Host: 127.0.0.1:8765" "http://$(docker compose port app 8765)/ready"
