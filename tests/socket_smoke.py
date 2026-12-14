@@ -77,6 +77,9 @@ with closing(psycopg2.connect('')) as db,db.cursor() as c:
                      FROM survey_test.qgis_projects WHERE name='Plan'""")
     with db:
         c.execute("""INSERT INTO survey_test."Road network"(code,name) VALUES ('notify','test')""")
+    for _ in range(5):
+        with db:
+            c.execute("""UPDATE survey_test."Road network" SET name=name WHERE code='notify'""")
     # The road is the next frame for both. No rollback, unrelated project or
     # unrelated feature notification should be queued ahead of it.
     project.expect('layer',layer=road)

@@ -1,0 +1,9 @@
+services:
+  proxy:
+    image: nginx:alpine
+    volumes:
+      - ./benchmark.conf:/etc/nginx/nginx.conf:ro
+      - ./tls:/tls:ro
+    depends_on:
+      app:
+        condition: service_healthy

@@ -7,6 +7,7 @@ import layers.copy
 import layers.projects
 import layers.design
 import layers.events
+import layers.pool
 import layers.timeline
 import admin
 import integrations
@@ -178,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
         if plugin in PLUGINS and self.command == 'GET':
             return self.send(200, archive(plugin, self.server.transport.origin))
         try:
-            with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
+            with layers.pool.requests.borrow() as db, db, db.cursor() as c:
                 c.execute("SET LOCAL statement_timeout = '10s'")
                 c.execute("SET LOCAL lock_timeout = '3s'")
                 if self.command == 'GET' and self.path == '/ready':
@@ -215,6 +216,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {})
         except (ValueError, OverflowError) as e:
             return self.send(400, dict(error=str(e)))
+        except layers.pool.Busy:
+            return self.send(503, dict(error="Request capacity reached. Retry shortly."))
         except psycopg2.errors.InsufficientPrivilege:
             return self.send(403, {})
         except psycopg2.DataError:

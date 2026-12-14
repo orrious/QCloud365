@@ -19,6 +19,7 @@ run_test() {
     docker compose exec -T app python3 "$@"
 }
 run_test tests/admin_smoke.py
+run_test -m tests.pool_smoke
 run_test -m unittest discover -s tests -v
 for suite in plugin sync layer project socket; do
     run_test "tests/${suite}_smoke.py"

@@ -5,6 +5,7 @@ import json
 import logging
 import queue
 import os
+import random
 import socket
 from email.message import Message
 from wsproto import WSConnection, ConnectionType
@@ -17,7 +18,7 @@ import time
 import psycopg2
 from psycopg2 import sql
 import access
-from . import projects, register, resolve
+from . import pool, projects, register, resolve
 
 _lock = threading.Lock()
 _streams = set()
@@ -180,6 +181,8 @@ class Subscription:
         self.reader,self.writer = socket.socketpair()
         self.writer.setblocking(False)
         self.pending = set()
+        self.delayed = set()
+        self.flush_at = None
         self.topics = set()
         self.project = None
         self.name = None
@@ -198,7 +201,7 @@ class Subscription:
             raise access.Unauthorized()
         headers = Message()
         headers['Authorization'] = 'Bearer '+request['token']
-        with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
+        with pool.requests.borrow() as db,db,db.cursor() as c:
             self.device,_,self.editable = access.authenticate(c,headers)
             c.execute('SELECT expires_at FROM qcloud365.device WHERE id=%s',(self.device,))
             self.expires = c.fetchone()[0]
@@ -235,15 +238,30 @@ class Subscription:
     def push(self,topic):
         # Called under _lock. Duplicate pending topics collapse into a single hint.
         if topic in self.topics:
+            if topic.startswith("layer:"):
+                # Wake once per window. Subsequent hints cannot delay the flush.
+                self.delayed.add(topic)
+                if self.flush_at is not None:
+                    return
+                self.flush_at = time.monotonic() + random.uniform(0.75, 1.25)
             if not self.pending:
                 self.writer.send(b'x')
-            self.pending.add(topic)
+            self.pending.add("batch" if topic.startswith("layer:") else topic)
 
     def take(self):
         self.reader.recv(1)
         with _lock:
             topics,self.pending = self.pending,set()
         return topics
+
+    def due(self,now):
+        with _lock:
+            if self.flush_at is None or now < self.flush_at:
+                return ()
+            self.flush_at = None
+            ready = self.delayed & self.topics
+            self.delayed.clear()
+            return sorted(ready)
 
     def run(self,handler,ws):
         sock = handler.connection
@@ -261,6 +279,9 @@ class Subscription:
                 handler.wfile.write(ws.send(Ping(payload=ping)))
                 deadline = time.monotonic()+8
                 continue
+            flush_at = self.flush_at
+            if flush_at is not None:
+                remaining = min(remaining,max(0,flush_at-time.monotonic()))
             ready,_,_ = select.select([sock,self.reader],[],[],remaining)
             if sock in ready:
                 data = handler.rfile.read1(4096)
@@ -282,17 +303,17 @@ class Subscription:
                     return
                 if self.project and ('catalog' in topics or self.project_topic in topics):
                     previous = self.version
-                    with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
+                    with pool.requests.borrow() as db,db,db.cursor() as c:
                         self.refresh(c)
                     if previous!=self.version:
                         send('projects',project=self.project)
                 for topic in topics & self.topics:
                     if topic.startswith('review:'):
                         send('projects',project=self.project)
-                    if topic.startswith('layer:'):
-                        send('layer',layer=topic[6:])
-                    elif topic in ('demo','settings'):
+                    elif topic in ("demo","settings"):
                         send(topic)
+            for topic in self.due(time.monotonic()):
+                send("layer",layer=topic[6:])
 
 
 def websocket(handler):

@@ -34,3 +34,11 @@ Hints carry no feature data or project XML. Repeated hints can coalesce. Do not 
 The server sends a WebSocket ping every eight seconds and expects a pong before the next ping. Normal WebSocket libraries answer automatically. Clean closes release subscriptions immediately. Silent network failures take up to about 16 seconds to detect. Retry a broken socket with backoff. Check grants and credentials on close code 1008.
 
 The management dashboard shows online devices and their open workspaces on this service instance. Its authenticated event stream is separate from the client WebSocket. Presence is in memory and is not a durable audit log.
+
+## Connection and refresh limits
+
+The service shares up to 12 PostgreSQL sessions per process across REST requests and short WebSocket authorization and project refresh operations. Set `QC365_POOL_SIZE` in Compose to change it. Leave room for the dedicated LISTEN connection, background tasks, database administration and other replicas. After two seconds without capacity a request receives HTTP 503. Retry writes with their original change UUID. Each session is reset before reuse. Idle WebSockets hold no database session.
+
+On the first layer notification each subscription schedules a single flush 750–1,250 ms later. Randomized deadlines spread requests across the window. Repeated changes cannot postpone it. Each affected layer still in the active workspace gets one hint. Clients use the existing incremental pull and may skip intermediate values while fetching the latest state. Ready, project changes, disconnects and permission invalidation bypass the delay. Local edit submission remains immediate. Idle subscriptions do not poll.
+
+See the [container benchmark](../benchmarks/README.md) to reproduce the load test.
