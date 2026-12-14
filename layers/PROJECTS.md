@@ -24,9 +24,9 @@ In QGIS, sign in, refresh **QCloud365** in Browser, expand the project and open 
 
 ## Automatic design changes
 
-Authorized QGIS authors edit the project normally. The plugin samples layer styles and forms and checks the project dirty flag every 900 ms. When needed, it writes the managed working QGS so it can read QGIS settings and relationships. This leaves feature edit buffers alone. Each changed section gets a UUID and an entry in the working copy's `design.sqlite`. Reopen the project after restarting to resume delivery.
+Authorized QGIS authors edit the project normally. The plugin listens for QGIS project, style, form and relationship change signals. When needed, it writes the managed working QGS so it can read QGIS settings and relationships. This leaves feature edit buffers alone. Each changed section gets a UUID and an entry in the working copy's `design.sqlite`. Reopen the project after restarting to resume delivery.
 
-The service accepts edits from any authorized client. Connected readers can poll for updates. QGIS and QField check for a new version on connection and every five seconds. QField consumes design changes and edits features. Design authoring is available through QGIS and the REST API.
+The service accepts edits from any authorized client. Clients [subscribe to WebSocket notifications](NOTIFICATIONS.md) for their active workspace. QGIS and QField reconcile on connection and after a matching change. QField consumes design changes and edits features. Design authoring is available through QGIS and the REST API.
 
 The service combines edits to separate sections. Within a section, it compares the original, proposed and current XML values. Independent attributes, text and identifiable child elements can merge. Conflicting values and ambiguous lists are held for review. QC365 retains the proposal and original receipt. Reusing the UUID with another payload is rejected. An unresolved design conflict holds back automatic project replacement. There is no conflict resolution dialog yet.
 
@@ -48,7 +48,7 @@ Use the same HTTPS origin and bearer device token as for feature sync. Every int
 | before | Original XML at the time of editing |
 | xml | Proposed section XML |
 
-A success response contains `ack` mapping the UUID to a decimal server ID, `held` and the resulting `base`. Save the receipt locally. On timeout retry the identical request. If held, retain the proposed edit and show the conflict. Pull the latest merged XML using the previous checkpoint before making further edits. The history table `qcloud365.project_history` joins `qcloud365.receipt` on `change_id` for the actor, timestamp, request and receipt. Direct native QGIS writes appear in the next catalog poll but do not produce QC365 receipts.
+A success response contains `ack` mapping the UUID to a decimal server ID, `held` and the resulting `base`. Save the receipt locally. On timeout retry the identical request. If held, retain the proposed edit and show the conflict. Pull the latest merged XML using the previous checkpoint before making further edits. The history table `qcloud365.project_history` joins `qcloud365.receipt` on `change_id` for the actor, timestamp, request and receipt. The PostgreSQL project trigger signals direct native QGIS writes. These writes do not produce QC365 receipts.
 
 ## Switching versions
 

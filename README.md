@@ -4,6 +4,10 @@
 
 [Sync v2 and upgrade instructions](SYNC.md) · [Project requirements](REQUIREMENTS.md) · [Ubuntu CI](.github/workflows/qfield.yml)
 
+## Live synchronization
+
+[WebSocket notifications and upgrade instructions](layers/NOTIFICATIONS.md) cover PostgreSQL triggers, Nginx and integration clients. The server tracks each connection’s active workspace. Clients receive notifications for the open project and its layers and catch up after reconnecting. Existing deployments need the updated proxy include for WebSocket upgrades.
+
 ## Multi-layer projects
 
 [Set up PostgreSQL project synchronization](layers/PROJECTS.md). Open the same version in QGIS and QField with its symbology, forms, relationships and settings. Authorized design edits sync automatically from QGIS. [Any authorized REST client](layers/PROJECTS.md#rest-integration) can read changes and submit edits with retry protection. Each layer synchronizes edits independently. Clients automatically open a new project revision after pending edits have synchronized and editing has stopped.

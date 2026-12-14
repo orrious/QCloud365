@@ -22,9 +22,21 @@ class LoseFirstReceipt(Handler):
     """Fail after COMMIT, exactly once per client, then demand the identical receipt."""
     lost = {}
     recovered = set()
+    idle_requests = None
 
     def client_request(self, cursor, device, actor, editable):
         self.actor = actor
+        if self.path=='/test/start-idle':
+            def change():
+                time.sleep(6)
+                LoseFirstReceipt.before_commit = len(LoseFirstReceipt.idle_requests)
+                with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
+                    c.execute("UPDATE client_test.trails SET name='Pushed from SQL' WHERE code=17")
+            LoseFirstReceipt.idle_requests = []
+            Thread(target=change,daemon=True).start()
+            return {}
+        if LoseFirstReceipt.idle_requests is not None and (self.path.endswith('/sync') or self.path=='/v2/projects'):
+            LoseFirstReceipt.idle_requests.append(self.path)
         return super().client_request(cursor, device, actor, editable)
 
     def send(self, status, data):
@@ -335,6 +347,18 @@ def run(home):
         c.execute('SELECT trails.name,stops.name FROM client_test.trails JOIN client_test.stops ON code=trail')
         assert c.fetchall()==[('Replayed office','Replayed field')]
     print('PASS: QField replayed offline edits and switched to the new revision automatically.')
+    # Verify an idle stock client sees a direct SQL write without any refresh loop.
+    with service():
+        field(home,[
+            ('root.actions && root.shared.length===1','root.openProject(root.shared[0])'),
+            ('root.workers.length===1 && primary.synced && root.workers[0].synced',
+             'root.request("/test/start-idle",{},function(){})'),
+            ('root.status==="Synced" && (primary.layerSpec.table==="trails" ? primary : root.workers[0]).snapshot()["17"].v.name==="Pushed from SQL"',
+             'console.log("CHECK received server push")')
+        ],['CHECK received server push'])
+    assert LoseFirstReceipt.before_commit==0, LoseFirstReceipt.idle_requests
+    assert set(LoseFirstReceipt.idle_requests)=={'/v2/layers/'+spec['id']+'/sync'},LoseFirstReceipt.idle_requests
+    print('PASS: no periodic sync during idle window, only the affected layer synced after SQL commit')
     print('PASS: PostgreSQL project, styles, form widgets, relation, settings and both queues.')
 
 

@@ -38,6 +38,8 @@ def install(c):
                     PERFORM pg_notify('qc365','project:'||md5(TG_TABLE_SCHEMA)||md5(NEW.name));
                 END IF;
                 RETURN NULL;
+            ELSIF topic='settings' AND OLD.enabled IS NOT DISTINCT FROM NEW.enabled THEN
+                topic := 'demo';
             ELSIF topic='layer' THEN topic := 'layer:'||NEW.layer::text;
             ELSIF topic='device' THEN topic := 'device:'||COALESCE(NEW.id,OLD.id)::text;
             ELSIF topic='grant' THEN topic := 'device:'||COALESCE(NEW.device,OLD.device)::text;
@@ -194,8 +196,7 @@ class Subscription:
             self.expires = c.fetchone()[0]
             self.revoked = 'device:'+str(self.device)
             self.topics = {'disconnect',self.revoked,'settings'}
-            # Subscribe before building the snapshot. Anything missed before
-            # ready is covered by the client's mandatory catch-up.
+            # Install the subscription before the client starts its ready catch-up.
             if set(request)=={'token','project'} and isinstance(request['project'],str):
                 self.project = request['project']
                 self.refresh(c)
