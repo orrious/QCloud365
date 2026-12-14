@@ -188,7 +188,9 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 **Agreed.** Support direct user mappings and identity-provider group mappings on each database server. Combine all approved permissions through PostgreSQL role memberships.
 
-**Proposed implementation.** Provision a dedicated NOLOGIN role for each user on each server. A separate provisioning process reconciles its inherited memberships from approved direct grants and verified group claims. Reject unapproved roles and privileged membership paths. Never use an identity claim directly as a SQL role name. Keep membership administration out of the request login. Fail closed when membership information is stale, and ensure revocations apply before accepting offline work. Test PostgreSQL policy composition, including restrictive policies, under the resulting user role.
+**Agreed.** Preserve existing PostgreSQL login access. Linking, unlinking, provisioning, revoking a QC365 session or removing a mapping must never change an existing role’s LOGIN attribute, password, validity period or independently managed memberships. If a role cannot be assumed safely, deny the QC365 mapping and leave the database role unchanged.
+
+**Proposed implementation.** Map an existing approved role when available. Only newly provisioned QC365 roles default to NOLOGIN. A separate provisioning process reconciles only QC365-managed memberships from approved direct grants and verified group claims. Reject unapproved roles and privileged membership paths. Never use an identity claim directly as a SQL role name. Keep membership administration out of the request login. Fail closed when membership information is stale, and ensure revocations apply before accepting offline work. Test PostgreSQL policy composition, including restrictive policies, under the resulting user role.
 
 ## Decision 34 · Restricted layers
 
