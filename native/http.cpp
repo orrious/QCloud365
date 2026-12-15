@@ -53,7 +53,7 @@ Route route(const string& method, const string& path, const Strings& plugins) {
     }
     if (target.starts_with("/admin/plugins/"))
         return match(get,"/admin/plugins/*","plugin_result",target.substr(sizeof("/admin/plugins/")-1));
-    for (const string name : {"settings","devices","layers","plugins"}) {
+    for (const string name : {"settings","devices","layers","plugins","projects","users"}) {
         if (target=="/admin/"+name)
             return match(get || post,target,"admin_"+name,"",post ? Body::settings : Body::none);
     }
@@ -86,7 +86,7 @@ size_t Route::body_size(const Strings& lengths, bool transfer_encoded, const Str
     auto end = value.data()+value.size();
     auto parsed = std::from_chars(value.data(),end,size);
     require(parsed.ec==std::errc{} && parsed.ptr==end && size>0 &&
-            size<=(body==Body::settings ? 2048u : 65536u),"Invalid command size");
+            size<=(body==Body::settings && endpoint!="admin_projects" ? 2048u : 65536u),"Invalid command size");
     return size;
 }
 

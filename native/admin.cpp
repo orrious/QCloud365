@@ -43,7 +43,7 @@ string dashboard(uintptr_t conn, const Strings& schemas) {
                 FROM (SELECT id,uid,fields,client FROM oneqgis.conflicts
                       ORDER BY id DESC LIMIT 20) recent
             ), '[]')
-        ) FROM oneqgis.project
+        ) FROM oneqgis.settings
     )");
     auto data = Json::parse(row.at());
     data["rowSecuredLayers"] = rowSecuredLayers(db,schemas);
@@ -55,9 +55,9 @@ string dashboard(uintptr_t conn, const Strings& schemas) {
 void update_settings(uintptr_t conn, const string& name, bool enabled) {
     Transaction db(conn);
     // The host trims Unicode whitespace before crossing the language boundary.
-    auto result = db(R"(UPDATE oneqgis.project SET name=$1,enabled=$2
+    auto result = db(R"(UPDATE oneqgis.settings SET name=$1,enabled=$2
                        WHERE char_length($1::text) BETWEEN 1 AND 64 RETURNING name)",
                      {name, enabled ? "true" : "false"});
-    require(result.size()==1,"Enter a project name of 1–64 characters and a sync state.");
+    require(result.size()==1,"Enter a catalog name of 1–64 characters and a sync state.");
 }
 }

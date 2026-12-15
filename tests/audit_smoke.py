@@ -12,6 +12,7 @@ assert sum(r['event']=='admin.password_changed' for r in records)==1
 assert sum(r['event']=='server.ready' for r in records)>=2
 events = {r['event'] for r in records}
 expected = {'server.ready','admin.authenticated','auth.failed','access.denied',
+            'user.create','user.edit','user.delete','project.create','project.edit','project.delete',
             'credential.issued','credential.revoked','session.opened','session.closed',
             'plugin.enable','settings.updated','layers.scanned'}
 assert expected <= events, expected-events

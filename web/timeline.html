@@ -4,20 +4,22 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>oneQGIS · Project Timeline</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#eceeea;color:#252c27;font:14px system-ui}
-header,nav{display:flex;flex-wrap:wrap;gap:8px;padding:10px;align-items:center}
-header{background:#374236;color:white}b{color:#bee069;font-size:18px}
-main{display:grid;grid-template-columns:minmax(260px,26%) 1fr;gap:4px;background:#bfc4ba}
-aside,section{background:white;min-width:0;height:89vh;overflow:auto}
-h2{font-size:14px;background:#e6e8e4;border-bottom:1px solid #bbc1b7;margin:0;padding:9px}
-button,input,select{border:1px solid #b3b9ae;border-radius:3px;background:#fafbf9;padding:7px;font:inherit;color:#263126;max-width:100%}
-button{cursor:pointer}button:hover,button:focus{background:#e5efda}aside button{display:block;width:100%;text-align:left;border-radius:0;border:0;border-bottom:1px solid #e4e7e1;overflow-wrap:anywhere}
-button small{display:block;color:#576458}.issue{border-left:4px solid #cf7819}.done{border-left:4px solid #619037}
+/* THEME */
+nav,#login{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+nav{padding:12px}
+header #project,header #key,#at{margin:0;width:auto;color:var(--ink);padding:6px}
+header button{background:white}
+main{display:grid;grid-template-columns:minmax(285px,26%) minmax(0,1fr);gap:12px;padding:12px}
+aside,section{background:white;min-width:0;height:calc(100dvh - 90px);overflow:auto;box-shadow:var(--shadow)}
+h2{font-size:17px;border-bottom:1px solid var(--line);padding:14px}
+aside button{display:block;width:100%;text-align:left;border-radius:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;text-transform:none;letter-spacing:normal}
+aside nav button{width:auto;border:0}
+button small{display:block;font-weight:400}.issue{border-left:4px solid #ff9800}.done{border-left:4px solid var(--green)}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin:0}
-svg{display:block;width:100%;height:46vh;background:#f0f3ec}#state{margin-left:auto}
-@media(max-width:650px){main{grid-template-columns:38% 1fr}aside,button{font-size:12px}}
+#map{display:block;width:100%;height:46vh;background:#f5f7f2}#state{margin-left:auto}
+@media(max-width:680px){main{grid-template-columns:1fr}aside{height:auto;max-height:40vh}section{height:auto}#login{max-width:100%}}
 </style>
-<header><b>oneQGIS</b> Project timeline
+<header><!-- BRAND --><strong><a href="/">oneQGIS</a></strong> Project timeline
 <form id="login"><input id="key" type="password" placeholder="Sign-in code or token" required autocomplete="off"> <button>Connect</button> <a id="oidc" hidden target="_blank" rel="noopener" href="/signin">Sign in</a></form>
 <select id="project" aria-label="Active project"></select><span id="state" role="status">Sign in to open a project</span></header>
 <main><aside><h2>Timeline · UTC</h2>

@@ -6,11 +6,11 @@
 
 ## Native server components
 
-The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The configuration helper, server and optional GeoJSON worker all run without a Python interpreter. The QGIS desktop plugin and the standalone demo project builder use PyQGIS. QField uses QML. The Python test suite and load generator run in separate containers.
+The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The configuration helper, server and optional GeoJSON worker all run without a Python interpreter. The QGIS desktop plugin and the test fixture builder use PyQGIS. QField uses QML. The Python test suite and load generator run in separate containers.
 
 ## User sign-in
 
-[Configure OpenID Connect](deploy/OPENID.md) for QGIS, QField and the web timeline. The optional Compose overlay uses system-browser sign-in, PKCE, automatic session renewal and approved PostgreSQL roles. The base stack retains the local device-token demo.
+[Configure OpenID Connect](deploy/OPENID.md) for QGIS, QField and the web timeline. The optional Compose overlay uses system-browser sign-in, PKCE, automatic session renewal and approved PostgreSQL roles. The base stack uses local accounts with device tokens.
 
 ## Audit logging
 
@@ -30,7 +30,7 @@ The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The configur
 
 ## Registered PostGIS layers
 
-[Configure automatic discovery and synchronize additional layers](layers/README.md). The administrator’s schema scan identifies layers with row-level security. [OpenID mode](deploy/OPENID.md) evaluates current PostgreSQL permissions and policies for each user. In **Device access**, select the registered layers to grant when issuing a token. Each layer opens as its own local project. The original two-point demo remains available separately.
+[Configure automatic discovery and synchronize additional layers](layers/README.md). The administrator’s schema scan identifies layers with row-level security. [OpenID mode](deploy/OPENID.md) evaluates current PostgreSQL permissions and policies for each user. In **Device access**, select the registered layers to grant when issuing a token. Each layer opens as its own local project.
 
 - **QGIS** — Sign in, refresh **oneQGIS** in Browser and expand a registered layer to download it. Open the project underneath it. You can also choose **Plugins → oneQGIS → Open registered layer…**. After refresh, cached projects open directly.
 - **QField** — Open **oneQGIS projects**, sign in and choose a layer. A cached entry can reopen offline. Use **oneQGIS** to sign in again after restarting.
@@ -45,9 +45,9 @@ Both clients download a GeoPackage on first use and exchange changes through the
 
 **[Use an existing Nginx reverse proxy](deploy/README.md)** by setting `PUBLIC_URL=https://gis.example.org` in `.env` and including [the proxy location](deploy/nginx.conf) in your TLS server block. Your certificates stay on Nginx. For direct HTTPS, [mount your certificate chain and key](deploy/README.md#direct-https-with-mounted-pem-files) with `compose.tls.yaml`.
 
-Use the plugin ZIPs from the authenticated management dashboard for HTTPS. The files in `dist/` target the loopback demo. Keep the prototype on a trusted network. See the [production readiness checklist](deploy/READINESS.md) before using real data.
+Use the plugin ZIPs from the authenticated management dashboard for HTTPS. The files in `dist/` target the loopback address. Keep the prototype on a trusted network. See the [production readiness checklist](deploy/READINESS.md) before using real data.
 
-## Run the local HTTP demo
+## Run locally
 
 Use Docker with Compose v2 on Linux. Start in the repository root. No host Python or database installation is needed.
 
@@ -70,48 +70,35 @@ Open [oneQGIS management](http://127.0.0.1:8765/). Enter the latest `setup_passw
 
 PostgreSQL stores the salted password verifier. Restarting or replacing the container with the same database preserves it. There is no administrator password setting in Compose. A database without a verifier requires first-time setup, including installations previously configured through the environment. Restrict log access and complete setup promptly.
 
-Use the dashboard to inspect changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
+## Manage the server
 
-**Local proof of concept only.** Use synthetic data and disposable profiles. The local demo uses HTTP Basic authentication on loopback. The service requires a device token for client access. Each token covers the demo and any selected layers. Keep separate profiles per person. Cached copies survive sign-out and revocation.
+A new installation has an empty catalog. The validation suites load the two-point project from `tests/fixtures` only after startup. Updating an older installation preserves its database and downloaded files. The old sample is excluded from the catalog. A previously paused service stays paused.
+
+- **Projects** creates native PostgreSQL projects. The default schema is `oneqgis_projects`. To use existing storage, see [Project schemas](layers/PROJECTS.md). Edit the display title, description or selected registered layers. A project's storage name is permanent because the name and schema identify its timeline and cached copies. Deleting a project leaves its source tables and audit history intact. Use a new storage name for a replacement project.
+- **PostGIS layers** scans the schemas in `ONEQGIS_SCHEMAS`. Selecting a layer references its existing table.
+- **Users** adds local users or maps OpenID subjects to [approved PostgreSQL roles](deploy/OPENID.md). Disable a user to revoke active sessions. Local users need an issued device token with grants for all project layers. Keep the local HTTP service on loopback.
+- **Plugins** provides the QGIS and QField installers for this server and the service plugin controls.
+- **Settings** changes the catalog name or pauses synchronization. Direct database changes still enter history while paused.
 
 ## Try the clients
 
-Use **Device access** in the dashboard to issue one token per person and device. Enter a short unique ID for the actor, select **Allow edits** for editors and store the token securely when it appears. Readers may pull updates. The service rejects their edits. A token expires after 30 days and can be revoked immediately. The dashboard never retrieves its plaintext again. The plugins hold the token in memory for the current session. Re-enter it after a restart to resume synchronization.
-
-Install both version 0.9.0 plugins from this server’s dashboard using fresh client profiles. This release starts with a new database and separate offline stores. It does not import previous deployments, credentials or pending edits.
-
-1. **QGIS** — Install `oneQGIS-QGIS.zip` through Plugins → Manage and Install Plugins → Install from ZIP. Enable oneQGIS. Choose Plugins → oneQGIS → Sign in and paste the token. Refresh and expand oneQGIS in Browser and open oneQGIS demo. Completed commands enter the local queue immediately. QGIS controls when the working layer is saved. Exit edit mode to receive incoming changes.
-2. **QField** — Install `oneQGIS-QField.zip` as an app plugin in Settings → Plugins, then enable it. Choose oneQGIS projects on the welcome screen, enter the token and open the demo. On subsequent launches use the cached copy. The **oneQGIS** button shows status and lets you sign in again. Close forms and return to browse mode to receive incoming changes.
-3. **Edit** — Change the owner or status of either existing point, or move it. Keep both attributes populated. The two applications maintain separate local working copies. No desktop export or manual transfer is needed.
-4. **Offline test** — Run `docker compose stop app`. Change the owner of the left point in QField and save the form. Move the right point. Close QField. In `docker compose exec db psql -U oneqgis_app -d oneqgis`, execute the following SQL.
-
-```sql
-UPDATE oneqgis.points SET status = 'Closed' WHERE uid = '1';
-DELETE FROM oneqgis.points WHERE uid = '2';
-```
-
-Run `docker compose start app` and reopen the cached project. The first point should have the new owner and Closed status. The second point stays deleted. Its proposed move is preserved in the database. Check with the following queries.
-
-```sql
-SELECT uid, rev, value, actor FROM oneqgis.history ORDER BY uid, rev;
-SELECT uid, base_rev, server_rev, fields, proposal FROM oneqgis.conflicts;
-```
+Install the ZIPs from **Plugins** on the dashboard. In QGIS use **Plugins → Manage and Install Plugins → Install from ZIP**, then **Plugins → oneQGIS → Sign in**. Refresh oneQGIS in Browser. In QField install the app plugin through **Settings → Plugins**, enable it and open **oneQGIS projects** from the welcome screen. Sign in and choose a project or registered layer. Use separate profiles per person and server.
 
 ## How the prototype works
 
-- **Shared projects** use GET /v2/projects. The original demo uses GET /projects and GET /oneQGIS.zip. PostgreSQL holds a static starter package with two points at revision 1. Each client opens the local copy and catches up from history. The table oneqgis.points is authoritative for live features.
+- **Shared projects** use GET /v2/projects. An empty server returns an empty list. The legacy two-point endpoints require an explicitly loaded validation fixture.
 - **Capture** uses a PostgreSQL trigger in the same transaction as every insert, update or delete, including direct SQL. An offline device retains its latest local feature values in GeoPackage. QField stores the base revision per point in Qt Quick LocalStorage (SQLite). QGIS uses a SQLite queue. Both clients store local UUIDs and server-issued IDs.
 - **Exchange** uses [incremental sync](SYNC.md) for changes, explicit deletes, server receipts and revision-based pulls. Retries of a committed command return its original IDs. Independent fields merge, and conflicts are recorded for review.
-- **Scope** includes versioned multi-layer working copies, standalone registered layers and the original two-point demo. Production authorization and the planned load targets remain open.
+- **Scope** includes versioned multi-layer working copies, standalone registered layers and the test-only replay fixture. Production authorization and the planned load targets remain open.
 - **Next test** uses an actual mobile device and native editing gestures. Validate app suspension, incoming edits while a form is open, and recovery after force-close. Android and iOS packaging, plugin availability and device network policies remain unverified.
 
 ## Future CAD interoperability
 
 Decision 42 keeps bidirectional CAD synchronization in scope for later. Existing SQL writers can use tracked PostGIS tables. A future adapter can also submit edits through the service without a QGIS project or GeoPackage. Keep entity conversion and drawing state in the adapter. Keep authorization, revisions, merge rules and conflict history in the service and database.
 
-The demo only supports two fixed points. Its XY coordinate array is specific to the fixture. For a drawing subset, use explicit deletions, preserve unedited attributes and unsupported geometry, and map stable drawing and entity IDs to source features. Direct SQL tracking captures committed writes. Detecting stale edits before a write requires the adapter to provide the original revision or enforce an equivalent database check.
+The validation fixture uses two fixed points and a fixture-specific XY coordinate array. For a drawing subset, use explicit deletions, preserve unedited attributes and unsupported geometry, and map stable drawing and entity IDs to source features. Direct SQL tracking captures committed writes. Detecting stale edits before a write requires the adapter to provide the original revision or enforce an equivalent database check.
 
-The native database test temporarily supplies a third label to the C++ demo sync function, tests an independent SQL change and rolls back. The HTTP demo still accepts only its two original labels. This checks the shared path, without implementing a CAD client or assuming a particular drawing format.
+The native database test temporarily supplies a third label to the C++ test fixture sync function, tests an independent SQL change and rolls back. The HTTP fixture still accepts only its two original labels. This checks the shared path, without implementing a CAD client or assuming a particular drawing format.
 
 ## Local CI gate
 

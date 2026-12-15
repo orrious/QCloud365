@@ -104,14 +104,17 @@ void install() {
     db("SELECT pg_advisory_xact_lock(365)");
     if (db("SELECT to_regclass('oneqgis.project') IS NULL").at() == "t") {
         sql(db.conn, file("schema.sql"));
-        db("INSERT INTO oneqgis.project(name,package) VALUES('oneQGIS demo',decode($1,'hex'))",
-           {hex(demoPackage())});
     }
     for (string path : {"layers/setup.sql", "layers/schema.sql", "layers/design.sql", "layers/timeline.sql",
                         "integrations/schema.sql"})
         sql(db.conn, file(path));
     pluginsInstall(db);
     sql(db.conn, file("layers/events.sql"));
+    if (includes(projectSchemas,"oneqgis_projects")) {
+        db("CREATE SCHEMA IF NOT EXISTS oneqgis_projects");
+        db("CREATE TABLE IF NOT EXISTS oneqgis_projects.qgis_projects "
+           "(name text PRIMARY KEY, metadata jsonb, content bytea NOT NULL)");
+    }
     scan(db);
     s.commit();
 }

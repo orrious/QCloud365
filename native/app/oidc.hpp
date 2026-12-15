@@ -4,6 +4,9 @@
 namespace qc {
 bool oidcEnabled();
 void configureIdentity();
+Json userInventory(Transaction);
+void registerLocalUser(Transaction,const string &);
+Json manageUser(Transaction,const Json &);
 Json beginSignIn();
 Json completeSignIn(const Json &body);
 Json refreshSignIn(const string &secret);

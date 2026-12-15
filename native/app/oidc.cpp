@@ -188,12 +188,23 @@ string checkRole(Transaction db, const string &name, const Json &members) {
     return row.at();
 }
 
+string realm();
+void lockAccount(Transaction,const string &);
 Role mappedRole(Transaction db, const Json &identity) {
     Set selected;
     const auto &users = mappings.at("users"), &groups = mappings.at("groups");
     string subject = str(identity, "sub");
+    lockAccount(db,subject);
+    auto account=db("SELECT role_name,role_id,enabled FROM oneqgis.account WHERE realm=$1 AND subject=$2",
+                    {realm(),subject});
+    permit(!account.size() || account.at(0,2)=="t");
     if (users.contains(subject))
         selected.insert(users.at(subject).get<string>());
+    else if (account.size()) {
+        permit(!account.is_null(0,1) &&
+               checkRole(db,account.at(),Json::array({account.at()}))==account.at(0,1));
+        selected.insert(account.at());
+    }
     if (!groups.empty() && identity.contains(groupsClaim))
         for (auto &group : identity.at(groupsClaim).get<Strings>())
             if (groups.contains(group))
@@ -267,6 +278,114 @@ void rotate(Transaction db, const string &id, const string &providerToken, Json 
 } // namespace
 
 bool oidcEnabled() { return !issuer.empty(); }
+
+namespace {
+string realm() {
+    return oidcEnabled() ? hash(Json::array({issuer,client}).dump()) : "local";
+}
+string userActor(const string &subject) {
+    return oidcEnabled() ? author({{"sub",subject}}) : subject;
+}
+void lockAccount(Transaction db, const string &subject) {
+    db("SELECT pg_advisory_xact_lock(365,hashtext($1))",{userActor(subject)});
+}
+bool fileUser(const string &subject) {
+    return oidcEnabled() && mappings.at("users").contains(subject);
+}
+} // namespace
+
+Json userInventory(Transaction db) {
+    Json users=Json::object();
+    if (oidcEnabled()) {
+        for (auto &[subject,role]:mappings.at("users").items())
+            users[subject]={{"subject",subject},{"label",subject},{"role",role},
+                            {"enabled",true},{"revision",""},{"source","file"}};
+    }
+    auto rows=db("SELECT subject,label,role_name,enabled,xmin::text FROM oneqgis.account WHERE realm=$1",{realm()});
+    for (int i=0;i<rows.size();++i) {
+        auto subject=rows.at(i);
+        bool fixed=fileUser(subject);
+        users[subject]={{"subject",subject},{"label",rows.at(i,1)},{"enabled",rows.at(i,3)=="t"},
+                        {"revision",rows.at(i,4)},{"source",fixed?"file":"dashboard"},
+                        {"role",fixed?mappings.at("users").at(subject).get<string>():rows.at(i,2)}};
+    }
+    Json roles=Json::object(), result=Json::array();
+    if (oidcEnabled()) {
+        auto r=db(R"(SELECT r.rolname,r.rolcanlogin,
+            (SELECT rolcreaterole FROM pg_roles WHERE rolname=current_user)
+            AND EXISTS (SELECT FROM pg_auth_members WHERE roleid=r.oid AND member=current_user::regrole AND admin_option)
+            FROM pg_roles r JOIN jsonb_each($1::jsonb) u ON u.value->>'role'=r.rolname)",{users.dump()});
+        for (int i=0;i<r.size();++i)
+            roles[r.at(i)]={{"login",r.at(i,1)=="t"},{"canChangeLogin",r.at(i,2)=="t"}};
+    }
+    for (auto &u:users) {
+        u["actor"]=userActor(str(u,"subject"));
+        if (roles.contains(str(u,"role"))) u.update(roles.at(str(u,"role")));
+        result.push_back(u);
+    }
+    return result;
+}
+
+void registerLocalUser(Transaction db,const string &subject) {
+    require(std::regex_match(subject,std::regex("[a-zA-Z0-9_@.-]{1,80}")),"Invalid user ID");
+    lockAccount(db,subject);
+    db("INSERT INTO oneqgis.account(realm,subject,label) VALUES('local',$1,$1) ON CONFLICT DO NOTHING",{subject});
+    permit(db("SELECT enabled FROM oneqgis.account WHERE realm='local' AND subject=$1",{subject}).at()=="t");
+}
+
+Json manageUser(Transaction db,const Json &body) {
+    auto action=str(body,"action"), subject=str(body,"subject");
+    require(!subject.empty() && subject==trim(subject) && subject.size()<=255 &&
+            !std::regex_search(subject,std::regex("[[:cntrl:]]")),"Invalid user ID");
+    if (!oidcEnabled())
+        require(std::regex_match(subject,std::regex("[a-zA-Z0-9_@.-]{1,80}")),"Invalid local user ID");
+    lockAccount(db,subject);
+    auto actor=userActor(subject);
+    auto row=db("SELECT role_name,enabled,xmin::text FROM oneqgis.account WHERE realm=$1 AND subject=$2 FOR UPDATE",
+                {realm(),subject});
+    bool fixed=fileUser(subject);
+    bool exists=fixed || row.size();
+    check(action=="create" ? !exists : exists && str(body,"revision")== (row.size()?row.at(0,2):""));
+    string previous=fixed ? mappings.at("users").at(subject).get<string>() : row.size()?row.at():"";
+    Json audit={{"target_actor",actor},{"previous_role",previous}};
+    bool revoke=false;
+    if (action=="delete") {
+        permit(!fixed);
+        db("DELETE FROM oneqgis.account WHERE realm=$1 AND subject=$2",{realm(),subject});
+        revoke=true;
+    } else if (action=="login") {
+        permit(oidcEnabled() && !previous.empty());
+        auto oid=checkRole(db,previous,Json::array({previous}));
+        auto login=body.at("login").get<bool>();
+        permit(db(R"(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcreaterole AND EXISTS
+            (SELECT FROM pg_auth_members WHERE roleid=$1 AND member=current_user::regrole AND admin_option))",{oid}).size());
+        check(db("SELECT rolcanlogin FROM pg_roles WHERE oid=$1",{oid}).at()!= (login?"t":"f"));
+        db("ALTER ROLE "+db.quote(previous)+(login?" LOGIN":" NOLOGIN"));
+        audit["login"]=login;
+    } else {
+        require(action=="create" || action=="edit","Unknown user action");
+        auto label=trim(str(body,"label")), role=trim(str(body,"role"));
+        bool enabled=body.at("enabled").get<bool>();
+        require(!label.empty() && label.size()<=160,"Enter a display name");
+        permit(!fixed || role==previous);
+        string oid;
+        if (oidcEnabled()) {
+            require(!role.empty(),"Enter an approved PostgreSQL role");
+            if (enabled || role!=previous) oid=checkRole(db,role,Json::array({role}));
+        } else require(role.empty(),"Local users use device grants");
+        db(R"(INSERT INTO oneqgis.account(realm,subject,label,role_name,role_id,enabled)
+            VALUES($1,$2,$3,$4,nullif($5,'')::oid,$6)
+            ON CONFLICT(realm,subject) DO UPDATE SET label=excluded.label,role_name=excluded.role_name,
+                role_id=excluded.role_id,enabled=excluded.enabled)",{realm(),subject,label,fixed?"":role,fixed?"":oid,enabled?"true":"false"});
+        revoke=!enabled || role!=previous;
+        audit["role"]=role;
+        audit["enabled"]=enabled;
+    }
+    if (revoke)
+        db("UPDATE oneqgis.device SET revoked=true WHERE actor=$1 AND NOT revoked",{actor});
+    db("SELECT pg_notify('oneqgis','admin')");
+    return audit;
+}
 
 void configureIdentity() {
     if (issuer.empty() && client.empty() && rolesFile.empty() && secretFile.empty())

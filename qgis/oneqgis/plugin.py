@@ -46,7 +46,9 @@ def checkout(cache, credential):
     project = cache / 'oneQGIS.qgs'
     if not project.exists():
         listing = json.loads(fetch('/projects', credential))
-        if not listing or listing[0]['path'] != '/oneQGIS.zip':
+        if not listing:
+            return None
+        if listing[0]['path'] != '/oneQGIS.zip':
             raise ValueError('Missing demo')
         cache.parent.mkdir(exist_ok=True, parents=True)
         with tempfile.TemporaryDirectory(dir=cache.parent) as tmp:
@@ -71,7 +73,8 @@ class Projects(QgsDataCollectionItem):
         try:
             if not OIDC:
                 path = checkout(self.source.cache, self.source.credential)
-                items.append(QgsProjectItem(self, 'oneQGIS demo', str(path), 'oneqgis'))
+                if path:
+                    items.append(QgsProjectItem(self, 'oneQGIS demo', str(path), 'oneqgis'))
         except Exception as exc:
             items.append(QgsErrorItem(self,str(exc),'oneqgis:/demo-error'))
         try:

@@ -40,12 +40,14 @@ if [[ -z "$app_id" || $(docker compose ps -q app) != "$app_id" ]]; then
     echo 'App container was replaced during the restart test' >&2
     exit 1
 fi
+run_test tests/empty_smoke.py
+run_test tests/load_fixture.py
 run_test tests/admin_smoke.py
-docker compose exec -T app sh -c '! command -v python && ! command -v python3 && test "$(readlink /proc/1/exe)" = /app/oneqgis-server'
+docker compose exec -T app sh -c '! command -v python && ! command -v python3 && test ! -e /app/seed/points.gpkg && test ! -e /app/tests && test "$(readlink /proc/1/exe)" = /app/oneqgis-server'
 docker compose exec -T geojson sh -c '! command -v python && ! command -v python3 && test "$(readlink /proc/1/exe)" = /worker'
 echo 'PASS: native server and worker without Python'
 run_test -m unittest discover -s tests -p "test_outbox.py" -v
-for suite in plugin sync layer project socket; do
+for suite in plugin sync layer project catalog socket; do
     run_test "tests/${suite}_smoke.py"
 done
 docker compose logs --no-color --no-log-prefix app | docker compose exec -T checks python3 tests/audit_smoke.py

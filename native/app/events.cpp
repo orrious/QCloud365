@@ -92,7 +92,8 @@ struct Client {
             topics.insert("layer:" + str(s, "id"));
         } else {
             permit(!oidcEnabled() && auth.contains("demo") && auth.at("demo") == true);
-            name = "oneQGIS demo";
+            permit(db("SELECT 1 FROM oneqgis.project WHERE fixture").size());
+            name = db("SELECT name FROM oneqgis.settings").at();
             topics.insert("demo");
         }
         {

@@ -914,7 +914,7 @@ Item {
             }
             Button {
                 id: openButton
-                visible: !root.oidc
+                visible: !root.oidc && (!!root.cached || root.projects.length > 0)
                 text: root.cached ? "Open oneQGIS demo · cached" : (root.projects.length ? root.projects[0].name : "Waiting for service")
                 enabled: !!root.cached || root.projects.length > 0
                 width: parent.width

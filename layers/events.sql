@@ -10,10 +10,6 @@ BEGIN
             PERFORM pg_notify('oneqgis','project:'||md5(TG_TABLE_SCHEMA)||md5(NEW.name));
         END IF;
         RETURN NULL;
-    ELSIF topic='settings' THEN
-        IF OLD.enabled IS NOT DISTINCT FROM NEW.enabled THEN
-            topic := 'demo';
-        END IF;
     ELSIF topic='layer' THEN topic := 'layer:'||NEW.layer::text;
     ELSIF topic='device' THEN
         IF TG_OP='UPDATE' AND NEW.revoked AND NOT OLD.revoked THEN
@@ -33,7 +29,7 @@ CREATE OR REPLACE TRIGGER oneqgis_signal AFTER INSERT ON oneqgis.feature_history
     FOR EACH ROW EXECUTE FUNCTION oneqgis.signal('layer');
 CREATE OR REPLACE TRIGGER oneqgis_signal AFTER INSERT ON oneqgis.feature_conflict
     FOR EACH ROW EXECUTE FUNCTION oneqgis.signal('layer');
-CREATE OR REPLACE TRIGGER oneqgis_signal AFTER UPDATE ON oneqgis.project
+CREATE OR REPLACE TRIGGER oneqgis_signal AFTER UPDATE ON oneqgis.settings
     FOR EACH ROW EXECUTE FUNCTION oneqgis.signal('settings');
 CREATE OR REPLACE TRIGGER oneqgis_signal AFTER INSERT OR UPDATE OR DELETE ON oneqgis.device
     FOR EACH ROW EXECUTE FUNCTION oneqgis.signal('device');

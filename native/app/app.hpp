@@ -96,7 +96,7 @@ inline void check(bool b) {
         throw Conflict{};
 }
 inline const Strings schemas = configured("ONEQGIS_SCHEMAS"),
-                     projectSchemas = configured("ONEQGIS_PROJECT_SCHEMAS"),
+                     projectSchemas = env("ONEQGIS_PROJECT_SCHEMAS").empty() ? Strings{"oneqgis_projects"} : configured("ONEQGIS_PROJECT_SCHEMAS"),
                      editors = configured("ONEQGIS_PROJECT_EDITORS"),
                      hosts = configured("ONEQGIS_PROJECT_HOSTS");
 inline const string local = "http://127.0.0.1:8765";
@@ -121,7 +121,8 @@ struct Session {
 string zip(const Files &);
 Files unzip(const string &blob);
 string archive(const string &name);
-string demoPackage();
+Json projectInventory(Transaction db);
+void manageProject(Transaction db, const Json &body);
 string augment(const string &);
 Json describe(Json, bool);
 string generate(Transaction, const Json &, bool native = false, const string &at = "");

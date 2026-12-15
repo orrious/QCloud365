@@ -2,11 +2,17 @@
 
 Use a trusted QGIS author and a disposable database for this prototype. QGIS saves the authoritative project as a QGZ in the native `qgis_projects` table. oneQGIS reads that table and the registered layer histories. QField can download the complete project without a desktop export.
 
+## Manage projects in the browser
+
+Open **Projects → Create project**. The default installation creates the native table `oneqgis_projects.qgis_projects` on startup. With an explicit `ONEQGIS_PROJECT_SCHEMAS` list, include `oneqgis_projects` to retain that target, or supply existing QGIS project tables. The dashboard needs schema usage, SELECT and the corresponding INSERT, UPDATE or DELETE permissions. It excludes project tables with row-level security. Clients still read those through the mapped user role.
+
+Projects can start empty. Add registered layers at creation or through **Edit**. QGIS-authored projects retain their other archive members. Manage their layer sources in QGIS. A role used for OpenID access needs USAGE on the project schema and SELECT on its qgis_projects table as well as grants on the layers. Storage names are stable and remain reserved in the timeline after deletion. Reload the catalog if another writer updated a project before your changes were saved.
+
 ## Configure the service
 
 1. [Register the source tables](README.md) and give the service database role schema usage and read access to the project table. To enable design sync, also grant update on its `content` and `metadata` columns.
 2. In QGIS, use **Project → Save To → PostgreSQL**. Use a dedicated schema per project. Reference registered PostGIS tables directly. Use only trusted project definitions and restrict write access to the schema. Project expressions, actions and external references can affect clients.
-3. Set the following variables in the deployment's private Compose environment and run `docker compose up -d --build`. Values are comma-separated and empty by default.
+3. Set the following variables in the deployment's private Compose environment and run `docker compose up -d --build`. Values are comma-separated. Only the project schema list has a default.
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
@@ -15,7 +21,7 @@ Use a trusted QGIS author and a disposable database for this prototype. QGIS sav
 | ONEQGIS_PROJECT_HOSTS | db,db.example.org | Host aliases used by the source layers for this same database |
 | ONEQGIS_PROJECT_EDITORS | office | Trusted device actor names permitted to change the shared design |
 
-4. In [OIDC mode](../deploy/OPENID.md), grant the mapped role access to the project table and **every** referenced layer. For the local demo, issue a device token with grants for **every** referenced layer. Grant edit access to field and office editors. Anyone with all the layer grants can read the project. The editor list controls design editing separately. Treat devices with an allowlisted actor name as trusted authors.
+4. In [OIDC mode](../deploy/OPENID.md), grant the mapped role access to the project table and **every** referenced layer. For local device access, issue a device token with grants for **every** referenced layer. Grant edit access to field and office editors. Anyone with all the layer grants can read the project. The editor list controls design editing separately. Treat devices with an allowlisted actor name as trusted authors.
 5. Install the updated plugins from the management UI for your HTTPS origin.
 
 ## Work with a project

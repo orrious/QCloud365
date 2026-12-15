@@ -1,6 +1,6 @@
 # User sign-in with OpenID Connect
 
-Use the [OIDC overlay](../compose.oidc.yaml) to sign in to oneQGIS through your organization's browser login. This switches the data API, timeline, downloads and WebSockets to user sessions. Legacy device credentials and the shared two-point demo are disabled in this mode. The local admin account still controls setup and management.
+Use the [OIDC overlay](../compose.oidc.yaml) to sign in to oneQGIS through your organization's browser login. This switches the data API, timeline, downloads and WebSockets to user sessions. Legacy device credentials and test fixture endpoints are disabled in this mode. The local admin account still controls setup and management.
 
 ## Register a client
 
@@ -23,6 +23,14 @@ ONEQGIS_PROJECT_SCHEMAS=routes_project
 ```
 
 For confidential clients, add `ONEQGIS_OIDC_SECRET_FILE=/run/oneqgis/client-secret`. For a private issuer CA, mount its PEM bundle in the same directory and set `ONEQGIS_OIDC_CA_FILE=/run/oneqgis/ca.pem`. TLS certificate and hostname validation remain enabled. The Compose overlay requests `openid offline_access` by default. Add the scope required for group claims. If your provider does not support `offline_access`, set the scope explicitly to `openid` plus any supported scopes.
+
+## Manage users
+
+For dashboard-only direct mappings, start with `{}` in `roles.json`. Provision the roles in PostgreSQL first. In **Users → Add user**, enter the exact OpenID subject, a display name and a role the service can assume. Identities are scoped to the issuer and client. Group and combined mappings still come from the file. A direct file mapping takes precedence and its role is read-only in the dashboard.
+
+Editing a role or disabling an account revokes its sessions. Disabling overrides group access. Removing a dashboard entry drops its direct mapping, so an independent group grant can still allow a new sign-in. Removing a user never drops a database role or changes its password.
+
+**PostGIS login** displays the current PostgreSQL LOGIN flag for the role. A deliberate change applies to all users sharing that role. The control is read-only with the standard unprivileged application role. It requires existing PostgreSQL role administration rights and a direct ADMIN OPTION on the target. Keep those privileges with your DBA unless explicitly delegated.
 
 ## Map approved PostgreSQL roles
 
@@ -52,13 +60,13 @@ GRANT gis_reader, gis_editor, gis_reader_editor TO oneqgis_app
   WITH INHERIT FALSE, SET TRUE;
 ```
 
-Grant sequence usage separately if the table needs it. For an existing approved role, omit its creation and review its existing privileges first. The service does not change PostgreSQL passwords, LOGIN or role memberships. Grant the application only the ability to assume the intended roles. Use a restricted application login with no administrative or bypass privileges.
+Grant sequence usage separately if the table needs it. For an existing approved role, omit its creation and review its existing privileges first. Mapping a user leaves PostgreSQL passwords, LOGIN and role memberships unchanged. Grant the application only the ability to assume the intended roles. Use a restricted application login with no administrative or bypass privileges.
 
 A single match selects its mapped role. Multiple matches require one exact `combined` entry with a DBA-approved role inheriting every matched role. No match, a missing combination, a privileged role path, access to the private oneQGIS schema, or loss of the required membership denies access. Review all effective privileges of aggregate roles, including grants made independently of oneQGIS. A database role can be shared. The author of edits and owner of retry receipts is always the stable `oidc:` hash of the issuer and subject. To grant project design edits, include this actor in `ONEQGIS_PROJECT_EDITORS` and grant update on the project table's content and metadata columns.
 
 ## PostgreSQL is the permission authority
 
-In OpenID mode, change layer grants, memberships and policies in PostgreSQL. There is no layer permission list to mirror into oneQGIS. The service keeps identity mappings, registered layer definitions, user sessions and change receipts. The device grant table is for the legacy demo only. A user still needs schema usage and table SELECT. Each write also requires the corresponding PostgreSQL privilege. A role that owns the source or can bypass RLS is ineligible.
+In OpenID mode, change layer grants, memberships and policies in PostgreSQL. There is no layer permission list to mirror into oneQGIS. The service keeps identity mappings, registered layer definitions, user sessions and change receipts. The device grant table is for local device access only. A user still needs schema usage and table SELECT. Each write also requires the corresponding PostgreSQL privilege. A role that owns the source or can bypass RLS is ineligible.
 
 The service uses `SET LOCAL ROLE` for reads of protected source keys and project rows, and for source writes. Write policies with `current_user` for the mapped database role. `session_user` remains the connection pool login. People sharing a mapped role have the same PostgreSQL visibility. The OpenID issuer and subject identify the author of each edit independently.
 
@@ -92,9 +100,9 @@ An offline device cannot learn about revocation until it reconnects. Plugin-mana
 docker compose -f compose.yaml -f compose.oidc.yaml up --build --wait -d
 ```
 
-Use the same overlay on every deployment. Removing it re-enables the local demo and any still-valid device credentials. Recreate the app after changing mappings. Changes to the issuer, client or mappings invalidate existing OIDC sessions. A removed PostgreSQL grant takes effect on the next access. Changes to identity-provider groups are picked up when the provider returns updated claims on renewal or at the next sign-in. Revoke active sessions in the dashboard for immediate offboarding.
+Use the same overlay on every deployment. Removing it re-enables local device access and any still-valid device credentials. Recreate the app after changing file mappings. Dashboard changes apply immediately. Changes to the issuer, client or mappings invalidate existing OIDC sessions. A removed PostgreSQL grant takes effect on the next access. Changes to identity-provider groups are picked up when the provider returns updated claims on renewal or at the next sign-in. Revoke active sessions in the dashboard for immediate offboarding.
 
-Download fresh client ZIPs from the administrator dashboard. The ZIPs in `dist/` are for the local demo.
+Download fresh client ZIPs from the administrator dashboard. The ZIPs in `dist/` target the local HTTP server.
 
 - In QGIS, select **Plugins → oneQGIS → Sign in**.
 - In QField, open **oneQGIS projects → Open sign-in page**.

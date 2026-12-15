@@ -45,7 +45,7 @@ with ThreadPoolExecutor(max_workers=2) as pool:
 call(route,403,dict(body,password='must-never-be-used'),auth=False)
 call('/',401,auth=basic(initial))
 call('/',401,auth=False)
-assert b'Project settings' in call('/',200)
+assert b'Create project' in call('/',200)
 with psycopg2.connect('') as db,db.cursor() as c:
     c.execute('SELECT octet_length(salt),octet_length(verifier) FROM oneqgis.admin_password')
     assert c.fetchall()==[(16,32)]

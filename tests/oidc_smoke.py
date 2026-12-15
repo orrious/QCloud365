@@ -276,6 +276,29 @@ def check(db, setup):
                 dict(aud='another'), dict(invalid=True), dict(azp='someone')]:
         login(status=401, **bad)
     login('missing', status=403)
+    route='/admin/users'
+    def user(body):
+        return next(u for u in json.loads(admin(route,200,body)) if u['subject']=='managed')
+    new=dict(action='create',subject='managed',role='oq_reader',label='Mapped reader',enabled=True)
+    admin(route,403,dict(new,role='postgres'))
+    item=user(new)
+    assert item['login'] and item['enabled']
+    admin(route,403,dict(item,action='login',login=False))
+    with db,db.cursor() as c:
+        c.execute('GRANT oq_reader TO CURRENT_USER WITH ADMIN OPTION')
+    item=user(dict(item,action='login',login=False))
+    assert not item['login']
+    item=user(dict(item,action='login',login=True))
+    assert item['login']
+    active=login('managed')['token']
+    item=user(dict(item,action='edit',role='oq_updates'))
+    call('/v2/layers',token=active,status=401)
+    assert not item['login']
+    item=user(dict(item,action='edit',enabled=False))
+    login('managed',groups=['writers'],status=403)
+    admin(route,200,dict(item,action='delete'))
+    login('managed',status=403)
+    print('PASS: managed OpenID accounts, safe role selection, inherited login state and revocation')
     login('unsafe', status=403)
     clients(db)
     assert 'refresh' not in login(renewable=False)

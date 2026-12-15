@@ -18,7 +18,7 @@ FROM ubuntu:26.04 AS checks
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-psycopg2 python3-wsproto && rm -rf /var/lib/apt/lists/*
-RUN --mount=type=bind,target=/source cp -r /source/tests /source/qgis .
+RUN --mount=type=bind,target=/source cp -r /source/tests /source/qgis . && chmod -R a+rX tests qgis
 USER 10001:10001
 CMD ["sleep","infinity"]
 
@@ -27,6 +27,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends libpq5 libsqlite3-0 libzip5 libpugixml1v5 libcurl4t64 libwslay1 ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,target=/source --mount=from=compiler,source=/src,target=/build \
     cp /build/oneqgis-server /source/schema.sql . && \
-    cp -r /source/layers /source/integrations /source/web /source/seed /source/qgis /source/qfield .
+    cp -r /source/layers /source/integrations /source/web /source/seed /source/qgis /source/qfield . && \
+    chmod -R a+rX schema.sql layers integrations web seed qgis qfield
 USER 10001:10001
 CMD ["/app/oneqgis-server"]

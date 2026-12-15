@@ -3,26 +3,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Set up the administrator · oneQGIS</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#eceeea;color:#252c27;font:15px/1.5 system-ui,sans-serif}
-header{padding:12px 20px;background:#374236;color:white}
-header strong{font-size:19px;color:#bee069;margin-right:12px}
-main{margin:6vh auto;padding:0 14px;max-width:480px}
-section{background:white;border:1px solid #bbc1b7;border-radius:5px;padding:24px}
-h1{font-size:22px;margin:0 0 12px}
-label{display:block;font-weight:600;margin-top:14px}
-input{display:block;width:100%;font:inherit;border:1px solid #9ea89b;border-radius:3px;padding:8px}
-input:focus,button:focus,a:focus{outline:3px solid #86b65b;outline-offset:2px}
-small{display:block;color:#485244;margin:4px 0}
-button,a{display:inline-block;background:#486d2d;color:white;border:1px solid #375421;
-border-radius:3px;font:inherit;font-weight:600;padding:9px 16px;text-decoration:none;cursor:pointer}
-button:disabled{opacity:.6}
-#error{color:#982d16}
-code{overflow-wrap:anywhere}
-</style>
-<header><strong>oneQGIS</strong> Administration</header>
-<main>
+<style>/* THEME */</style>
+<header><!-- BRAND --><strong>oneQGIS</strong> Administration</header>
+<main class="card account">
 <section id="setup">
 <h1>Set the admin password</h1>
 <p>Run <code>docker compose logs app</code> on the server. Enter the latest <code>setup_password</code> for <strong>admin</strong>. It expires after 15 minutes.</p>
@@ -35,14 +18,14 @@ code{overflow-wrap:anywhere}
 <label for="again">Confirm new password</label>
 <input id="again" type="password" autocomplete="new-password" required>
 <p role="alert" id="error"></p>
-<button type="submit">Set password</button>
+<button class="primary" type="submit">Set password</button>
 </form>
 <noscript>Enable JavaScript to complete setup.</noscript>
 </section>
 <section id="success" hidden>
 <h1>Admin password saved</h1>
 <p>Sign in as <strong>admin</strong> with your new password.</p>
-<a href="/">Sign in to oneQGIS</a>
+<a class="button primary" href="/">Sign in to oneQGIS</a>
 </section>
 </main>
 <script>

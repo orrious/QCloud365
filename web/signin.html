@@ -2,19 +2,14 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sign in · oneQGIS</title>
-<style>
-body{margin:0;background:#f2f4ef;color:#27332b;font:16px/1.5 system-ui}
-main{max-width:29rem;margin:12vh auto;background:white;border:1px solid #ced5ca;border-top:5px solid #6e9422;padding:2rem}
-h1{font-size:1.45rem;margin:0}button{font:inherit;color:white;background:#456912;padding:.55rem 1rem;border:0;border-radius:3px;cursor:pointer}
-input{display:block;width:100%;box-sizing:border-box;padding:.7rem;margin:1rem 0;font:14px monospace}small{color:#59704b}
-</style></head><body><main>
-<small>oneQGIS</small>
+<style>/* THEME */</style></head><body>
+<header><!-- BRAND --><strong>oneQGIS</strong></header><main class="card account">
 <h1>Sign in to your workspace</h1>
 <p id="message" role="status">Use your organization’s account. Keep this tab open until sign-in completes.</p>
-<button id="start">Continue to sign in</button>
+<button class="primary" id="start">Continue to sign in</button>
 <section id="handoff" hidden>
 <label>Single-use sign-in code<input id="value" readonly autocomplete="off"></label>
-<button id="copy">Copy code</button>
+<button class="primary" id="copy">Copy code</button>
 </section>
 </main>
 <script>

@@ -16,6 +16,10 @@ volatile sig_atomic_t stopping = 0;
 void stop(int) {
     stopping = 1;
 }
+string page(const string &path) {
+    return replace(replace(file(path),"/* THEME */",file("web/theme.css")),
+                   "<!-- BRAND -->",file("web/brand.svg"));
+}
 struct RequestContext {
     Route route;
     Json audit, change = Json::object();
@@ -27,7 +31,21 @@ struct RequestContext {
         auto &op = route.endpoint;
         if (op == "home") {
             reply.type = "html";
-            reply.data = file("web/index.html");
+            reply.data = page("web/index.html");
+            return;
+        }
+        if (op == "admin_projects" || op == "admin_users") {
+            bool users = op == "admin_users";
+            if (!payload.empty()) {
+                auto body = Json::parse(payload);
+                if (users) change = manageUser(db,body);
+                else {
+                    manageProject(db,body);
+                    change = {{"schema",body.at("schema")},{"project",body.at("name")}};
+                }
+                event = string(users ? "user." : "project.") + str(body,"action");
+            }
+            reply.json(users ? userInventory(db) : projectInventory(db));
             return;
         }
         if (op == "plugin_result") {
@@ -42,6 +60,7 @@ struct RequestContext {
             auto body = Json::parse(payload);
             if (op == "admin_devices") {
                 permit(!oidcEnabled() || body.at("action") == "revoke");
+                if (body.at("action")=="issue") registerLocalUser(db,str(body,"actor"));
                 auto result = Json::parse(manage(ptr, payload));
                 if (result.contains("token")) {
                     auto ids = body.value("layers", Strings{});
@@ -85,6 +104,8 @@ struct RequestContext {
         data["plugins"] = pluginCatalog(db);
         data["connected"] = connected();
         data["oidc"] = oidcEnabled();
+        data["catalog"] = projectInventory(db);
+        data["users"] = userInventory(db);
         reply.json(data);
     }
     void execute(Session &session, const Request &request, const string &payload) {
@@ -97,7 +118,7 @@ struct RequestContext {
             return;
         }
         if (op == "ready") {
-            if (!db("SELECT 1 FROM oneqgis.project LIMIT 1").size())
+            if (!db("SELECT 1 FROM oneqgis.settings LIMIT 1").size())
                 reply.status = 503;
             return;
         }
@@ -113,7 +134,7 @@ struct RequestContext {
                 reply.binary(
                     generate(db, describe(Json::parse(resolve(ptr, schemas, device, *layer)), editable)));
             else
-                reply.binary(augment(unhex(db("SELECT encode(package,'hex') FROM oneqgis.project").at())));
+                reply.binary(augment(unhex(db("SELECT encode(package,'hex') FROM oneqgis.project WHERE fixture").at())));
             return;
         }
         auto &[device, actor, editable] = user;
@@ -126,14 +147,14 @@ struct RequestContext {
             return;
         }
         checkIdentity(db, device);
-        if (oidcEnabled() && op.starts_with("demo_")) {
+        if (op.starts_with("demo_") && (oidcEnabled() || !db("SELECT 1 FROM oneqgis.project WHERE fixture").size())) {
             if (op == "demo_projects") {
                 reply.json(Json::array());
                 return;
             }
             throw Forbidden("Demo disabled");
         }
-        if (route.guarded && db("SELECT enabled FROM oneqgis.project FOR SHARE").at() != "t")
+        if (route.guarded && db("SELECT enabled FROM oneqgis.settings FOR SHARE").at() != "t")
             throw Paused{};
         if (op == "access") {
             permit(oidcEnabled());
@@ -187,10 +208,10 @@ struct RequestContext {
         } else if (op == "demo_ticket")
             reply.json({{"path", ticket(ptr, device, std::nullopt, std::nullopt)}});
         else if (op == "demo_copy")
-            reply.binary(augment(unhex(db("SELECT encode(package,'hex') FROM oneqgis.project").at())));
+            reply.binary(augment(unhex(db("SELECT encode(package,'hex') FROM oneqgis.project WHERE fixture").at())));
         else if (op == "demo_projects")
             reply.json(Json::array(
-                {Json{{"name", db("SELECT name FROM oneqgis.project").at()}, {"path", "/oneQGIS.zip"}}}));
+                {Json{{"name", db("SELECT name FROM oneqgis.settings").at()}, {"path", "/oneQGIS.zip"}}}));
         else if (op == "demo_sync" || op == "demo_exchange")
             reply.json(demo(db, user, Json::parse(payload), op == "demo_exchange"));
 #ifdef ONEQGIS_REPLAY
@@ -220,7 +241,7 @@ struct RequestContext {
             }
             if (op == "home" && needsAdminSetup()) {
                 reply.type = "html";
-                reply.data = file("web/setup.html");
+                reply.data = page("web/setup.html");
                 return;
             }
             auto auth = req.values("Authorization");
@@ -233,12 +254,12 @@ struct RequestContext {
         if (op == "signin") {
             permit(oidcEnabled());
             reply.type = "html";
-            reply.data = file("web/signin.html");
+            reply.data = page("web/signin.html");
             return;
         }
         if (op == "timeline_page") {
             reply.type = "html";
-            reply.data = replace(file("web/timeline.html"), "/* HISTORY */", file("qfield/History.js"));
+            reply.data = replace(page("web/timeline.html"), "/* HISTORY */", file("qfield/History.js"));
             if (oidcEnabled())
                 reply.data = replace(reply.data, "id=\"oidc\" hidden", "id=\"oidc\"");
             return;
@@ -323,7 +344,7 @@ struct RequestContext {
             route = qc::route(req.method, req.target, archives);
             audit["method"] = req.method;
             audit["route"] = route.label;
-            require(req.length <= (route.body == Route::Body::settings ? 2048u : 65536u), "Upload too large");
+            require(req.length <= (route.body == Route::Body::settings && route.endpoint != "admin_projects" ? 2048u : 65536u), "Upload too large");
             auto body = channel.read(req.length, true);
             run(channel, req, body);
         } catch (const Disconnected &) {

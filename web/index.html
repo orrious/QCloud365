@@ -2,70 +2,283 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>oneQGIS · Management</title>
+<title>oneQGIS · Server catalog</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f2f5f7;color:#132f3a;font:15px/1.5 system-ui,sans-serif}
-header{background:#102d39;color:white}nav,main{width:min(1100px,92%);margin:auto}
-nav,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-nav{height:70px}strong{font-size:21px;letter-spacing:-.6px}strong span{color:#60dec1}
-small{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;font-weight:650}
-main{padding:36px 0}h1{font-size:32px;letter-spacing:-1px;margin:2px 0 16px;overflow-wrap:anywhere}
-h2{font-size:18px;margin:0 0 18px}section{padding:23px;border:1px solid #dce4e8;background:white;border-radius:14px;min-width:0}
-.grid,.metrics{display:grid;gap:18px;margin:18px 0;grid-template-columns:1.6fr 1fr;align-items:start}
-.metrics{grid-template-columns:repeat(3,1fr)}b{display:block;font-size:32px;font-weight:600}
-aside{display:grid;gap:18px;min-width:0}p,th,small{color:#566f7c}nav small{color:#b0cad2}
-button,input{font:inherit;border-radius:7px;border:1px solid #becdd4;padding:10px 14px;background:white;color:inherit}
-a{color:#076957;font-weight:600}button{cursor:pointer;font-weight:600}button[type=submit]{background:#076957;color:white;border:none;width:100%}
-input[type=text]{display:block;width:100%;margin:6px 0 16px}input[type=checkbox]{accent-color:#076957;width:17px;height:17px;vertical-align:middle}
-#state{padding:6px 13px;border-radius:18px;background:#fff1d8;color:#865000}
-#state.live{color:#065944;background:#d2f4e8}table{width:100%;border-collapse:collapse;font-size:14px}
-td,th{padding:12px 5px;text-align:left;border-bottom:1px solid #edf1f3;overflow-wrap:anywhere}
-#issues div{padding:10px 0;border-top:1px solid #edf1f3}
-#msg{color:#076957}#msg.error{color:#a3321c}
-@media(max-width:760px){.grid{grid-template-columns:1fr}.metrics{gap:6px}section{padding:13px}.metrics section{font-size:12px}nav small{font-size:10px}td,th{font-size:12px}}
+/* THEME */
+#state{margin-left:auto;background:#1b5e20;border-radius:3px;padding:3px 10px;font-size:13px}
+#state:not(.live){background:#744317}
+header a{padding:4px 8px}
+nav{display:flex;gap:8px;overflow:auto;background:white;box-shadow:0 2px 3px #0002;padding:0 max(16px,calc((100% - 1152px)/2))}
+nav a{color:var(--muted);font-size:14px;font-weight:500;padding:14px 18px 11px;text-decoration:none;border-bottom:3px solid transparent;white-space:nowrap}
+nav a[aria-current]{border-color:var(--green);color:var(--primary)}
+nav a:hover{background:#f1f8e9}
+main{max-width:1200px;margin:32px auto;padding:0 24px}
+section>.row{margin-bottom:22px}
+#projectList{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:20px}
+article{display:flex;flex-direction:column;gap:6px;border-top:4px solid var(--green)}
+article .actions{margin-top:auto;border-top:1px solid var(--line);padding-top:10px}
+article h2{font-size:21px}
+#empty{text-align:center;padding:56px 20px}
+#empty svg{width:168px;display:block;margin:auto auto 20px}
+#empty p{margin:8px auto 20px;max-width:420px}
+#msg:not(:empty),#accessMsg:not(:empty){padding:12px;background:white;margin-bottom:14px;border-left:4px solid var(--green)}
+#msg.error{border-color:#b3261e}
+#search{width:230px;font-size:14px;margin:0}
+#layers details{padding:6px 0 10px}
+summary{cursor:pointer}
+#layers details+label,#entries>.row+.row,#devices>.row+.row,#usersList>.row+.row{border-top:1px solid var(--line);padding-top:14px}
+#usersList>.row,#devices>.row{padding:10px 0}
+.card+.card{margin-top:18px}
+#settings{max-width:500px}
+dialog{width:min(490px,94vw);max-height:90dvh;color:inherit}
+dialog::backdrop{background:#0007}
+dialog h2,dialog fieldset{margin-bottom:18px}
+dialog .actions{justify-content:flex-end;margin-top:18px}
+fieldset{border:1px solid var(--line);border-radius:4px;max-height:174px;min-width:0;overflow:auto;display:grid;gap:8px;padding:12px}
+#issue{max-width:520px}
+#issue button{margin-top:16px}
+#title{overflow-wrap:anywhere}
+@media(max-width:650px){main{padding:0 14px;margin-top:20px}#title{display:none}nav a{padding-inline:5px;font-size:13px}nav{padding-inline:4px;gap:2px;justify-content:space-between}#state{font-size:11px}header a{font-size:13px;padding:0}#search{width:100%}#empty{padding:32px 20px}}
 </style>
-<header><nav><strong>one<span>QGIS</span></strong><a href="/timeline" style="color:white">Project timeline</a><small>Local administration</small></nav></header>
+<header><!-- BRAND --><strong>oneQGIS</strong><span id="title">Server catalog</span>
+<span id="state" role="status">Connecting</span><a href="/timeline">Project timeline</a></header>
+<nav aria-label="Administration">
+<a href="#projects">Projects</a><a href="#sources">PostGIS layers</a><a href="#users">Users</a><a href="#plugins">Plugins</a><a href="#configuration">Settings</a>
+</nav>
 <main>
-<div class="row"><div><small>Project overview</small><h1 id="title">Loading…</h1></div>
-<div class="row"><span id="state">Connecting</span><button id="refresh">Refresh</button></div></div>
 <div id="msg" role="status"></div>
-<div class="metrics"><section>Survey points<b id="points">—</b></section><section>Revisions<b id="revisions">—</b></section><section>Conflicts<b id="total">—</b></section></div>
-<div class="grid">
-<section><h2>Latest revisions</h2>
-<table><thead><tr><th>Point</th><th>Revision</th><th>Source</th><th>Local time</th></tr></thead><tbody id="history"></tbody></table>
-<p id="updated"></p></section>
-<aside><section><h2>Project settings</h2><form id="settings">
+<section id="projects">
+<div class="row"><h1>Projects</h1><div class="actions">
+<input id="search" type="search" aria-label="Search projects" placeholder="Search projects" hidden>
+<button id="refresh">Refresh</button><button class="primary" id="newProject" hidden>＋ Create project</button></div></div>
+<div id="projectList"></div>
+<div class="card" id="empty" hidden>
+<svg viewBox="0 0 176 116" aria-hidden="true">
+<path d="m8 35 48-15 55 15 51-15 6 70-53 16-56-16-51 16Z" fill="#e8f5e9"/>
+<path d="m56 20 55 15 4 71-56-16Z" fill="#c8e6c9"/>
+<g fill="none" stroke="#81c784" stroke-width="1.4">
+<path d="M9 49q30-26 52 1t56 0q22-26 46-18M9 58q28-26 49 0t61 0q20-24 45-17M9 68q26-26 47 0t64 0q22-26 44-18"/>
+<path d="M9 99q23-41 49-16t67 6q14-14 42-10M9 86q24-30 51-7t62 4q19-24 45-15"/>
+</g><path d="M56 20 59 90M111 35l4 71" stroke="white" stroke-width="2"/>
+<path d="M90 4a22 22 0 0 0-22 22c0 16 22 40 22 40s22-24 22-40A22 22 0 0 0 90 4" fill="#388e3c"/>
+<circle cx="90" cy="26" r="9" fill="#fff"/><circle cx="90" cy="26" r="5" fill="#ff9800"/>
+</svg>
+<h2>No projects yet</h2>
+<p id="emptyText"></p><button id="firstProject" class="primary">＋ Create project</button>
+</div></section>
+<section hidden id="sources"><div class="row"><h1>PostGIS layers</h1><button id="rescan" class="primary">Scan approved schemas</button></div>
+<div class="card"><div id="layers"></div>
+<details id="restricted" hidden><summary id="restrictedTitle"></summary>
+<p>OpenID sessions use current PostgreSQL row visibility. Device tokens cannot access these layers.</p>
+<ul id="restrictedLayers"></ul></details></div></section>
+<section hidden id="users">
+<div class="row"><h1>Users</h1><button id="newUser" class="primary">＋ Add user</button></div>
+<div class="card"><h2 id="usersTitle">Accounts</h2>
+<p id="loginInfo" hidden>Users <a href="/signin" target="_blank" rel="noopener">sign in</a> through your OpenID provider. PostgreSQL controls layer access. Direct login applies to everyone sharing the role.</p>
+<p id="deviceInfo">Add a local user, then issue a token for each device. Tokens expire after 30 days.</p>
+<div id="usersList"></div></div>
+<div class="card" id="grantControls">
+<h2>Device access</h2>
+<form id="issue">
+<label>User<select id="actor" required></select></label>
+<fieldset id="grants"><legend>Layer access</legend></fieldset>
+<p>Each selected layer grants access to all its features.</p>
+<label><input id="editable" type="checkbox"> Allow edits</label>
+<button class="primary" id="issueToken">Issue token</button></form>
+<div id="issued" hidden><p>Copy this token now. It cannot be retrieved later.</p>
+<input id="secret" readonly aria-label="New device token"><button id="hide">Clear</button></div></div>
+<div class="card"><h2 id="accessTitle">Active sessions</h2><div id="devices"></div></div></section>
+<section hidden id="plugins">
+<div class="row"><h1>Plugins</h1></div><div class="card"><h2>Client plugins</h2><p>Configured for <span id="origin"></span></p>
+<div class="actions"><a class="button primary" href="/plugins/oneQGIS-QGIS.zip" download>QGIS ZIP</a><a class="button primary" href="/plugins/oneQGIS-QField.zip" download>QField ZIP</a></div></div>
+<div class="card"><h2>Service plugins</h2><div id="entries"></div><p id="feedback" role="status"></p></div></section>
+<section hidden id="configuration"><div class="row"><h1>Settings</h1></div>
+<div class="card"><form id="settings">
 <label>Catalog name<input type="text" id="name" maxlength="64" required></label>
 <label><input type="checkbox" id="enabled"> Enable synchronization</label>
 <p>Pausing stops client sync. Direct PostGIS edits still enter history.</p>
-<button type="submit">Save settings</button></form></section>
-<section><h2>Client plugins</h2><p>Configured for <span id="origin"></span></p>
-<div class="row"><a href="/plugins/oneQGIS-QGIS.zip" download>QGIS ZIP</a><a href="/plugins/oneQGIS-QField.zip" download>QField ZIP</a></div></section>
-<section><h2>Recent conflicts</h2><div id="issues"></div></section></aside>
-</div>
-<section><h2 id="accessTitle">Device access</h2>
-<p id="loginInfo" hidden>Users sign in at <a href="/signin" target="_blank" rel="noopener">/signin</a>. PostgreSQL grants control layer access. Revoking a session leaves the database login unchanged.</p>
-<p id="deviceInfo">Each token grants access to this entire demo dataset for 30 days. Use one per person and device.</p>
-<div class="row"><h2>PostGIS layers</h2><button id="rescan">Scan approved schemas</button></div>
-<details id="restricted" hidden><summary id="restrictedTitle"></summary>
-<p>These layers use PostgreSQL row-level security. OpenID sessions use current PostgreSQL visibility. Demo credentials cannot access these layers.</p>
-<ul id="restrictedLayers"></ul></details>
-<div id="grantControls"><p>Choose additional layers for the new token. Each selection grants access to the entire layer.</p>
-<div id="layers"></div>
-<form id="issue" class="row">
-<label>Editor or reader ID<input id="actor" required maxlength="80" pattern="[a-zA-Z0-9_@.\-]+"></label>
-<label><input id="editable" type="checkbox"> Allow edits</label>
-<button>Issue token</button></form></div>
-<div id="issued" hidden><p>Copy this token now. It cannot be retrieved later.</p>
-<input id="secret" readonly aria-label="New device token"><button id="hide">Clear</button></div>
-<p id="accessMsg" role="status"></p><div id="devices"></div></section>
-<br><section><h2>Service plugins</h2>
-<div id="entries"></div><p id="feedback" role="status"></p></section></main>
+<button class="primary" type="submit">Save settings</button></form></div></section>
+<p id="accessMsg" role="status"></p>
+</main>
+<dialog id="editor" aria-labelledby="heading"><form id="editForm">
+<h2 id="heading"></h2>
+<div id="fields"></div><p id="problem" class="error" role="alert"></p>
+<div class="actions"><button type="button" id="cancel">Cancel</button><button id="confirm" class="primary">Save</button></div>
+</form></dialog>
 <script>
 const el=id=>document.getElementById(id)
+const node=(tag,text='',cls='')=>{const n=document.createElement(tag);n.textContent=text;n.className=cls;return n}
+function action(parent,text,fn,cls=''){
+ const b=node('button',text,cls);b.type='button';b.onclick=fn;parent.append(b);return b
+}
+function navigate(){
+ const links=[...document.querySelectorAll('nav a')]
+ const active=links.find(a=>a.hash===location.hash)||links[0]
+ for(const link of links){
+  const current=link===active
+  if(current)link.setAttribute('aria-current','page')
+  else link.removeAttribute('aria-current')
+  el(link.hash.slice(1)).hidden=!current
+ }
+ el('accessMsg').textContent=''
+ if(active.hash!=='#users'){el('secret').value='';el('issued').hidden=true}
+ window.scrollTo(0,0)
+}
+window.onhashchange=navigate
+navigate()
+let data,dirty=false,busy=false,again=false
 el('origin').textContent=location.origin
-let dirty=false,busy=false
 el('settings').oninput=()=>{dirty=true;el('msg').textContent='Unsaved settings'}
+async function api(path,body){
+ const res=await fetch('/admin/'+path,body?{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify(body)}:{})
+ const result=await res.json()
+ if(!res.ok)throw Error(res.status===403?'Access denied. Check the PostgreSQL role and permissions.':result.error||'Request failed ('+res.status+')')
+ return result
+}
+function choices(container,legend,layers,selected){
+ const checked=new Set(selected??Array.from(container.querySelectorAll('input:checked'),e=>e.value))
+ container.replaceChildren(node('legend',legend))
+ if(!layers.length)container.append(node('small','No registered layers.'))
+ for(const s of layers){
+  const label=node('label'),box=node('input')
+  box.type='checkbox';box.checked=checked.has(s.id);box.value=s.id
+  label.append(box,s.schema+'.'+s.table);container.append(label)
+ }
+}
+const checked=id=>Array.from(el(id).querySelectorAll('input:checked'),e=>e.value)
+const editor=el('editor'),fields=el('fields')
+el('cancel').onclick=()=>editor.close()
+function input(label,value='',type='text',limit=128){
+ const wrap=node('label',label), control=node(['select','textarea'].includes(type)?type:'input')
+ if(control.tagName==='INPUT')control.type=type
+ if(type==='checkbox'){control.checked=value;wrap.prepend(control)}
+ else{control.value=value;control.required=type!=='textarea';control.maxLength=limit;wrap.append(control)}
+ fields.append(wrap)
+ return control
+}
+function edit(path,heading,button,makeBody,danger=false){
+ el('heading').textContent=heading;el('confirm').textContent=button
+ el('confirm').className=danger?'danger':'primary'
+ el('problem').textContent=''
+ el('editForm').onsubmit=async e=>{
+  e.preventDefault()
+  const body=makeBody()
+  el('confirm').disabled=true
+  try{
+   await api(path,body);editor.close()
+   el('accessMsg').textContent=''
+   if(path==='users')el('hide').click()
+   if(body.action==='create'&&path==='projects')el('search').value=''
+   await load()
+  }catch(err){el('problem').textContent=err.message}
+  finally{el('confirm').disabled=false}
+ }
+ editor.showModal()
+}
+function editProject(p){
+ fields.replaceChildren()
+ const schema=input('PostgreSQL schema','','select')
+ for(const s of p?[p.schema]:data.catalog.schemas)schema.add(new Option(s,s))
+ schema.disabled=!!p
+ const name=input('Project name',p?.name)
+ name.readOnly=!!p
+ fields.append(node('p','The storage name keeps history and offline copies linked. You can change the title later.'))
+ const title=input('Display title',p?.title,'text',256)
+ if(!p)name.oninput=()=>{if(!title.dataset.custom)title.value=name.value}
+ title.oninput=()=>{title.dataset.custom='1'}
+ const desc=input('Description (optional)',p?.description,'textarea',1024)
+ const allowLayers=!p || (Array.isArray(p.layers) && p.layers.every(id=>data.layers.some(s=>s.id===id)))
+ if(allowLayers){
+  const list=node('fieldset');list.id='projectLayers';fields.append(list)
+  choices(list,'PostGIS layers',data.layers,p?.layers||[])
+ }else fields.append(node('p','Manage this project’s layer sources in QGIS.'))
+ edit('projects',p?'Edit project':'Create project',p?'Save changes':'Create project',()=>({
+  action:p?'edit':'create',schema:schema.value,name:name.value.trim(),revision:p?.revision,
+  title:title.value,description:desc.value,titleChanged:title.value!==p?.title,
+  descriptionChanged:desc.value!==p?.description,layers:allowLayers?checked('projectLayers'):undefined
+ }))
+}
+el('firstProject').onclick=el('newProject').onclick=()=>editProject()
+function removeItem(path,item){
+ const project=path==='projects'
+ fields.replaceChildren(node('p',project?
+  'Delete '+item.schema+'.'+item.name+' from PostgreSQL? Source layers and history will remain. This storage name stays reserved.':
+  'Remove '+item.label+' and revoke their sessions? PostgreSQL roles and group memberships will remain. A group may still grant access.'))
+ edit(path,project?'Delete project?':'Remove user?',project?'Delete project':'Remove user',()=>({
+   action:'delete',subject:item.subject,name:item.name,schema:item.schema,revision:item.revision
+ }),true)
+}
+function showProjects(){
+ const {projects,schemas}=data.catalog,list=el('projectList'),query=el('search').value.trim().toLowerCase()
+ el('empty').hidden=!!projects.length
+ el('search').hidden=!projects.length
+ el('newProject').hidden=!projects.length||!schemas.length
+ el('firstProject').hidden=!schemas.length
+ el('emptyText').textContent=schemas.length?'Create a project here or save one from QGIS to PostgreSQL.':'Set ONEQGIS_PROJECT_SCHEMAS to a writable project schema or use the default oneqgis_projects schema.'
+ list.replaceChildren()
+ for(const p of projects){
+  if(![p.title,p.name,p.schema].join(' ').toLowerCase().includes(query))continue
+  const card=node('article','','card'),buttons=node('div','','actions')
+  card.append(node('h2',p.title),node('small',p.schema+'.'+p.name))
+  if(p.description)card.append(node('p',p.description))
+  if(Array.isArray(p.layers))card.append(node('small',p.layers.length+' layer'+(p.layers.length===1?'':'s')))
+  if(p.modified)card.append(node('small','Modified '+new Date(p.modified).toLocaleString()))
+  if(p.permissions.edit)action(buttons,'Edit',()=>editProject(p),'edit')
+  if(p.permissions.remove)action(buttons,'Delete',()=>removeItem('projects',p),'danger')
+  if(!buttons.childElementCount)buttons.append(node('small','Read-only'))
+  card.append(buttons);list.append(card)
+ }
+ if(projects.length&&!list.childElementCount)list.append(node('p','No matching projects.'))
+}
+el('search').oninput=showProjects
+function editUser(u){
+ fields.replaceChildren()
+ const subject=input(data.oidc?'OpenID subject (sub)':'User ID',u?.subject,'text',data.oidc?255:80)
+ subject.readOnly=!!u
+ const label=input('Display name',u?.label,'text',160)
+ const role=data.oidc?input('PostgreSQL role',u?.role,'text',63):null
+ if(role){
+  role.readOnly=u?.source==='file'
+  fields.append(node('p',role.readOnly?'This role is managed in roles.json.':'Use an existing role approved by your database administrator.'))
+ }
+ const enabled=input('Allow oneQGIS access',u?.enabled??true,'checkbox')
+ edit('users',u?'Edit user':'Add user',u?'Save changes':'Add user',()=>({
+  action:u?'edit':'create',label:label.value,subject:subject.value.trim(),role:role?.value||'',enabled:enabled.checked,revision:u?.revision
+ }))
+}
+el('newUser').onclick=()=>editUser()
+function showUsers(){
+ const list=el('usersList'),actor=el('actor'),old=actor.value
+ list.replaceChildren();actor.replaceChildren()
+ el('loginInfo').hidden=!data.oidc
+ el('deviceInfo').hidden=el('grantControls').hidden=data.oidc
+ el('usersTitle').textContent=data.oidc?'OpenID Connect accounts':'Local users'
+ if(!data.users.length)list.append(node('p','No users added.'))
+ for(const u of data.users){
+  const line=node('div','','row'),info=node('div'),buttons=node('div','','actions')
+  info.append(node('h3',u.label),node('small',[u.subject,u.role,u.enabled?'Enabled':'Disabled'].filter(Boolean).join(' · ')))
+  if(u.enabled)actor.add(new Option(u.label+' ('+u.subject+')',u.subject))
+  if(u.login!==undefined){
+   const label=node('label'),box=node('input')
+   box.type='checkbox';box.checked=u.login;box.disabled=!u.canChangeLogin
+   label.title=box.disabled?'Managed by your PostgreSQL administrator':'Change direct database login for this role'
+   box.onchange=()=>{
+    box.checked=u.login
+    fields.replaceChildren(node('p','Change direct PostgreSQL login for everyone using '+u.role+'? This leaves passwords unchanged.'))
+    edit('users','PostGIS login',u.login?'Disable login':'Enable login',()=>({action:'login',subject:u.subject,revision:u.revision,login:!u.login}))
+   }
+   label.append(box,'PostGIS login');buttons.append(label)
+  }
+  action(buttons,'Edit',()=>editUser(u),'edit')
+  if(u.source!=='file')action(buttons,'Remove',()=>removeItem('users',u),'danger')
+  line.append(info,buttons);list.append(line)
+ }
+ if([...actor.options].some(x=>x.value===old))actor.value=old
+ if(!actor.options.length)actor.add(new Option('Add or enable a user first',''))
+ actor.disabled=!actor.value
+ el('issueToken').disabled=!actor.value
+ choices(el('grants'),'Layer access',data.layers)
+}
 async function manage(body){
  try{
   const res=await fetch('/admin/devices',{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify(body)})
@@ -79,7 +292,7 @@ async function manage(body){
 }
 el('issue').onsubmit=e=>{
  e.preventDefault()
- manage({action:'issue',layers:Array.from(el('layers').querySelectorAll('input:checked'),x=>x.value),actor:el('actor').value,editable:el('editable').checked})
+ manage({action:'issue',layers:checked('grants'),actor:el('actor').value,editable:el('editable').checked})
 }
 el('hide').onclick=()=>{el('secret').value='';el('issued').hidden=true}
 function showLayers(items,restricted=[]){
@@ -93,15 +306,10 @@ function showLayers(items,restricted=[]){
  }
  const list=el('layers')
  const expanded=new Set(Array.from(list.querySelectorAll('details[open]'),x=>x.dataset.id))
- const selected=new Set(Array.from(list.querySelectorAll('input:checked'),x=>x.value))
  list.textContent=items.length?'':'No eligible tables found. Configure ONEQGIS_SCHEMAS in Compose.'
  for(const item of items){
   const label=document.createElement('label')
-  const input=document.createElement('input')
-  input.type='checkbox'
-  input.value=item.id
-  input.checked=selected.has(item.id)
-  label.append(input,' '+item.schema+'.'+item.table+' · '+item.shape+' · SRID '+item.srid+' · key '+item.key)
+  label.textContent=item.schema+'.'+item.table+' · '+item.shape+' · SRID '+item.srid+' · key '+item.key
   const fields=document.createElement('details')
   const heading=document.createElement('summary')
   heading.textContent=item.columns.length+' fields'
@@ -120,24 +328,23 @@ el('rescan').onclick=async()=>{
  try{
   const res=await fetch('/admin/layers',{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({action:'scan'})})
   if(!res.ok)throw Error('Scan failed')
-  const data=await res.json()
-  showLayers(data.layers,data.rowSecuredLayers)
+  await load()
   el('accessMsg').textContent='Schema scan complete'
  }catch(e){el('accessMsg').textContent=e.message}
 }
 function showDevices(devices,connected){
- el('devices').replaceChildren()
+ el('devices').textContent=devices.length?'':'No active sessions.'
  for(const d of devices){
   const row=document.createElement('p')
   row.className='row'
   const identity=d.role ? d.role+' · PostGIS login '+(d.pg_login==null?'unknown':d.pg_login?'enabled':'disabled') : (d.editable?'Editor':'Reader')
-  row.textContent='#'+d.id+' · '+identity+' · '+d.actor+' · expires '+new Date(d.expires).toLocaleString()
+  row.textContent='#'+d.id+' · '+identity+' · '+(data.users.find(u=>u.actor===d.actor)?.label||d.actor)+' · expires '+new Date(d.expires).toLocaleString()
   if(d.renewable_until)row.append(' · renewable until '+new Date(d.renewable_until).toLocaleString())
   row.style.overflowWrap='anywhere'
   for(const session of connected.filter(s=>s.device===d.id)){
    row.append(' · Online · '+session.name)
   }
-  if(d.layers.length)row.append(' · '+d.layers.length+' additional layer(s)')
+  if(d.layers.length)row.append(' · '+d.layers.length+' layer(s)')
   const btn=document.createElement('button')
   btn.textContent='Revoke'
   btn.onclick=()=>{if(confirm('Revoke session #'+d.id+' for '+d.actor+'?'))manage({action:'revoke',id:d.id})}
@@ -193,45 +400,29 @@ function showPlugins(plugins){
  }
 }
 async function load(save=false){
- if(busy)return
+ if(busy){again=true;return}
  busy=true
- const submit=document.querySelector('button[type=submit]')
+ const submit=el('settings').querySelector('button')
  submit.disabled=true
- try {
- const response=await fetch('/admin/settings',save?{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({name:el('name').value,enabled:el('enabled').checked})}:{})
- if(!response.ok)throw Error('Request failed ('+response.status+'). Check the service and settings.')
- const data=await response.json()
- for(const k of ['points','revisions','total'])el(k).textContent=data[k]
- el('title').textContent=data.name
- el('state').textContent=data.enabled?'Sync active':'Sync paused'
- el('state').className=data.enabled?'live':''
- if(save||!dirty){el('name').value=data.name;el('enabled').checked=data.enabled;dirty=false}
- if(save||el('msg').className==='error')el('msg').textContent=save?'Settings saved':''
- el('msg').className=''
- el('history').replaceChildren()
- for(const [id,rev,source,t] of data.history){
-  const row=el('history').insertRow()
-  for(const v of [id,rev,source,new Date(t).toLocaleString()])row.insertCell().textContent=v
- }
- el('issues').textContent=data.total?'':'No conflicts recorded.'
- for(const [id,fields,client] of data.conflicts){
-  const div=document.createElement('div')
-  div.textContent='Point '+id+' · '+fields.join(', ')+' · '+client
-  el('issues').append(div)
- }
- showLayers(data.layers,data.rowSecuredLayers)
- el('accessTitle').textContent=data.oidc?'OpenID Connect sessions':'Device access'
- el('loginInfo').hidden=!data.oidc
- el('deviceInfo').hidden=el('grantControls').hidden=!!data.oidc
- showDevices(data.devices,data.connected)
- showPlugins(data.plugins)
- el('updated').textContent='Updated '+new Date().toLocaleTimeString()
+ try{
+  data=await api('settings',save?{name:el('name').value,enabled:el('enabled').checked}:null)
+  el('title').textContent=data.name==='oneQGIS'?'Server catalog':data.name
+  el('state').textContent=data.enabled?'Sync active':'Sync paused'
+  el('state').className=data.enabled?'live':''
+  if(save||!dirty){el('name').value=data.name;el('enabled').checked=data.enabled;dirty=false}
+  if(save||el('msg').className==='error')el('msg').textContent=save?'Settings saved':''
+  el('msg').className=''
+  showProjects()
+  showLayers(data.layers,data.rowSecuredLayers)
+  showUsers()
+  showDevices(data.devices,data.connected)
+  showPlugins(data.plugins)
  }catch(e){el('state').textContent='Unavailable';el('state').className='';el('msg').className='error';el('msg').textContent=e.message}
- finally{busy=false;submit.disabled=false}
+ finally{busy=false;submit.disabled=false;if(again){again=false;load()}}
 }
 el('settings').onsubmit=e=>{e.preventDefault();load(true)}
 el('refresh').onclick=()=>load()
 load()
-const events = new EventSource('/admin/events')
-events.onmessage = () => load()
+const events=new EventSource('/admin/events')
+events.onmessage=()=>load()
 </script></html>

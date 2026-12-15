@@ -64,3 +64,26 @@ CREATE TABLE IF NOT EXISTS oneqgis.renewal (
     deadline timestamptz NOT NULL DEFAULT now() + interval '8 hours',
     busy_until timestamptz
 );
+
+-- The catalog is service configuration, independent of any project or test fixture.
+CREATE TABLE IF NOT EXISTS oneqgis.settings (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    name text NOT NULL DEFAULT 'oneQGIS',
+    enabled boolean NOT NULL DEFAULT true
+);
+ALTER TABLE oneqgis.project ADD COLUMN IF NOT EXISTS fixture boolean NOT NULL DEFAULT false;
+INSERT INTO oneqgis.settings(name,enabled)
+    SELECT CASE WHEN name='oneQGIS demo' THEN 'oneQGIS' ELSE name END, enabled
+    FROM oneqgis.project LIMIT 1 ON CONFLICT DO NOTHING;
+INSERT INTO oneqgis.settings DEFAULT VALUES ON CONFLICT DO NOTHING;
+
+-- The provider owns authentication. Authorization stays in PostgreSQL.
+CREATE TABLE IF NOT EXISTS oneqgis.account (
+    realm text NOT NULL,
+    subject text NOT NULL,
+    label text NOT NULL,
+    role_name text NOT NULL DEFAULT '',
+    role_id oid,
+    enabled boolean NOT NULL DEFAULT true,
+    PRIMARY KEY(realm,subject)
+);

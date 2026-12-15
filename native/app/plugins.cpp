@@ -138,7 +138,7 @@ void pluginLoop() {
                     sql(c, "BEGIN");
                     Transaction db(reinterpret_cast<uintptr_t>(c));
                     auto job = db(R"(SELECT j.id,e.key,e.spec,j.reason,p.name FROM oneqgis.job j
-                        JOIN oneqgis.extension e ON e.key=j.entry CROSS JOIN oneqgis.project p
+                        JOIN oneqgis.extension e ON e.key=j.entry CROSS JOIN oneqgis.settings p
                         WHERE j.status='queued' AND e.installed AND e.enabled AND p.enabled ORDER BY j.id LIMIT 1)");
                     if (job.size()) {
                         auto spec = Json::parse(job.at(0, 2));
@@ -148,8 +148,8 @@ void pluginLoop() {
                                 source = {
                                     {"owner", "gis"},
                                     {"format", "survey-points"},
-                                    {"data", Json::parse(db(R"(SELECT json_agg(json_build_object('id',uid,
-                                    'revision',rev,'deleted',value IS NULL,'value',value) ORDER BY uid) FROM
+                                    {"data", Json::parse(db(R"(SELECT coalesce(json_agg(json_build_object('id',uid,
+                                    'revision',rev,'deleted',value IS NULL,'value',value) ORDER BY uid),'[]') FROM
                                     (SELECT DISTINCT ON(uid) * FROM oneqgis.history ORDER BY uid,rev DESC) h)")
                                                              .at())}};
                             } else

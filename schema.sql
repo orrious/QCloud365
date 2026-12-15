@@ -1,4 +1,4 @@
--- Fresh, disposable database with PostGIS already installed.
+-- Fresh database with PostGIS already installed.
 CREATE SCHEMA oneqgis;
 CREATE TABLE oneqgis.project (
     name text PRIMARY KEY,
@@ -43,6 +43,3 @@ BEGIN
 END $$;
 CREATE TRIGGER capture AFTER INSERT OR UPDATE OR DELETE ON oneqgis.points
 FOR EACH ROW EXECUTE FUNCTION oneqgis.capture();
-INSERT INTO oneqgis.points VALUES
-('1','Alex','Open',ST_SetSRID(ST_Point(1,1),4326)),
-('2','Alex','Open',ST_SetSRID(ST_Point(2,1),4326));

@@ -74,9 +74,6 @@ string archive(const string &name) {
     }
     return zip(files);
 }
-string demoPackage() {
-    return zip({{"oneQGIS.qgs", file("seed/oneQGIS.qgs")}, {"points.gpkg", file("seed/points.gpkg")}});
-}
 namespace {
 struct SQLite {
     sqlite3 *db = nullptr;
@@ -217,9 +214,8 @@ string generate(Transaction pg, const Json &spec, bool native, const string &at)
             }
             first = false;
         }
-    SQLite db(file("seed/points.gpkg"));
-    db.run("BEGIN;DROP TABLE points; DROP TABLE rtree_points_geom;DELETE FROM gpkg_geometry_columns;DELETE "
-           "FROM gpkg_ogr_contents;DELETE FROM gpkg_extensions;DELETE FROM gpkg_contents;");
+    SQLite db(file("seed/empty.gpkg"));
+    db.run("BEGIN");
     db.run("INSERT OR IGNORE INTO gpkg_spatial_ref_sys VALUES('EPSG:" + srid + "'," + srid + ",'EPSG'," +
            srid + "," + quote(crs.at()) + ",NULL)");
     string shape = spec.at("shape");

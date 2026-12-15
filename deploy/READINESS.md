@@ -4,7 +4,7 @@
 
 ## Current access controls
 
-The [OpenID Connect overlay](OPENID.md) supports user sign-in and mapped PostgreSQL permissions for registered layers. For the base demo, the administrator issues a random 256-bit bearer token for one device, with read or edit access to the full fixture. The database stores a SHA-256 digest, actor label, permissions, expiry and revocation flag. API changes and conflict proposals use the label bound to the token. A client cannot pick the actor through its request. This label reflects an administrator assignment and does not prove who holds the device.
+The [OpenID Connect overlay](OPENID.md) supports user sign-in and mapped PostgreSQL permissions for registered layers. For local access, the administrator issues a random 256-bit bearer token for one device, with read or edit access to selected layers. The database stores a SHA-256 digest, actor label, permissions, expiry and revocation flag. API changes and conflict proposals use the label bound to the token. A client cannot pick the actor through its request. This label reflects an administrator assignment and does not prove who holds the device.
 
 QGIS sends the bearer credential to the configured service origin. QField uses the same header for catalog, ticket and sync requests. Its native project importer receives a one-use URL valid for 60 seconds. Redemption checks revocation again. Keep URLs out of proxy, client and observability logs. The supplied Nginx location disables access logging. Use a private HTTPS origin and never redirect authenticated requests.
 

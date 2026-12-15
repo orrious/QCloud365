@@ -145,7 +145,6 @@ Json rewrite(Node root, const Sources &sources, const string &database) {
             set(f.append_child("editWidget"), "type", "Hidden");
         }
     }
-    require(!specs.empty() || restricted, "No layers");
     if (restricted) {
         // Arbitrary XML (joins, relations, expressions, layout metadata) may
         // repeat a protected source. Build an allowlisted local document.
@@ -219,6 +218,171 @@ Json bases(Node root) {
     return j;
 }
 } // namespace
+// A catalog entry uses the native QGIS storage key. Editing its display title
+// keeps the sync UUID, timeline, offline queues and project links stable.
+namespace {
+string storageTable(Transaction db, const string &schema) {
+    permit(includes(projectSchemas,schema) && schema!="oneqgis" && schema!="information_schema" &&
+           !schema.starts_with("pg_"));
+    return db.quote(schema)+".qgis_projects";
+}
+Json capabilities(Transaction db, const string &table) {
+    auto result = db(R"(SELECT json_build_object(
+        'create',has_table_privilege(oid,'INSERT'),
+        'edit',has_column_privilege(oid,'content','UPDATE') AND has_column_privilege(oid,'metadata','UPDATE'),
+        'remove',has_table_privilege(oid,'DELETE'))
+        FROM pg_class WHERE oid=to_regclass($1) AND relkind='r' AND NOT relrowsecurity
+          AND has_schema_privilege(relnamespace,'USAGE') AND has_table_privilege(oid,'SELECT'))", {table});
+    return result.size() ? Json::parse(result.at()) : Json::object();
+}
+Node element(Node parent, const char *name) {
+    auto n=parent.child(name);
+    return n ? n : parent.append_child(name);
+}
+void attachLayers(Transaction db, Node root, const Strings &ids) {
+    auto available=Json::parse(catalog(reinterpret_cast<uintptr_t>(db.conn),schemas,std::nullopt));
+    auto database=db("SELECT current_database()").at();
+    auto tree=element(root,"layer-tree-group"), layers=element(root,"projectlayers");
+    Set keep;
+    for (auto &id:ids) {
+        auto found=std::find_if(available.begin(),available.end(),[&](const auto &s){return s.at("id")==id;});
+        require(found!=available.end() && keep.insert(id).second,"Select distinct registered layers");
+        const auto &s=*found;
+        string mid="oq_"+replace(id,"-","");
+        if (layers.find_child_by_attribute("maplayer","oneqgis",id.c_str())) continue;
+        string schema=s.at("schema"), table=s.at("table"), geom=s.at("geometry"), key=s.at("key");
+        for (const auto &part:{database,schema,table,geom,key})
+            require(part.find_first_of("\\\"'()\r\n")==string::npos,"Use QGIS to add this source");
+        string uri="dbname='"+database+"' key='"+key+"' srid="+s.at("srid").dump()+
+                   " type="+str(s,"shape")+" table=\""+schema+"\".\""+table+"\" ("+geom+") sql=";
+        auto n=layers.append_child("maplayer");
+        set(n,"oneqgis",id);
+        set(n,"type","vector");
+        set(n,"geometry",replace(replace(str(s,"shape"),"Multi",""),"LineString","Line"));
+        n.append_child("id").text().set(mid.c_str());
+        n.append_child("datasource").text().set(uri.c_str());
+        n.append_child("provider").text().set("postgres");
+        n.append_child("layername").text().set(table.c_str());
+        auto item=tree.append_child("layer-tree-layer");
+        set(item,"id",mid);
+        set(item,"name",table);
+        set(item,"checked","Qt::Checked");
+        set(item,"providerKey","postgres");
+        set(item,"source",uri);
+    }
+    for (auto n=layers.child("maplayer"); n;) {
+        auto next=n.next_sibling("maplayer");
+        string id=n.attribute("oneqgis").value();
+        if (!id.empty() && !keep.contains(id)) {
+            auto item=tree.find_child_by_attribute("layer-tree-layer","id",n.child_value("id"));
+            require(item && !root.child("relations").child("relation"),"Remove related or grouped layers in QGIS");
+            tree.remove_child(item);
+            layers.remove_child(n);
+        }
+        n=next;
+    }
+}
+} // namespace
+
+Json projectInventory(Transaction db) {
+    Json items=Json::array(), targets=Json::array();
+    for (const auto &schema:projectSchemas) {
+        auto table=storageTable(db,schema);
+        auto caps=capabilities(db,table);
+        if (caps.empty()) continue;
+        if (caps.at("create")==true) targets.push_back(schema);
+        auto rows=db("SELECT name,xmin::text,metadata->>'last_modified_time',metadata->>'oneqgis_title',"
+                     "metadata->>'oneqgis_description',metadata->'oneqgis_layers' FROM "+table+" ORDER BY name");
+        for (int i=0;i<rows.size();++i) {
+            Json item={{"schema",schema},{"name",rows.at(i)},{"revision",rows.at(i,1)},
+                       {"title",rows.is_null(i,3)?rows.at(i):rows.at(i,3)},
+                       {"description",rows.is_null(i,4)?"":rows.at(i,4)},{"permissions",caps}};
+            if (!rows.is_null(i,2)) item["modified"]=rows.at(i,2);
+            if (!rows.is_null(i,5)) item["layers"]=Json::parse(rows.at(i,5));
+            items.push_back(item);
+        }
+    }
+    return {{"projects",items},{"schemas",targets}};
+}
+
+void manageProject(Transaction db, const Json &body) {
+    string action=str(body,"action"), schema=str(body,"schema"), name=str(body,"name");
+    auto table=storageTable(db,schema);
+    bool create=action=="create";
+    require(create || action=="edit" || action=="delete","Unknown project action");
+    auto caps=capabilities(db,table);
+    permit(caps.value(action=="delete"?"remove":action,false));
+    db("SELECT set_config('oneqgis.client','admin',true)");
+    Doc doc;
+    Files entries;
+    string path="project.qgs";
+    Json metadata=Json::object();
+    if (create) {
+        require(!name.empty() && name==trim(name) && name.size()<=128 &&
+                name.find_first_of("/\\?#")==string::npos && !std::regex_search(name,std::regex("[[:cntrl:]]")),
+                "Enter a project name without path separators or control characters");
+        // Reusing a deleted storage key could reconnect stale client queues to a new project.
+        check(!db("SELECT 1 FROM oneqgis.timeline WHERE topic='project:'||md5($1)||md5($2) LIMIT 1",
+                  {schema,name}).size());
+        auto root=doc.append_child("qgis");
+        set(root,"version","3.40.0");
+        root.append_child("layer-tree-group");
+        root.append_child("projectlayers");
+    } else {
+        Strings match={name,str(body,"revision")};
+        if (action=="delete") {
+            check(db("DELETE FROM "+table+" WHERE name=$1 AND xmin::text=$2 RETURNING name",match).size()==1);
+            return;
+        }
+        auto row=db("SELECT encode(content,'hex'),metadata ? 'oneqgis_layers' FROM "+table+
+                    " WHERE name=$1 AND xmin::text=$2 AND octet_length(content)<=33554432 FOR UPDATE",match);
+        check(row.size()==1);
+        entries=unzip(unhex(row.at()));
+        path=document(doc,entries);
+        if (body.contains("layers")) permit(row.at(0,1)=="t");
+    }
+    auto root=doc.child("qgis");
+    auto title=trim(str(body,"title")), description=trim(str(body,"description"));
+    // A QGIS-authored archive may contain metadata absent from the table's JSON.
+    // Never clear those fields just because the catalog displayed the storage name.
+    if (!create && !body.contains("layers")) {
+        auto previous=root.child("projectMetadata");
+        if (title==name && !body.value("titleChanged",false)) {
+            string original=previous.child_value("title");
+            if (original.empty()) original=root.child_value("title");
+            if (!original.empty()) title=original;
+        }
+        if (description.empty() && !body.value("descriptionChanged",false))
+            description=previous.child_value("abstract");
+    }
+    require(!title.empty() && title.size()<=256 && description.size()<=1024 &&
+            !std::regex_search(title+description,std::regex("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]")),
+            "Enter a title and a short description");
+    set(root,"projectname",title);
+    element(root,"title").text().set(title.c_str());
+    auto details=element(root,"projectMetadata");
+    element(details,"title").text().set(title.c_str());
+    element(details,"abstract").text().set(description.c_str());
+    metadata["oneqgis_title"]=title;
+    metadata["oneqgis_description"]=description;
+    if (create || body.contains("layers")) {
+        auto ids=body.value("layers",Strings{});
+        attachLayers(db,root,ids);
+        metadata["oneqgis_layers"]=ids;
+    }
+    entries[path]=print(root);
+    auto blob=zip(entries);
+    require(blob.size()<=33554432 && entries[path].size()<=33554432,"Project too large");
+    string fields="$2::jsonb || jsonb_build_object('last_modified_time',now(),'last_modified_user','admin')";
+    Strings args={name,metadata.dump(),hex(blob)};
+    if (create)
+        check(db("INSERT INTO "+table+"(name,metadata,content) VALUES($1,"+fields+
+                 ",decode($3,'hex')) ON CONFLICT(name) DO NOTHING RETURNING name",args).size()==1);
+    else
+        check(db("UPDATE "+table+" SET metadata=coalesce(metadata,'{}') || "+fields+
+                 ",content=decode($3,'hex') WHERE name=$1 RETURNING name",args).size()==1);
+}
+
 std::pair<Json, string> prepare(Transaction db, const User &user, const string &blob) {
     Doc doc;
     document(doc, unzip(blob));

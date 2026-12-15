@@ -36,7 +36,7 @@ if __name__ == '__main__':
     call('/',401,auth=False)
     call(path,401,auth=False)
     page = call("/",200)
-    assert b"Project settings" in page and b"oneQGIS" in page
+    assert b"Create project" in page and b"oneQGIS" in page
     assert b"oneQGIS" in call("/timeline",200)
     for plugin in ('QField','QGIS'):
         assert f"/plugins/oneQGIS-{plugin}.zip".encode() in page

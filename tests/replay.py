@@ -159,6 +159,8 @@ def run(home):
     control.mkdir()
     os.environ["REPLAY_DIR"] = str(control)
     install()
+    from load_fixture import load_fixture
+    load_fixture()
     subprocess.run([ROOT/'oneqgis-server','--database-test'],check=True,env=dict(os.environ,ONEQGIS_POOL_SIZE='1'))
     with closing(psycopg2.connect('')) as db, db, db.cursor() as c:
         for name in ('field', 'office'):
@@ -224,6 +226,12 @@ def run(home):
             INSERT INTO client_test.trails VALUES (17,'Creek',ST_GeomFromText('LINESTRING(1 2,3 4)',3857));""")
     spec = register('trails')
     with service():
+        new = dict(action='create', schema='oneqgis_projects', name='Managed', title='Survey routes',
+                   description='Created from the dashboard', layers=[spec['id']])
+        managed, = json.loads(call('/admin/projects',200,new))['projects']
+        subprocess.run([sys.executable,ROOT/'tests/catalog_qgis.py'],check=True, timeout=35,
+                       env=dict(os.environ, HOME=str(home),QT_QPA_PLATFORM='offscreen'))
+        call('/admin/projects',200,dict(managed,action='delete'))
         desktop(home,'registered-write')
         field(home,[
             ('root.actions && root.actions.count >= 4','welcome.clicked()'),

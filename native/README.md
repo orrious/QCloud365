@@ -40,7 +40,7 @@ and after locking a table. All edits in one command commit together.
 Feature edits, project changes and review decisions share UUID locks and
 actor-bound receipts. Responses and administrative audit records follow
 commit. The [OpenID Connect overlay](../deploy/OPENID.md) authenticates people and
-maps users and groups to PostgreSQL roles. The base demo uses device tokens.
+maps users and groups to PostgreSQL roles. The base stack uses local users and device tokens.
 Both configurations exclude RLS-enabled tables.
 
 ## Working copies and history

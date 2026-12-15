@@ -10,7 +10,7 @@ docker compose logs --no-log-prefix --no-color --follow app
 Each record includes a UTC timestamp in `time`, `level`, `service` and `event`.
 Use `request_id` to join HTTP, administration and WebSocket events. A
 WebSocket retains its request ID until it closes. OIDC sessions use a stable
-issuer and subject hash as the actor. The demo uses an administrator-assigned
+issuer and subject hash as the actor. Local device access uses an administrator-assigned
 actor label and device ID.
 
 | Event | Meaning |
@@ -25,6 +25,8 @@ actor label and device ID.
 | `session.issued`, `session.revoked` | A client exchanged a code or signed out of its session. |
 | `session.refreshed`, `session.refresh_denied` | An OIDC renewal succeeded or a claimed grant failed validation. Successful renewals include the current role. |
 | `session.opened`, `session.closed` | A scoped WebSocket session opened or ended. Expiry is recorded on close. |
+| `project.create`, `project.edit`, `project.delete` | An administrator changed a stored project. Includes its schema and storage name. |
+| `user.create`, `user.edit`, `user.delete`, `user.login` | An administrator changed an account, role mapping or direct PostGIS login flag. Includes the target actor and previous role. |
 | `credential.issued`, `credential.revoked` | The administration transaction committed. Issuance includes the approved layer IDs and write flag. |
 | `plugin.enable`, `plugin.disable`, `plugin.run`, `settings.updated`, `layers.scanned` | An administrative change or request committed. A queued plugin run may still fail. |
 | `database.error`, `request.error`, `http.protocol_error`, `service.message` | Operational events, including listener and plugin warnings. |
