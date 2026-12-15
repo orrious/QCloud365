@@ -39,6 +39,7 @@ export PGDATABASE=oneqgis_identity_test
 createdb "$PGDATABASE"
 psql -X -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis"
 timeout 120 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/oidc_smoke.py
+timeout 90 python3 tests/dex_smoke.py
 export PGDATABASE=oneqgis_test
 echo "Testing direct HTTPS"
 run_replay

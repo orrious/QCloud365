@@ -92,7 +92,7 @@ Json provider(const string &url, const string &post = "", const string &basic = 
     long status = 0;
     if (curl_easy_perform(c) != CURLE_OK || curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK)
         throw Busy{};
-    if (status >= 500)
+    if (status >= 500 || status == 429)
         throw Busy{};
     verify(status == 200);
     return Json::parse(body);
@@ -133,7 +133,7 @@ void verifySignature(const Json &jwk, const string &message, const string &signa
            EVP_DigestVerify(md.get(), reinterpret_cast<const unsigned char *>(signature.data()), signature.size(),
                             reinterpret_cast<const unsigned char *>(message.data()), message.size()) == 1);
 }
-Json claims(const Json &doc, const string &jwt, const string &nonce) {
+Json claims(const Json &doc, const string &jwt, const string &nonce, bool refreshing=false) {
     auto first = jwt.find('.'), last = jwt.rfind('.');
     verify(first < last && jwt.size() < 65536);
     auto header = Json::parse(decode64(jwt.substr(0, first)));
@@ -153,7 +153,7 @@ Json claims(const Json &doc, const string &jwt, const string &nonce) {
     auto c = Json::parse(decode64(jwt.substr(first + 1, last - first - 1)));
     auto aud = c.at("aud");
     auto now = std::time(nullptr);
-    verify(c.at("iss") == issuer && c.at("nonce") == nonce && !str(c, "sub").empty() &&
+    verify(c.at("iss") == issuer && ((refreshing && !c.contains("nonce")) || c.at("nonce") == nonce) && !str(c, "sub").empty() &&
            str(c, "sub").size() <= 255 && c.at("exp").is_number_integer() &&
            c.at("exp") > now && c.at("iat").is_number_integer() && c.at("iat") <= now + 60 &&
            c.at("iat") >= now - 600 && (!c.contains("nbf") ||
@@ -210,6 +210,60 @@ Role mappedRole(Transaction db, const Json &identity) {
     }
     return {role, checkRole(db, role, selected), selected};
 }
+// AES-GCM protects the provider token while it is parked between renewals.
+// Each wrapping key is random and returned to the client just once.
+string wrap(const string &secret, const string &input, bool encrypt) {
+    auto key = decode64(secret);
+    verify(key.size()==32 && !input.empty() && input.size()<=65536);
+    auto data = encrypt ? input : decode64(input);
+    verify(encrypt || data.size()>28);
+    string iv = encrypt ? decode64(randomValue()).substr(0,12) : data.substr(0,12);
+    string tag = encrypt ? string(16,'\0') : data.substr(12,16);
+    if (!encrypt)
+        data.erase(0,28);
+    std::unique_ptr<EVP_CIPHER_CTX,decltype(&EVP_CIPHER_CTX_free)> ctx(
+        EVP_CIPHER_CTX_new(),EVP_CIPHER_CTX_free);
+    auto bytes = [](string &s) { return reinterpret_cast<unsigned char *>(s.data()); };
+    int n=0, extra=0;
+    string out(data.size()+16, '\0');
+    verify(ctx && EVP_CipherInit_ex(ctx.get(),EVP_aes_256_gcm(),nullptr,bytes(key),bytes(iv),encrypt)==1 &&
+           EVP_CipherUpdate(ctx.get(),bytes(out),&n,bytes(data),data.size())==1);
+    if (!encrypt)
+        verify(EVP_CIPHER_CTX_ctrl(ctx.get(),EVP_CTRL_GCM_SET_TAG,16,tag.data())==1);
+    verify(EVP_CipherFinal_ex(ctx.get(),bytes(out)+n,&extra)==1);
+    out.resize(n+extra);
+    if (!encrypt)
+        return out;
+    verify(EVP_CIPHER_CTX_ctrl(ctx.get(),EVP_CTRL_GCM_GET_TAG,16,tag.data())==1);
+    return encode64(iv+tag+out);
+}
+
+Json tokenRequest(const Json &doc, string form) {
+    string basic;
+    if (secretFile.empty())
+        form += "&client_id=" + escape(client);
+    else
+        basic = escape(client) + ":" + escape(trim(file(secretFile)));
+    return provider(str(doc, "token_endpoint"), form, basic);
+}
+string author(const Json &identity) {
+    return "oidc:" + hash(Json::array({issuer, str(identity, "sub")}).dump());
+}
+
+void rotate(Transaction db, const string &id, const string &providerToken, Json &reply) {
+    verify(!providerToken.empty() && providerToken.size()<=32768);
+    auto secret = randomValue();
+    auto row = db(R"(UPDATE oneqgis.renewal r SET key_hash=$2,sealed=$3,busy_until=NULL
+        FROM oneqgis.device d WHERE d.id=r.session_id AND d.id=$1 AND NOT d.revoked
+        AND r.deadline>clock_timestamp()
+        RETURNING floor(extract(epoch FROM d.expires_at-clock_timestamp()))::int)",
+        {id,hash("renew:"+secret),wrap(secret,providerToken,true)});
+    verify(row.size()==1);
+    int remaining = std::stoi(row.at());
+    verify(remaining>0);
+    reply["refresh"] = secret;
+    reply["refresh_in"] = std::max(1, remaining - std::min(60, std::max(2,remaining/4)));
+}
 } // namespace
 
 bool oidcEnabled() { return !issuer.empty(); }
@@ -263,6 +317,8 @@ Json beginSignIn() {
     url += (url.find('?') != string::npos ? "&" : "?") + string("response_type=code&client_id=") + escape(client) +
            "&redirect_uri=" + escape(origin + "/signin") + "&scope=" + escape(scope) +
            "&state=" + state + "&nonce=" + nonce + "&code_challenge_method=S256&code_challenge=" + challenge;
+    if ((" " + scope + " ").find(" offline_access ") != string::npos)
+        url += "&prompt=consent";
     Session session;
     auto db = session.db();
     db("DELETE FROM oneqgis.signin WHERE expires_at<=now()");
@@ -290,14 +346,9 @@ Json completeSignIn(const Json &body) {
     auto doc = discovery();
     auto form = "grant_type=authorization_code&redirect_uri=" + escape(origin + "/signin") +
                 "&code=" + escape(code) + "&code_verifier=" + escape(verifier);
-    string basic;
-    if (secretFile.empty())
-        form += "&client_id=" + escape(client);
-    else
-        basic = escape(client) + ":" + escape(trim(file(secretFile)));
-    auto tokens = provider(str(doc, "token_endpoint"), form, basic);
+    auto tokens = tokenRequest(doc,form);
     auto identity = claims(doc, str(tokens,"id_token"), nonce);
-    auto actor = "oidc:" + hash(Json::array({issuer, str(identity, "sub")}).dump());
+    auto actor = author(identity);
     auto handoff = randomValue();
     Session s;
     auto db = s.db();
@@ -310,6 +361,13 @@ Json completeSignIn(const Json &body) {
     db(R"(INSERT INTO oneqgis.identity_session(session_id,config_hash,role_name,role_id,membership,pending_until)
           VALUES ($1,$2,$3,$4,$5,now()+interval '90 seconds'))",
         {id, configHash, role.name, role.oid, role.members.dump()});
+    db("DELETE FROM oneqgis.renewal WHERE deadline<=now()");
+    if (tokens.contains("refresh_token")) {
+        auto token = str(tokens,"refresh_token");
+        verify(!token.empty() && token.size()<=32768);
+        db("INSERT INTO oneqgis.renewal(session_id,key_hash,sealed,nonce) VALUES($1,$2,$3,$4)",
+           {id,hash("pending:"+handoff),wrap(handoff,token,true),nonce});
+    }
     s.commit();
     log("oidc.authenticated", {{"actor",actor},{"role",role.name},{"session",id}});
     return {{"code", "oq1." + handoff}, {"actor",actor}};
@@ -328,8 +386,72 @@ Json exchangeSignIn(const string &code) {
     verify(row.size()==1);
     db("UPDATE oneqgis.identity_session SET pending_until=NULL WHERE session_id=$1", {row.at()});
     checkIdentity(db, std::stoll(row.at()));
+    Json reply={{"actor",row.at(0,1)}, {"expires",row.at(0,2)}, {"token",token}};
+    auto pending = db("SELECT sealed FROM oneqgis.renewal WHERE session_id=$1",{row.at()});
+    if (pending.size())
+        rotate(db,row.at(),wrap(code.substr(4),pending.at(),false),reply);
     s.commit();
     log("session.issued", {{"actor",row.at(0,1)},{"session",row.at()}});
-    return {{"actor",row.at(0,1)}, {"expires",row.at(0,2)}, {"token",token}};
+    return reply;
 }
+
+Json refreshSignIn(const string &secret) {
+    permit(oidcEnabled());
+    verify(secret.size()==43);
+    string id, actor, nonce, sealed;
+    auto digest = hash("renew:"+secret);
+    {
+        // Claim the grant without keeping a database connection during HTTPS.
+        // A crashed worker's claim expires. Concurrent requests cannot both rotate.
+        Session s;
+        auto row = s.db()(R"(UPDATE oneqgis.renewal r SET busy_until=clock_timestamp()+interval '25 seconds'
+            FROM oneqgis.device d JOIN oneqgis.identity_session i ON d.id=i.session_id
+            WHERE r.session_id=d.id AND r.key_hash=$1 AND i.config_hash=$2
+              AND i.pending_until IS NULL AND NOT d.revoked AND r.deadline>clock_timestamp()
+              AND (r.busy_until IS NULL OR r.busy_until<clock_timestamp())
+            RETURNING d.id,d.actor,r.nonce,r.sealed)", {digest,configHash});
+        verify(row.size()==1);
+        id=row.at();
+        actor=row.at(0,1);
+        nonce=row.at(0,2);
+        sealed=row.at(0,3);
+        s.commit();
+    }
+    try {
+        auto prior = wrap(secret,sealed,false);
+        auto doc = discovery();
+        auto tokens = tokenRequest(doc,"grant_type=refresh_token&refresh_token="+escape(prior));
+        verify(tokens.contains("id_token"));
+        auto identity = claims(doc,str(tokens,"id_token"),nonce,true);
+        verify(author(identity)==actor);
+        auto next = randomValue();
+        Session s;
+        auto db = s.db();
+        auto role = mappedRole(db,identity);
+        auto row = db(R"(UPDATE oneqgis.device d SET digest=decode($2,'hex'),
+            expires_at=least(r.deadline,now()+interval '1 hour',to_timestamp($3::double precision))
+            FROM oneqgis.renewal r WHERE d.id=$1 AND r.session_id=d.id AND NOT d.revoked
+              AND r.key_hash=$4 AND r.deadline>clock_timestamp()
+            RETURNING d.expires_at)", {id,hash(next),identity.at("exp").dump(),digest});
+        verify(row.size()==1);
+        db("UPDATE oneqgis.identity_session SET role_name=$2,role_id=$3,membership=$4 WHERE session_id=$1",
+           {id,role.name,role.oid,role.members.dump()});
+        Json reply={{"actor",actor},{"token",next},{"expires",row.at()}};
+        rotate(db,id,tokens.value("refresh_token",prior),reply);
+        s.commit();
+        log("session.refreshed", {{"actor",actor},{"session",id},{"role",role.name}});
+        return reply;
+    } catch (const Busy &) {
+        // Temporary issuer outage. Retain the grant for a bounded client retry.
+        throw;
+    } catch (...) {
+        Session s;
+        s.db()(R"(UPDATE oneqgis.device d SET revoked=true FROM oneqgis.renewal r
+            WHERE r.session_id=d.id AND d.id=$1 AND r.key_hash=$2)", {id,digest});
+        s.commit();
+        log("session.refresh_denied", {{"actor",actor},{"session",id}},true);
+        throw;
+    }
+}
+
 } // namespace qc

@@ -27,3 +27,56 @@ const project={start:items[7].at,end:items[0].at,layers:[{events:[{at:items[6].a
 assert.equal(context.snapshot(project,items[2].at).layers[0].features['1'].name,'x')
 assert.equal(context.snapshot(project,items[0].at).layers[0].features['1'],undefined)
 console.log('PASS: web script parse, day/hour/quarter grouping, UTC boundary, dense pagination and cache replay')
+
+// Exercise the real login handler with deterministic timers and no external traffic.
+async function testRenewal(){
+ const elements={}, timers=new Map(), requests=[], sockets=[];
+ let serial=0;
+ const document={getElementById(id){
+  return elements[id]??={replaceChildren(){},add(option){this.value=option.value}}
+ }};
+ const env={window:{},document,location:{origin:'https://gis.example'},
+  Option:class{constructor(label,value){this.value=value}},
+  WebSocket:class{
+   constructor(){sockets.push(this)}
+   close(){this.closed=true}
+   send(data){this.message=JSON.parse(data)}
+  },
+  clearTimeout(key){timers.delete(key)},
+  setTimeout(run,ms){timers.set(++serial,{run,ms});return serial},
+  async fetch(path,opts){
+   requests.push(path)
+   let reply;
+   if(path==='/auth/exchange')reply={token:'first',refresh:'a',refresh_in:7}
+   else if(path==='/v2/projects')reply={projects:[{name:'Map',id:'map'}]}
+   else if(path==='/auth/refresh'){
+    if(JSON.parse(opts.body).refresh==='b')return {status:401,ok:false}
+    assert.equal(JSON.parse(opts.body).refresh,'a')
+    reply={token:'second',refresh:'b',refresh_in:12}
+   }else throw Error('Unexpected request')
+   return {status:200,ok:true,json:async()=>reply}
+  }}
+ vm.runInNewContext(page,env)
+ document.getElementById('key').value='oq1.test'
+ await elements.login.onsubmit({preventDefault(){}})
+ assert.deepEqual(requests,['/auth/exchange','/v2/projects'])
+ sockets[0].onopen()
+ assert.equal(sockets[0].message.token,'first')
+ async function fire(ms){
+  assert.equal(timers.size,1)
+  const [key,event]=timers.entries().next().value
+  assert.equal(event.ms,ms)
+  timers.delete(key)
+  await event.run()
+ }
+ await fire(7000)
+ assert(sockets[0].closed)
+ sockets[1].onopen()
+ assert.deepEqual(sockets[1].message,{token:'second',project:'map'})
+ await fire(12000)
+ assert(sockets[1].closed)
+ assert.equal(timers.size,0)
+ assert.match(elements.state.textContent,/expired/)
+ console.log('PASS: timeline timer, renewed WebSocket credential and expired-session cleanup')
+}
+testRenewal().catch(error=>{console.error(error);process.exitCode=1})

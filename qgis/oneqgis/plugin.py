@@ -159,6 +159,10 @@ class OneQGIS:
         self.timeline = None
         self.cache = Path(QgsApplication.qgisSettingsDirPath()).resolve() / 'oneqgis-demo'
         self.provider = Browser(self.cache)
+        self.renewal = None
+        self.renew_timer = QTimer()
+        self.renew_timer.setSingleShot(True)
+        self.renew_timer.timeout.connect(self.renew_session)
         self.timer = QTimer()
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.tick)
@@ -207,6 +211,7 @@ class OneQGIS:
                         self.report('Use a separate QGIS profile for this account to protect pending edits.')
                         fetch('/auth/logout', session['token'], {'logout':True})
                         return
+                    self.schedule_renewal(session)
                     value = session['token']
                 except (OSError, ValueError, KeyError):
                     self.report('Sign-in failed. Request a new sign-in code.')
@@ -218,7 +223,46 @@ class OneQGIS:
             self.subscribe()
             self.report('Refresh oneQGIS in Browser')
 
+    def schedule_renewal(self, session):
+        self.renew_timer.stop()
+        self.renewal = session.get('refresh')
+        if self.renewal:
+            self.renew_timer.start(session['refresh_in'] * 1000)
+
+    def renew_session(self):
+        secret = self.renewal
+        if not secret:
+            return
+        req = QNetworkRequest(QUrl(URL+'/auth/refresh'))
+        req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy)
+        req.setRawHeader(b'Content-Type', b'application/json')
+        req.setTransferTimeout(20000)
+        reply = QgsNetworkAccessManager.instance().post(req, json.dumps(dict(refresh=secret)).encode())
+
+        def finished():
+            reply.deleteLater()
+            if self.renewal != secret:
+                return
+            status = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
+            if not status or status >= 500 or status == 429:
+                self.renew_timer.start(30000)
+                return
+            try:
+                session = json.loads(bytes(reply.readAll()))
+                if status != 200 or not session.get('token'):
+                    raise ValueError()
+                self.schedule_renewal(session)
+                self.provider.credential = session['token']
+                self.subscribe()
+            except (ValueError, KeyError):
+                self.schedule_renewal({})
+                self.provider.credential = None
+                self.subscribe()
+                self.report('Session expired. Sign in again to resume synchronization.')
+        reply.finished.connect(finished)
+
     def sign_out(self):
+        self.schedule_renewal({})
         token, self.provider.credential = self.provider.credential, None
         self.subscribe()
         if token:
@@ -317,6 +361,7 @@ class OneQGIS:
         self.attach()
 
     def unload(self):
+        self.schedule_renewal({})
         self.provider.credential = None
         if self.iface:
             self.iface.removePluginMenu("oneQGIS",self.timeline.toggleViewAction())
@@ -652,7 +697,8 @@ class OneQGIS:
         route = '/v2/layers/'+self.spec['id']+'/sync' if self.spec else '/v2/sync'
         req = QNetworkRequest(QUrl(URL + route))
         req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.ManualRedirectPolicy)
-        req.setRawHeader(b'Authorization', ('Bearer '+self.provider.credential).encode())
+        active_token = self.provider.credential
+        req.setRawHeader(b'Authorization', ('Bearer '+active_token).encode())
         req.setRawHeader(b'Content-Type', b'application/json')
         req.setRawHeader(b'X-oneQGIS', b'demo')
         req.setTransferTimeout(5000)
@@ -667,6 +713,9 @@ class OneQGIS:
             if token != self.generation or self.layer() is not layer:
                 return
             if reply.attribute(QNetworkRequest.HttpStatusCodeAttribute) in (401,403):
+                if active_token != self.provider.credential:
+                    self.timer.start(100)
+                    return
                 self.provider.credential = None
                 self.report('Access denied. Check device permissions and sign in again.')
                 return

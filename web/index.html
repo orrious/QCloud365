@@ -47,6 +47,9 @@ td,th{padding:12px 5px;text-align:left;border-bottom:1px solid #edf1f3;overflow-
 <p id="loginInfo" hidden>Users sign in at <a href="/signin" target="_blank" rel="noopener">/signin</a>. PostgreSQL grants control layer access. Revoking a session leaves the database login unchanged.</p>
 <p id="deviceInfo">Each token grants access to this entire demo dataset for 30 days. Use one per person and device.</p>
 <div class="row"><h2>PostGIS layers</h2><button id="rescan">Scan approved schemas</button></div>
+<details id="restricted" hidden><summary id="restrictedTitle"></summary>
+<p>These layers use PostgreSQL row-level security. oneQGIS skips them during registration and sync.</p>
+<ul id="restrictedLayers"></ul></details>
 <div id="grantControls"><p>Choose additional layers for the new token. Each selection grants access to the entire layer.</p>
 <div id="layers"></div>
 <form id="issue" class="row">
@@ -79,7 +82,15 @@ el('issue').onsubmit=e=>{
  manage({action:'issue',layers:Array.from(el('layers').querySelectorAll('input:checked'),x=>x.value),actor:el('actor').value,editable:el('editable').checked})
 }
 el('hide').onclick=()=>{el('secret').value='';el('issued').hidden=true}
-function showLayers(items){
+function showLayers(items,restricted=[]){
+ el('restricted').hidden=!restricted.length
+ el('restrictedTitle').textContent='Row-level security · '+restricted.length+' excluded'
+ el('restrictedLayers').replaceChildren()
+ for(const layer of restricted){
+  const row=document.createElement('li')
+  row.textContent=layer.schema+'.'+layer.table+' · '+(layer.forced?'Forced':'Enabled')+' · Policies '+layer.policies
+  el('restrictedLayers').append(row)
+ }
  const list=el('layers')
  const expanded=new Set(Array.from(list.querySelectorAll('details[open]'),x=>x.dataset.id))
  const selected=new Set(Array.from(list.querySelectorAll('input:checked'),x=>x.value))
@@ -109,7 +120,8 @@ el('rescan').onclick=async()=>{
  try{
   const res=await fetch('/admin/layers',{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({action:'scan'})})
   if(!res.ok)throw Error('Scan failed')
-  showLayers((await res.json()).layers)
+  const data=await res.json()
+  showLayers(data.layers,data.rowSecuredLayers)
   el('accessMsg').textContent='Schema scan complete'
  }catch(e){el('accessMsg').textContent=e.message}
 }
@@ -120,6 +132,7 @@ function showDevices(devices,connected){
   row.className='row'
   const identity=d.role ? d.role+' · PostGIS login '+(d.pg_login==null?'unknown':d.pg_login?'enabled':'disabled') : (d.editable?'Editor':'Reader')
   row.textContent='#'+d.id+' · '+identity+' · '+d.actor+' · expires '+new Date(d.expires).toLocaleString()
+  if(d.renewable_until)row.append(' · renewable until '+new Date(d.renewable_until).toLocaleString())
   row.style.overflowWrap='anywhere'
   for(const session of connected.filter(s=>s.device===d.id)){
    row.append(' · Online · '+session.name)
@@ -206,7 +219,7 @@ async function load(save=false){
   div.textContent='Point '+id+' · '+fields.join(', ')+' · '+client
   el('issues').append(div)
  }
- showLayers(data.layers)
+ showLayers(data.layers,data.rowSecuredLayers)
  el('accessTitle').textContent=data.oidc?'OpenID Connect sessions':'Device access'
  el('loginInfo').hidden=!data.oidc
  el('deviceInfo').hidden=el('grantControls').hidden=!!data.oidc

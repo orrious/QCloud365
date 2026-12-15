@@ -12,6 +12,8 @@ Item {
     readonly property string endpoint: "http://127.0.0.1:8765"
     readonly property bool oidc: false
     property bool signingIn: false
+    property string renewal: ""
+    Timer { id: renewTimer; onTriggered: root.renewSession() }
     property string credential: ""
     property var actions
     property var db
@@ -295,10 +297,12 @@ Item {
     }
     function request(route, data, done) {
         if (!credential) { done(null); return null }
+        const activeToken=credential
         const xhr = new XMLHttpRequest()
         xhr.onreadystatechange = function() {
             if (xhr.readyState !== XMLHttpRequest.DONE) return
             if (xhr.status === 401 || xhr.status === 403) {
+                if (activeToken!==root.credential) { done(null); return }
                 root.credential = ""
                 done(null)
                 root.report("Access denied · check permissions and sign in")
@@ -317,6 +321,39 @@ Item {
             xhr.send(JSON.stringify(data))
         } else xhr.send()
         return xhr
+    }
+    function setSession(session) {
+        renewTimer.stop()
+        renewal=session.refresh || ""
+        credential=session.token || ""
+        if (renewal) {
+            renewTimer.interval=session.refresh_in*1000
+            renewTimer.start()
+        }
+    }
+    function renewSession() {
+        const key=renewal
+        if (!key) return
+        const xhr=new XMLHttpRequest()
+        xhr.onreadystatechange=function() {
+            if (xhr.readyState!==XMLHttpRequest.DONE || root.renewal!==key) return
+            if (!xhr.status || xhr.status>=500 || xhr.status===429) {
+                renewTimer.interval=30000
+                renewTimer.start()
+                return
+            }
+            if (xhr.status===200) {
+                try {
+                    root.setSession(JSON.parse(xhr.responseText))
+                    return
+                } catch(e) {}
+            }
+            root.setSession({})
+            root.report("Session expired. Sign in again to resume synchronization.")
+        }
+        xhr.open("POST",endpoint+"/auth/refresh")
+        xhr.setRequestHeader("Content-Type","application/json")
+        xhr.send(JSON.stringify({refresh:key}))
     }
     function signIn(value) {
         if (!oidc) {
@@ -339,7 +376,7 @@ Item {
                         return
                     }
                     root.write("owner",result.actor)
-                    root.credential=result.token
+                    root.setSession(result)
                     root.browse()
                     return
                 }
@@ -351,7 +388,7 @@ Item {
         xhr.send(JSON.stringify({code:value}))
     }
     function signOut(token) {
-        credential=""
+        setSession({})
         const xhr=new XMLHttpRequest()
         xhr.open("POST",endpoint+"/auth/logout")
         xhr.setRequestHeader("Authorization","Bearer "+token)

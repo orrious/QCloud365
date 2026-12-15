@@ -1,6 +1,27 @@
 #include "access.hpp"
 
 namespace qc {
+// Inventory only. No data reads, grants or registration for these relations.
+Json rowSecuredLayers(Transaction db, const Strings& schemas) {
+    if (schemas.empty()) return Json::array();
+    auto rows = db(R"(SELECT n.nspname,c.relname,c.relforcerowsecurity,
+            (SELECT count(*) FROM pg_policy p WHERE p.polrelid=c.oid)
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relkind IN ('r','p') AND c.relrowsecurity
+          AND n.nspname IN (SELECT jsonb_array_elements_text($1::jsonb))
+          AND n.nspname NOT IN ('oneqgis','information_schema') AND n.nspname !~ '^pg_'
+          AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT')
+          AND EXISTS (SELECT FROM pg_attribute a JOIN pg_type t ON t.oid=a.atttypid
+            WHERE a.attrelid=c.oid AND NOT a.attisdropped AND a.attnum>0
+              AND t.typname IN ('geometry','geography') AND t.typnamespace='public'::regnamespace)
+        ORDER BY n.nspname,c.relname)", {Json(schemas).dump()});
+    Json layers = Json::array();
+    for (int i=0; i<rows.size(); ++i)
+        layers.push_back({{"schema",rows.at(i,0)}, {"table",rows.at(i,1)},
+                          {"forced",rows.at(i,2)=="t"}, {"policies",std::stoi(rows.at(i,3))}});
+    return layers;
+}
+
 // Read the dashboard summaries in one PostgreSQL statement. Concurrent edits
 // cannot leave the visible history and the corresponding counters out of sync.
 string dashboard(uintptr_t conn, const Strings& schemas) {
@@ -25,6 +46,7 @@ string dashboard(uintptr_t conn, const Strings& schemas) {
         ) FROM oneqgis.project
     )");
     auto data = Json::parse(row.at());
+    data["rowSecuredLayers"] = rowSecuredLayers(db,schemas);
     data["devices"] = Json::parse(devices(conn));
     data["layers"] = Json::parse(catalog(conn,schemas,std::nullopt));
     return data.dump();

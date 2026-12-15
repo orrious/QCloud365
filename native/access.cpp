@@ -91,12 +91,13 @@ string manage(uintptr_t conn, const string& payload) {
 string devices(uintptr_t conn) {
     Transaction db(conn);
     return db(R"(SELECT coalesce(json_agg(d ORDER BY id),'[]') FROM (
-        SELECT id,actor,editable,expires_at AS expires,i.role_name AS role,r.rolcanlogin AS pg_login,ARRAY(
+        SELECT id,actor,editable,expires_at AS expires,renew.deadline AS renewable_until,i.role_name AS role,r.rolcanlogin AS pg_login,ARRAY(
             SELECT layer FROM oneqgis.layer_access WHERE device=dev.id ORDER BY layer
         ) AS layers FROM oneqgis.device dev
         LEFT JOIN oneqgis.identity_session i ON i.session_id=dev.id
         LEFT JOIN pg_roles r ON r.oid=i.role_id AND r.rolname=i.role_name
-        WHERE NOT revoked AND expires_at>now() AND i.pending_until IS NULL
+        LEFT JOIN oneqgis.renewal renew ON renew.session_id=dev.id
+        WHERE NOT revoked AND (expires_at>now() OR renew.deadline>now()) AND i.pending_until IS NULL
     ) d)").at();
 }
 

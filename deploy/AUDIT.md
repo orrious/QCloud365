@@ -23,6 +23,7 @@ actor label and device ID.
 | `auth.failed`, `access.denied` | Authentication or authorization failed. An expired or revoked bearer credential is identified when presented. |
 | `oidc.authenticated` | A verified identity received a one-time sign-in code. Includes actor, approved database role and session ID. |
 | `session.issued`, `session.revoked` | A client exchanged a code or signed out of its session. |
+| `session.refreshed`, `session.refresh_denied` | An OIDC renewal succeeded or a claimed grant failed validation. Successful renewals include the current role. |
 | `session.opened`, `session.closed` | A scoped WebSocket session opened or ended. Expiry is recorded on close. |
 | `credential.issued`, `credential.revoked` | The administration transaction committed. Issuance includes the approved layer IDs and write flag. |
 | `plugin.enable`, `plugin.disable`, `plugin.run`, `settings.updated`, `layers.scanned` | An administrative change or request committed. A queued plugin run may still fail. |

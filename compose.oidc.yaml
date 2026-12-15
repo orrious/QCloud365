@@ -4,7 +4,7 @@ services:
     environment:
       ONEQGIS_OIDC_ISSUER: ${ONEQGIS_OIDC_ISSUER:?Set the exact HTTPS issuer}
       ONEQGIS_OIDC_CLIENT_ID: ${ONEQGIS_OIDC_CLIENT_ID:?Set the OIDC client ID}
-      ONEQGIS_OIDC_SCOPE: ${ONEQGIS_OIDC_SCOPE:-openid}
+      ONEQGIS_OIDC_SCOPE: ${ONEQGIS_OIDC_SCOPE:-openid offline_access}
       ONEQGIS_OIDC_GROUPS_CLAIM: ${ONEQGIS_OIDC_GROUPS_CLAIM:-groups}
       ONEQGIS_OIDC_ROLES_FILE: /run/oneqgis/roles.json
       ONEQGIS_OIDC_SECRET_FILE: ${ONEQGIS_OIDC_SECRET_FILE:-}

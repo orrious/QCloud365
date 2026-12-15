@@ -61,7 +61,8 @@ struct RequestContext {
                 require(body == Json{{"action", "scan"}}, "Invalid scan");
                 scan(db);
                 event = "layers.scanned";
-                reply.json({{"layers", Json::parse(catalog(ptr, schemas, std::nullopt))}});
+                reply.json({{"layers", Json::parse(catalog(ptr, schemas, std::nullopt))},
+                            {"rowSecuredLayers", rowSecuredLayers(db, schemas)}});
                 return;
             }
             if (op == "admin_plugins") {
@@ -235,6 +236,11 @@ struct RequestContext {
         require(payload.size() == req.length, "Incomplete request body");
         route.body_size(req.values("Content-Length"), false, req.values("Origin"), req.values("X-oneQGIS"),
                         origin);
+        if (op == "auth_refresh") {
+            audit["auth"] = "oidc";
+            reply.json(refreshSignIn(str(Json::parse(payload), "refresh")));
+            return;
+        }
         if (op == "auth_start" || op == "auth_complete" || op == "auth_exchange") {
             audit["auth"] = "oidc";
             if (op == "auth_exchange")

@@ -17,6 +17,7 @@ string package_name(const OptionalText& layer, const OptionalText& project);
 string ticket(uintptr_t conn, int64_t device, const OptionalText& layer, const OptionalText& project);
 Download redeem(uintptr_t conn, const string& path);
 
+Json rowSecuredLayers(Transaction db, const Strings& schemas);
 string dashboard(uintptr_t conn, const Strings& schemas);
 void update_settings(uintptr_t conn, const string& name, bool enabled);
 string catalog(uintptr_t conn, const Strings& schemas, std::optional<int64_t> device);

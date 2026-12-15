@@ -55,6 +55,9 @@ def run(db):
             break
         time.sleep(1)
     assert scan()==layers
+    restricted = [dict(schema='survey_test',table='secret',forced=False,policies=0)]
+    assert json.loads(call('/admin/settings',200))['rowSecuredLayers']==restricted
+    assert json.loads(call('/admin/layers',200,dict(action='scan')))['rowSecuredLayers']==restricted
     tables = {s['table']:s for s in layers}
     assert set(tables)=={'stations','Road network','parcels'}, layers
     point = tables['stations']
@@ -155,7 +158,14 @@ def run(db):
         c.execute("SELECT actor FROM oneqgis.feature_history WHERE layer=%s AND uid='1' ORDER BY rev",(point['id'],))
         assert [a for a, in c.fetchall()]==['oneqgis_app','oneqgis_app','inspector']
         c.execute("ALTER TABLE survey_test.stations ENABLE ROW LEVEL SECURITY")
+        c.execute("ALTER TABLE survey_test.stations FORCE ROW LEVEL SECURITY")
+        c.execute("CREATE POLICY station_visibility ON survey_test.stations USING (false)")
     post(point,pull,editor,403)
+    report = json.loads(call('/admin/settings',200))
+    assert report['rowSecuredLayers']==restricted+[dict(schema='survey_test',table='stations',forced=True,policies=1)]
+    assert all(row['table']!='stations' for row in report['layers'])
+    assert json.loads(call('/v2/layers',200,bearer=reader))=={'layers':[]}
+    print('PASS: administrator-only RLS inventory and exclusion from sync')
     print('PASS: registered layers, grants, baseline, rollback, direct SQL, conflicts, generated keys, CRUD and retries')
 
 

@@ -15,7 +15,11 @@ BEGIN
             topic := 'demo';
         END IF;
     ELSIF topic='layer' THEN topic := 'layer:'||NEW.layer::text;
-    ELSIF topic='device' THEN topic := 'device:'||COALESCE(NEW.id,OLD.id)::text;
+    ELSIF topic='device' THEN
+        IF TG_OP='UPDATE' AND NEW.revoked AND NOT OLD.revoked THEN
+            DELETE FROM oneqgis.renewal WHERE session_id=NEW.id;
+        END IF;
+        topic := 'device:'||COALESCE(NEW.id,OLD.id)::text;
     ELSIF topic='grant' THEN topic := 'device:'||COALESCE(NEW.device,OLD.device)::text;
     END IF;
     PERFORM pg_notify('oneqgis',topic);

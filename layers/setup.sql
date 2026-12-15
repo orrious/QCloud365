@@ -53,3 +53,14 @@ CREATE TABLE IF NOT EXISTS oneqgis.identity_session (
     membership jsonb NOT NULL,
     pending_until timestamptz
 );
+
+-- Provider refresh tokens are encrypted under a separate, client-held random
+-- key. A database dump contains neither that key nor a usable bearer token.
+CREATE TABLE IF NOT EXISTS oneqgis.renewal (
+    session_id bigint PRIMARY KEY REFERENCES oneqgis.identity_session ON DELETE CASCADE,
+    key_hash text UNIQUE NOT NULL,
+    sealed text NOT NULL,
+    nonce text NOT NULL,
+    deadline timestamptz NOT NULL DEFAULT now() + interval '8 hours',
+    busy_until timestamptz
+);

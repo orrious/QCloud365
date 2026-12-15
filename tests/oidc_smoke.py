@@ -31,6 +31,8 @@ issuer = 'https://127.0.0.1:9451/tenant'
 key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 public = key.public_key().public_numbers()
 codes = {}
+grants = {}
+next_claims = {}
 
 
 def b64(raw):
@@ -65,13 +67,26 @@ class Provider(BaseHTTPRequestHandler):
     def do_POST(self):
         assert self.path == '/tenant/token'
         p = parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode())
-        challenge, claims, invalid = codes.pop(p['code'][0])
-        assert p['grant_type'] == ['authorization_code'] and p['client_id'] == ['desktop']
-        assert p['redirect_uri'] == [origin+'/signin']
-        assert b64(hashlib.sha256(p['code_verifier'][0].encode()).digest()) == challenge
+        assert p['client_id'] == ['desktop']
+        if p['grant_type'] == ['refresh_token']:
+            claims = grants.pop(p['refresh_token'][0])
+            claims.pop('nonce', None)
+            claims.update(iat=int(time.time()), exp=int(time.time())+300)
+            claims.update(next_claims)
+            next_claims.clear()
+            invalid = False
+        else:
+            challenge, claims, invalid = codes.pop(p['code'][0])
+            assert p['grant_type'] == ['authorization_code']
+            assert p['redirect_uri'] == [origin+'/signin']
+            assert b64(hashlib.sha256(p['code_verifier'][0].encode()).digest()) == challenge
         message = encode(dict(kid='key1', alg='RS256')) + '.' + encode(claims)
         sig = key.sign(message.encode(), padding.PKCS1v15(), hashes.SHA256())
-        self.send(dict(id_token=message+'.'+b64(sig[::-1] if invalid else sig)))
+        reply = dict(id_token=message+'.'+b64(sig[::-1] if invalid else sig))
+        if claims.get('renewable', True):
+            reply['refresh_token'] = 'provider.'+secrets.token_urlsafe(32)
+            grants[reply['refresh_token']] = claims
+        self.send(reply)
 
 
 def call(route, data=None, token=None, status=200):
@@ -121,12 +136,14 @@ def clients():
         with ZipFile(BytesIO(admin('/plugins/oneQGIS-QGIS.zip',200))) as archive:
             archive.extractall(home/'qgis')
         subprocess.run([sys.executable, 'tests/oidc_qgis.py'], check=True, timeout=30,
-                       input=login(code_only=True), text=True,
+                       input=login(code_only=True, exp=int(time.time())+12), text=True,
                        env=dict(os.environ, HOME=tmp, QT_QPA_PLATFORM='offscreen',
                                 TEST_PLUGIN=str(home/'qgis')))
         field(home, [
-            ('!!root.actions', 'root.signIn('+json.dumps(login(code_only=True))+')'),
+            ('!!root.actions', 'root.signIn('+json.dumps(login(code_only=True, exp=int(time.time())+12))+')'),
             ('!!root.credential && root.layerChoices.length===1',
+             'root.initialAccess = root.credential'),
+            ('!!root.credential && root.initialAccess!==root.credential',
              'console.log("CHECK OIDC QField",root.layerChoices[0].table);root.signOut(root.credential)'),
             ('!root.credential','console.log("CHECK signed out")')
         ], ['CHECK OIDC QField stops','CHECK signed out'],
@@ -149,6 +166,37 @@ def check(db, setup):
     login('missing', status=403)
     login('unsafe', status=403)
     clients()
+    assert 'refresh' not in login(renewable=False)
+    sample = login(groups=['writers'])
+    assert 0 < sample['refresh_in'] < 300
+    with db,db.cursor() as c:
+        c.execute('SELECT sealed,key_hash FROM oneqgis.renewal')
+        for sealed, key_hash in c.fetchall():
+            assert 'provider.' not in sealed and sample['refresh'] not in (sealed,key_hash)
+    def renew(session, status=200):
+        return call('/auth/refresh',dict(refresh=session['refresh']),status=status)
+    next_claims['groups'] = []
+    updated = renew(sample)
+    assert updated['actor']==sample['actor'] and updated['refresh']!=sample['refresh']
+    assert updated['token']!=sample['token']
+    renew(sample,401)
+    call('/v2/layers',token=sample['token'],status=401)
+    assert not call('/v2/layers',token=updated['token'])['layers'][0]['editable']
+    next_claims['sub'] = 'other-user'
+    renew(updated,401)
+    call('/v2/layers',token=updated['token'],status=401)
+    print('PASS: automatic refresh, credential rotation, replay denial, updated groups and subject binding')
+    expiring = login()
+    with db, db.cursor() as c:
+        c.execute("UPDATE oneqgis.device SET expires_at=now()-interval '1 second' "
+                  "WHERE digest=%s RETURNING id", (hashlib.sha256(expiring['token'].encode()).digest(),))
+        sid, = c.fetchone()
+    assert any(item['id']==sid and item['renewable_until'] for item in json.loads(admin('/admin/settings',200))['devices'])
+    admin('/admin/devices',200,dict(action='revoke',id=sid))
+    renew(expiring,401)
+    with db, db.cursor() as c:
+        c.execute('SELECT 1 FROM oneqgis.renewal WHERE session_id=%s',(sid,))
+        assert not c.fetchall()
     user = login()
     reader = user['token']
     assert call('/projects', token=reader) == []
@@ -181,6 +229,7 @@ def check(db, setup):
         c.execute('REVOKE oq_updates FROM oq_combined')
     call('/v2/layers',token=token,status=403)
     call('/auth/logout',{},reader)
+    renew(user,401)
     call('/v2/layers',token=reader,status=401)
     print('PASS: OIDC signature, issuer, audience, nonce, PKCE, single use, role union, SQL actor, revocation')
 
@@ -234,4 +283,4 @@ with TemporaryDirectory() as folder, closing(psycopg2.connect('')) as db:
                 httpd.shutdown()
             drain.join()
             assert any(json.loads(line)['event'] == 'oidc.authenticated' for line in audit)
-            assert not any('id_token' in line or 'oq1.' in line or 'code_verifier' in line for line in audit)
+            assert not any('provider.' in line or 'refresh_token' in line or 'id_token' in line or 'oq1.' in line or 'code_verifier' in line for line in audit)

@@ -96,6 +96,7 @@ def field(home, actions, expected, launch=False, archive=None):
     source = source.replace('property string credential: ""', 'property string credential: "' + os.environ.get('FIELD_TOKEN','') + '"')
     # Wait for a state transition, never advance merely because time elapsed.
     source += """
+    property string initialAccess: ""
     Timer {
         property int step: 0
         running: true

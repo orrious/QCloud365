@@ -15,14 +15,14 @@ Example environment for the nginx deployment
 PUBLIC_URL=https://gis.example.org
 ONEQGIS_OIDC_ISSUER=https://login.example.org/realms/gis
 ONEQGIS_OIDC_CLIENT_ID=oneqgis
-ONEQGIS_OIDC_SCOPE="openid groups"
+ONEQGIS_OIDC_SCOPE="openid groups offline_access"
 ONEQGIS_OIDC_GROUPS_CLAIM=groups
 ONEQGIS_OIDC_CONFIG_DIR=/srv/oneqgis/identity
 ONEQGIS_SCHEMAS=survey
 ONEQGIS_PROJECT_SCHEMAS=routes_project
 ```
 
-For confidential clients, add `ONEQGIS_OIDC_SECRET_FILE=/run/oneqgis/client-secret`. For a private issuer CA, mount its PEM bundle in the same directory and set `ONEQGIS_OIDC_CA_FILE=/run/oneqgis/ca.pem`. TLS certificate and hostname validation remain enabled. The default scope is `openid`.
+For confidential clients, add `ONEQGIS_OIDC_SECRET_FILE=/run/oneqgis/client-secret`. For a private issuer CA, mount its PEM bundle in the same directory and set `ONEQGIS_OIDC_CA_FILE=/run/oneqgis/ca.pem`. TLS certificate and hostname validation remain enabled. The Compose overlay requests `openid offline_access` by default. Add the scope required for group claims. If your provider does not support `offline_access`, set the scope explicitly to `openid` plus any supported scopes.
 
 ## Map approved PostgreSQL roles
 
@@ -64,7 +64,7 @@ The service checks schema and table grants before exposing the registered layers
 docker compose -f compose.yaml -f compose.oidc.yaml up --build --wait -d
 ```
 
-Use the same overlay on every deployment. Removing it re-enables the local demo and any still-valid device credentials. Recreate the app after changing mappings. Changes to the issuer, client or mappings invalidate existing OIDC sessions. A removed PostgreSQL grant takes effect on the next access. Changes to identity-provider groups are picked up at the next sign-in. Revoke active sessions in the dashboard for immediate offboarding.
+Use the same overlay on every deployment. Removing it re-enables the local demo and any still-valid device credentials. Recreate the app after changing mappings. Changes to the issuer, client or mappings invalidate existing OIDC sessions. A removed PostgreSQL grant takes effect on the next access. Changes to identity-provider groups are picked up when the provider returns updated claims on renewal or at the next sign-in. Revoke active sessions in the dashboard for immediate offboarding.
 
 Download fresh client ZIPs from the administrator dashboard. The ZIPs in `dist/` are for the local demo.
 
@@ -78,6 +78,16 @@ Sign in through the browser. Paste the single-use code into the requesting clien
 
 The browser stores the state and PKCE verifier in session storage for the callback. The service records a five-minute, single-use challenge. It validates the ID token signature against the issuer's public keys, checks issuer, audience, authorized party, nonce and time bounds, then issues a single-use handoff code. The service stores only digests of handoff codes and oneQGIS bearer credentials. Provider tokens are never sent to the GIS clients.
 
-An integration exchanges the browser code with `POST /auth/exchange` and JSON `{"code":"oq1.…"}`. Use the returned `token` as a bearer credential. `actor` identifies the author and `expires` gives the session deadline. Use authenticated `POST /auth/logout` with an empty JSON object to revoke that session. Sessions expire at the earlier of ID token expiry and one hour. Sign in again to resume. There is no silent refresh or provider-wide logout. Sign-out cannot recall offline copies.
+An integration exchanges the browser code with `POST /auth/exchange` and JSON `{"code":"oq1.…"}`. Use the returned `token` as a bearer credential. `actor` identifies the author and `expires` gives the current bearer deadline. Use authenticated `POST /auth/logout` with an empty JSON object to revoke that session. Sign-out revokes the oneQGIS session and deletes its renewal grant. It does not sign the user out of the identity provider or recall offline copies.
 
-The Ubuntu test runs [an isolated HTTPS issuer and PostGIS fixture](../tests/oidc_smoke.py). Confirm your provider's claims, redirect registration and grants in staging before deploying real data.
+## Automatic renewal
+
+A bearer lasts up to one hour, capped by ID token expiry. When the provider grants a refresh token, oneQGIS returns an additional opaque `refresh` credential and a delay in seconds named `refresh_in`. The GIS clients and timeline set a one-shot timer for this delay. They keep credentials in memory and discard them on sign-out. Refreshing requires a connection. Offline edits remain queued.
+
+An integration sends `POST /auth/refresh` with JSON `{"refresh":"…"}` once at the indicated time. Use HTTPS and keep this separate credential out of logs, URLs and persistent client storage. Replace both credentials with those from the response and reconnect any WebSocket with the new bearer. Only one caller can use each refresh credential. A lost response after rotation requires fresh sign-in. Clients retry temporary service failures after 30 seconds.
+
+The server uses AES-256-GCM to encrypt the provider refresh token in PostgreSQL. Each wrapping key is random, held by the client and rotated on every renewal. The database contains a digest for lookup. The server validates a fresh signed ID token, checks the subject is unchanged and evaluates current user, group and PostgreSQL grants again. The issuer must return an ID token at refresh for this policy. A failed identity check, expired grant or revocation ends renewal. An outage does not extend the current bearer. The session has an absolute eight-hour limit from sign-in. Providers that omit a refresh token require interactive sign-in after bearer expiry.
+
+## Verification
+
+The Ubuntu test runs [an isolated HTTPS issuer and PostGIS fixture](../tests/oidc_smoke.py) and [a separate Dex interoperability test](../tests/dex_smoke.py). The Dex executable and login forms come from the pinned upstream container. Dex runs only during testing with a temporary account on loopback. Confirm your provider's claims, redirect registration and grants in staging before deploying real data.

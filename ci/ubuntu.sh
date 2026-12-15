@@ -4,7 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 container=
+dex=
 cleanup() {
+  if [[ -n "$dex" ]]; then docker rm -f "$dex" >/dev/null; fi
   if [[ -n "$container" ]]; then docker rm -f "$container" >/dev/null; fi
   rm -rf -- "$work"
 }
@@ -20,6 +22,10 @@ tar --exclude='__pycache__' -cf - ci native deploy dist tests seed qgis qfield l
   docker cp - "$container:/project"
 docker exec -i "$container" sh -c 'cat > /tmp/QField.AppImage' < "$app"
 docker exec "$container" chown -R ubuntu:ubuntu /project /tmp/QField.AppImage
+# Run the independently released Dex binary and its own web UI on loopback.
+dex=$(docker create ghcr.io/dexidp/dex@sha256:0881d3c9359b436d585b2061736ce271c100331e073be9178ef405ce5bf09557)
+docker cp "$dex:/usr/local/bin/dex" - | docker exec -i "$container" tar -C /tmp -xf -
+docker cp "$dex:/srv/dex/web" - | docker exec -i "$container" tar -C /tmp -xf -
 docker exec -w /project "$container" bash ci/dependencies.sh
 docker exec -w /project "$container" bash ci/test-cert.sh
 docker exec -u ubuntu -w /project "$container" bash ci/test.sh

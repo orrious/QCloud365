@@ -29,7 +29,7 @@ Route route(const string& method, const string& path, const Strings& plugins) {
         if (get) result.endpoint = "signin";
         return result;
     }
-    for (const string name : {"start", "complete", "exchange", "logout"})
+    for (const string name : {"start", "complete", "exchange", "refresh", "logout"})
         if (target=="/auth/"+name)
             return match(post, target, "auth_"+name, "", Body::project);
     if (target=="/ready") return match(get,"/ready","ready");
