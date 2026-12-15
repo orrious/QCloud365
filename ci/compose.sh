@@ -32,8 +32,14 @@ run_test() {
     docker compose exec -T checks python3 "$@"
 }
 docker compose logs --no-color --no-log-prefix app | docker compose exec -T checks python3 tests/setup_smoke.py
+# The audit test reads both startups from the same container's Docker log.
+app_id=$(docker compose ps -q app)
 docker compose stop checks app
-docker compose up --no-build --wait --wait-timeout 90 -d
+docker compose up --no-build --no-recreate --wait --wait-timeout 90 -d
+if [[ -z "$app_id" || $(docker compose ps -q app) != "$app_id" ]]; then
+    echo 'App container was replaced during the restart test' >&2
+    exit 1
+fi
 run_test tests/admin_smoke.py
 docker compose exec -T app sh -c '! command -v python && ! command -v python3 && test "$(readlink /proc/1/exe)" = /app/oneqgis-server'
 docker compose exec -T geojson sh -c '! command -v python && ! command -v python3 && test "$(readlink /proc/1/exe)" = /worker'
