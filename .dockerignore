@@ -8,5 +8,6 @@
 !qgis/
 !qfield/
 !native/
+!ci/config.cpp
 **/__pycache__
 native/*.md

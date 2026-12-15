@@ -8,8 +8,19 @@ export COMPOSE_FILE=compose.yaml:compose.plugins.yaml:compose.ci.yaml HOST_PORT=
 export ONEQGIS_SCHEMAS=survey_test ONEQGIS_PROJECT_SCHEMAS=survey_test
 export ONEQGIS_PROJECT_EDITORS=office,integration
 sh ci/config.sh
-TEST_ADMIN_SECRET=$(docker run --rm python:3.13-slim python -c "import secrets;print(secrets.token_hex(24))")
+TEST_ADMIN_SECRET=$(sh ci/config.sh --test-secret)
 export TEST_ADMIN_SECRET
+mapfile -t settings < .env
+[[ $(stat -c %a .env) == 600 && ${#settings[@]} == 2 ]]
+[[ ${settings[0]} =~ ^DB_PASSWORD=[0-9a-f]{48}$ && ${settings[1]} =~ ^APP_PASSWORD=[0-9a-f]{48}$ ]]
+[[ ${settings[0]#*=} != "${settings[1]#*=}" && $TEST_ADMIN_SECRET =~ ^[0-9a-f]{48}$ ]]
+if sh ci/config.sh >/dev/null 2>&1; then
+    echo 'Configuration replaced an existing .env' >&2
+    exit 1
+fi
+printf '%s\n' "${settings[@]}" | cmp -s - .env
+unset settings
+echo 'PASS: native configuration and overwrite protection'
 cleanup() {
     if (( $? != 0 )); then docker compose ps -a || true; fi
     docker compose down --volumes --rmi local
@@ -24,8 +35,9 @@ docker compose logs --no-color --no-log-prefix app | docker compose exec -T chec
 docker compose stop checks app
 docker compose up --no-build --wait --wait-timeout 90 -d
 run_test tests/admin_smoke.py
-docker compose exec -T app sh -c '! command -v python3 && test "$(readlink /proc/1/exe)" = /app/oneqgis-server'
-docker compose exec -T geojson sh -c '! command -v python3 && test "$(readlink /proc/1/exe)" = /worker'
+docker compose exec -T app sh -c '! command -v python && ! command -v python3 && test "$(readlink /proc/1/exe)" = /app/oneqgis-server'
+docker compose exec -T geojson sh -c '! command -v python && ! command -v python3 && test "$(readlink /proc/1/exe)" = /worker'
+echo 'PASS: native server and worker without Python'
 run_test -m unittest discover -s tests -p "test_outbox.py" -v
 for suite in plugin sync layer project socket; do
     run_test "tests/${suite}_smoke.py"

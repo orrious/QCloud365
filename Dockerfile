@@ -1,6 +1,17 @@
-FROM ubuntu:26.04 AS compiler
+FROM ubuntu:26.04 AS toolchain
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends g++ libpq-dev libboost-dev libssl-dev nlohmann-json3-dev libsqlite3-dev libzip-dev libpugixml-dev libcurl4-openssl-dev libwslay-dev && rm -rf /var/lib/apt/lists/*
+
+FROM toolchain AS config-compiler
+RUN --mount=type=bind,source=ci/config.cpp,target=/src/config.cpp \
+    g++ -std=c++20 -Wall -Wextra -Os -static -s config.cpp -o /oneqgis-config
+
+FROM scratch AS config
+COPY --from=config-compiler /oneqgis-config /oneqgis-config
+USER 10001:10001
+ENTRYPOINT ["/oneqgis-config"]
+
+FROM toolchain AS compiler
 RUN --mount=type=bind,source=native,target=/src/native bash native/app/build.sh && rm -rf .build
 
 FROM ubuntu:26.04 AS checks

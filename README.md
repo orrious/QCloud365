@@ -6,7 +6,7 @@
 
 ## Native server components
 
-The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The app and optional GeoJSON worker images run without a Python interpreter. The QGIS plugin uses PyQGIS and QField uses QML. Client installers include those source files. The test suite and load generator run in separate containers.
+The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The configuration helper, server and optional GeoJSON worker all run without a Python interpreter. The QGIS desktop plugin and the standalone demo project builder use PyQGIS. QField uses QML. The Python test suite and load generator run in separate containers.
 
 ## Audit logging
 
@@ -52,7 +52,9 @@ sh ci/config.sh
 docker compose up --build --wait -d
 ```
 
-Run the configuration script once. It generates separate passwords in a local, ignored `.env` file. Keep this file with your deployment. The database initializes its roles only on the first start. The default Compose project is `oneqgis`. PostgreSQL uses database `oneqgis`, schema `oneqgis`, and application role `oneqgis_app`. Data persists in `oneqgis_pgdata` with no published database port. The configuration variables use the `ONEQGIS_` prefix.
+Run the configuration script once. It builds a small C++ container to generate separate PostgreSQL passwords for the database owner and application role. The script creates a local, Git-ignored `.env` file with owner-only permissions and refuses to overwrite it. Keep this file with your deployment.
+
+The database initializes its roles only on the first start. The default Compose project is `oneqgis`. PostgreSQL uses database `oneqgis`, schema `oneqgis`, and application role `oneqgis_app`. Data persists in `oneqgis_pgdata` with no published database port. The configuration variables use the `ONEQGIS_` prefix.
 
 On first start, retrieve the temporary setup password from Docker logs on a trusted terminal.
 

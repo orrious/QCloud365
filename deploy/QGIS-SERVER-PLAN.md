@@ -26,9 +26,9 @@ QGIS Server uses a request-oriented plugin API. Its server classes require proce
 
 ### 2. Authorize one live map
 
-- Reuse the [device authentication](../access.py) and [project catalog](../layers/projects.py) logic. Add a private authorization call for the requesting device, project ID, operation and requested layers. Require an authenticated, short-lived decision for every request. Reject missing, expired or revoked grants and fail closed if oneQGIS cannot authorize. Never put device tokens or connection strings in URLs or logs.
+- Reuse the [device authentication](../native/access.cpp) and [project catalog](../native/app/project.cpp) logic. Add a private authorization call for the requesting device, project ID, operation and requested layers. Require an authenticated, short-lived decision for every request. Reject missing, expired or revoked grants and fail closed if oneQGIS cannot authorize. Never put device tokens or connection strings in URLs or logs.
 - Map an authorized opaque project ID to a server-controlled PostgreSQL project URI. Reject client-supplied MAP paths, data sources and external layers. Permit only GetMap and GetLegendGraphic initially. Disable WFS-T and use a dedicated read-only database role. Check every native layer connection uses that role, including embedded project connection settings.
-- Use the same trusted native project in PostgreSQL as oneQGIS. Current project discovery requires access to all supported layers. Preserve that restriction. [Layer discovery](../layers/__init__.py) excludes row-security-enabled tables. PostgreSQL RLS support and identity propagation need a separate design before claiming user-specific row access.
+- Use the same trusted native project in PostgreSQL as oneQGIS. Current project discovery requires access to all supported layers. Preserve that restriction. [Layer discovery](../native/catalog.cpp) excludes row-security-enabled tables. PostgreSQL RLS support and identity propagation need a separate design before claiming user-specific row access.
 - Compare a two-layer reference rendering with QGIS Desktop at a fixed extent, scale, CRS and DPI. Test missing credentials, partial grants, revoked access, alternate project selection and disabled writes. Disable shared response caching for the pilot.
 
 ### 3. Render historical snapshots
@@ -39,7 +39,7 @@ QGIS Server uses a request-oriented plugin API. Its server classes require proce
 
 ### 4. Update every worker without polling
 
-Use [existing committed project events](../layers/events.py) to signal changes. Verify a project version at request time and after a worker reconnects. Test `QgsServerInterface.removeConfigCacheEntry(path)` in each worker before the next render. Confirm the relevant Python binding and hook ordering in the pinned build. A single worker clearing its cache does not update its peers. If necessary use versioned project paths or recycle affected workers. Test style changes, layer membership changes, direct SQL edits, rollbacks and missed notifications.
+Use [existing committed project events](../native/app/events.cpp) to signal changes. Verify a project version at request time and after a worker reconnects. Test `QgsServerInterface.removeConfigCacheEntry(path)` in each worker before the next render. Confirm the relevant Python binding and hook ordering in the pinned build. A single worker clearing its cache does not update its peers. If necessary use versioned project paths or recycle affected workers. Test style changes, layer membership changes, direct SQL edits, rollbacks and missed notifications.
 
 Keep project configuration and rendered responses separate. If enabling a response cache later, partition by project, version, data revision, historical cutoff, rendering parameters and authorization scope. Reauthorize before serving cached content. Verify revocation cannot expose a prior image or legend.
 
