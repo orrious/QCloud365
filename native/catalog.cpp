@@ -1,4 +1,5 @@
 #include "access.hpp"
+#include "role.hpp"
 #include <algorithm>
 #include <map>
 #include <regex>
@@ -23,7 +24,7 @@ Tables discover(const Transaction& db, const Strings& schemas, const string& oid
         JOIN pg_type ty ON ty.oid=a.atttypid
         WHERE n.nspname IN (SELECT jsonb_array_elements_text($1::jsonb))
           AND ($2='' OR t.oid=nullif($2,'')::oid) AND t.relkind='r' AND NOT t.relispartition
-          AND NOT t.relrowsecurity
+          AND ($3::boolean OR NOT t.relrowsecurity)
           AND NOT EXISTS (SELECT FROM pg_inherits WHERE t.oid IN (inhparent,inhrelid))
           AND NOT EXISTS (SELECT FROM pg_attribute b JOIN pg_type bt ON bt.oid=b.atttypid
                           WHERE b.attrelid=t.oid AND b.attnum>0 AND NOT b.attisdropped
@@ -31,7 +32,7 @@ Tables discover(const Transaction& db, const Strings& schemas, const string& oid
           AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(t.oid,'SELECT')
           AND has_table_privilege(t.oid,'TRIGGER')
         ORDER BY n.nspname,t.relname,a.attnum
-    )",{Json(schemas).dump(),oid});
+    )",{Json(schemas).dump(),oid,oidcEnabled()?"true":"false"});
     Tables tables;
     std::set<string> invalid;
     for (int i=0; i<rows.size(); ++i) {
@@ -77,9 +78,12 @@ string table(const Transaction& db, const Json& spec) {
 Json available(const Transaction& db, const Strings& schemas, std::optional<int64_t> device,
                const OptionalText& wanted = {}) {
     auto rows = db(R"(SELECT l.id,l.relation,l.definition,
-            CASE WHEN i.role_id IS NOT NULL THEN has_table_privilege(i.role_id,l.relation,'INSERT,UPDATE,DELETE') END
+            CASE WHEN i.role_id IS NOT NULL THEN has_table_privilege(i.role_id,l.relation,'INSERT,UPDATE,DELETE') END,c.relrowsecurity,
+            CASE WHEN i.role_id IS NOT NULL THEN
+              encode(sha256(convert_to(d.actor||l.id::text||l.review_secret::text,'UTF8')),'hex') END
         FROM oneqgis.layer l
         LEFT JOIN oneqgis.identity_session i ON i.session_id=nullif($1,'')::bigint
+        LEFT JOIN oneqgis.device d ON i.session_id=d.id
         JOIN pg_class c ON c.oid=l.relation
         WHERE ($1='' OR (i.session_id IS NULL AND EXISTS (SELECT FROM oneqgis.layer_access a
             WHERE a.layer=l.id AND a.device=nullif($1,'')::bigint))
@@ -100,6 +104,8 @@ Json available(const Transaction& db, const Strings& schemas, std::optional<int6
         if (it==live.end() || it->second!=Json::parse(rows.at(i,2))) continue;
         auto spec = it->second;
         spec["id"] = rows.at(i);
+        if (!rows.is_null(i,5) && rows.at(i,3)=="t") spec["reviewProof"]=rows.at(i,5);
+        if (rows.at(i,4)=="t") spec["rls"] = true;
         if (!rows.is_null(i,3)) spec["editable"] = rows.at(i,3)=="t";
         result.push_back(std::move(spec));
     }

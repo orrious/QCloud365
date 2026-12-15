@@ -82,6 +82,7 @@ struct Client {
                           {to_string(user.device)})
                            .at());
         topics = {"disconnect", "settings", "device:" + to_string(user.device)};
+        if (oidcEnabled()) topics.insert("catalog");
         if (auth.contains("project")) {
             projectId = str(auth, "project");
             refresh(db);
@@ -251,6 +252,8 @@ void stream(Frames &ws, Client &s, Clock::time_point expires) {
             auto topics = s.take();
             if (topics.contains("disconnect") || topics.contains("device:" + to_string(s.user.device)))
                 break;
+            if (oidcEnabled() && topics.contains("catalog"))
+                ws.frame(R"({"type":"access"})");
             bool changed = topics.contains("review:" + s.projectId);
             if (!s.projectId.empty() && (topics.contains("catalog") || topics.contains(s.projectTopic))) {
                 auto before = s.version;

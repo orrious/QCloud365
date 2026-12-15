@@ -1,4 +1,5 @@
 #include "timeline.hpp"
+#include "visibility.hpp"
 #include "receipt.hpp"
 
 namespace qc {
@@ -15,7 +16,7 @@ string pending(uintptr_t conn, const Strings& projects, const string& actor) {
         {Json(projects).dump(),actor}).at();
 }
 
-string history(uintptr_t conn, const Strings& topics, const string& before) {
+string history(uintptr_t conn, const Strings& topics, const string& before, const string& visibility) {
     Transaction db(conn);
     require(!topics.empty(),"Missing project topic");
     // Keep complete transactions on one page even if the last one crosses the limit.
@@ -23,19 +24,28 @@ string history(uintptr_t conn, const Strings& topics, const string& before) {
         SELECT to_char(stamp AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US')||'+00:00' AS "at",
                kind,actor,topic,ref FROM oneqgis.timeline JOIN oneqgis.boundary USING(xid)
         WHERE topic IN (SELECT jsonb_array_elements_text($1::jsonb))
+            AND (NOT ($4::jsonb ? topic) OR
+                (kind IN ('BASELINE','INSERT','UPDATE') AND ($4::jsonb->topic) ? ref
+                 AND NOT EXISTS (SELECT FROM oneqgis.feature_history gone
+                     JOIN oneqgis.boundary deleted ON deleted.xid=gone.transaction_id
+                     WHERE 'layer:'||gone.layer=topic AND gone.uid=ref AND gone.operation='DELETE'
+                     AND deleted.stamp>=boundary.stamp)))
         AND stamp<$2 AND stamp>=(
             SELECT min(stamp) FROM oneqgis.timeline JOIN oneqgis.boundary USING(xid)
             WHERE topic=$3 AND kind='project')
         ORDER BY stamp DESC FETCH FIRST 200 ROWS WITH TIES) page)",
-        {Json(topics).dump(),before,topics.front()}).at();
+        {Json(topics).dump(),before,topics.front(),visibility}).at();
 }
 
-string preview(uintptr_t conn, const string& layer, const string& at) {
+string preview(uintptr_t conn, const Json& spec, const string& at) {
     Transaction db(conn);
     auto rows = db(R"(SELECT uid,value FROM (SELECT DISTINCT ON(uid) uid,value
         FROM oneqgis.feature_history h LEFT JOIN oneqgis.boundary b ON b.xid=h.transaction_id
-        WHERE layer=$1 AND (b.xid IS NULL OR stamp<=$2) ORDER BY uid,rev DESC) current_rows
-        WHERE value IS NOT NULL LIMIT 10001)",{layer,at});
+        WHERE layer=$1 AND ($3='' OR (
+              uid IN (SELECT jsonb_object_keys(nullif($3,'')::jsonb))
+              AND NOT EXISTS (SELECT FROM oneqgis.feature_history gone
+                  WHERE gone.layer=h.layer AND gone.uid=h.uid AND gone.operation='DELETE' AND gone.rev>=h.rev))) AND (b.xid IS NULL OR stamp<=$2) ORDER BY uid,rev DESC) current_rows
+        WHERE value IS NOT NULL LIMIT 10001)",{spec.at("id"),at,visibleKeys(db,spec)});
     require(rows.size()<=10000,"Preview exceeds 10,000 features per layer. Download the snapshot.");
     string result = "{";
     for (int i=0; i<rows.size(); ++i) {
@@ -55,7 +65,9 @@ string proposals(uintptr_t conn, const string& project, const Strings& layers, c
         JOIN oneqgis.receipt r ON r.change_id=(f.proposal->>'id')::uuid
         WHERE f.layer IN (SELECT jsonb_array_elements_text($2::jsonb)::uuid)
         AND r.request->'edits'->0->>'id'=r.change_id::text
-    ) SELECT coalesce(json_agg(json_build_object('id',r.change_id,'actor',r.actor,'request',r.request,
+    ) SELECT coalesce(json_agg(json_build_object('id',r.change_id,'actor',r.actor,'request',
+        CASE WHEN EXISTS(SELECT FROM oneqgis.feature_conflict f WHERE f.proposal->>'id'=r.change_id::text
+          AND 'offline'=ANY(f.fields)) THEN r.request || '{"offline":true}'::jsonb ELSE r.request END,
         'at',to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US')||'+00:00')
         ORDER BY recorded_at,r.change_id),'[]')
         FROM candidates JOIN oneqgis.receipt r USING(change_id)

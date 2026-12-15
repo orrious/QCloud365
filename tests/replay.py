@@ -75,7 +75,7 @@ def desktop(home, status):
     return process.stdout
 
 
-def field(home, actions, expected, launch=False, archive=None):
+def field(home, actions, expected, launch=False, archive=None, on_trace=None):
     # Only a temporary test plugin gets timers. The application is unmodified.
     folder = home/'Documents/QField Documents/QField/plugins/oneqgis'
     folder.mkdir(exist_ok=True,parents=True)
@@ -131,6 +131,8 @@ def field(home, actions, expected, launch=False, archive=None):
                     trace = app.communicate(timeout=0.5)[0]
                     raise RuntimeError(f"QField exited early ({app.returncode})\n{trace[-3000:]}")
                 except subprocess.TimeoutExpired as e:
+                    if on_trace:
+                        on_trace(e.output or b"")
                     if b"REPLAY_DONE" in (e.output or b""):
                         break
         finally:

@@ -129,7 +129,7 @@ def login(sub='person', groups=(), invalid=False, status=200, code_only=False, *
     return session
 
 
-def clients():
+def clients(db):
     from replay import field
     with TemporaryDirectory() as tmp:
         home = Path(tmp)
@@ -139,15 +139,127 @@ def clients():
                        input=login(code_only=True, exp=int(time.time())+12), text=True,
                        env=dict(os.environ, HOME=tmp, QT_QPA_PLATFORM='offscreen',
                                 TEST_PLUGIN=str(home/'qgis')))
+        revoked=hidden=False
+        def revoke(trace):
+            nonlocal revoked,hidden
+            if not hidden and b'CHECK external RLS' in trace:
+                with db,db.cursor() as c:
+                    c.execute("ALTER TABLE survey.stops ENABLE ROW LEVEL SECURITY")
+                hidden=True
+            if not revoked and b'CHECK external revoke' in trace:
+                with db,db.cursor() as c:
+                    c.execute('REVOKE SELECT ON survey.stops FROM oq_reader')
+                revoked=True
         field(home, [
             ('!!root.actions', 'root.signIn('+json.dumps(login(code_only=True, exp=int(time.time())+12))+')'),
             ('!!root.credential && root.layerChoices.length===1',
              'root.initialAccess = root.credential'),
             ('!!root.credential && root.initialAccess!==root.credential',
-             'console.log("CHECK OIDC QField",root.layerChoices[0].table);root.signOut(root.credential)'),
+             'console.log("CHECK OIDC QField",root.layerChoices[0].table);root.openLayer(root.layerChoices[0])'),
+            ('root.layerSpec && root.status==="Synced" && !root.checkingAccess',
+             'console.log("CHECK external RLS",root.pointsLayer.readOnly)'),
+            ('root.pointsLayer && !primary.snapshot()["1"] && !primary.state().rev["1"] && primary.journalEnd()===0',
+             'console.log("CHECK external revoke")'),
+            ('!root.pointsLayer && !QfFileUtils.fileExists(QfFileUtils.absolutePath(qgisProject.fileName)+"/features.gpkg")',
+             'console.log("CHECK removed");root.signOut(root.credential)'),
             ('!root.credential','console.log("CHECK signed out")')
-        ], ['CHECK OIDC QField stops','CHECK signed out'],
+        ], ['CHECK OIDC QField stops','CHECK external RLS true','CHECK removed','CHECK signed out'],on_trace=revoke,
             archive=admin('/plugins/oneQGIS-QField.zip',200))
+        with db,db.cursor() as c:
+            c.execute('GRANT SELECT ON survey.stops TO oq_reader; ALTER TABLE survey.stops DISABLE ROW LEVEL SECURITY')
+
+
+def policies(db, token, other, layer):
+    import sqlite3
+    lid = layer['id']
+    route = '/v2/layers/'+lid
+    pull = dict(client='field',known={},conflict=0)
+    def sql(command, args=None):
+        with db,db.cursor() as c:
+            c.execute(command,args)
+    def inventory():
+        return call('/v2/access',dict(layers={lid:['1','2']}),token)['layers'][lid]
+    project = BytesIO()
+    with ZipFile(project,'w') as archive:
+        archive.writestr('plan.qgs',f"""<qgis><projectlayers><maplayer><id>stops</id>
+            <layername>Stop locations</layername><provider>postgres</provider>
+            <datasource>dbname='{os.environ['PGDATABASE']}' table="survey"."stops" (geom) sql=</datasource>
+            </maplayer></projectlayers></qgis>""")
+    sql("INSERT INTO survey.qgis_projects VALUES ('Plan','{}',%s)",(project.getvalue(),))
+    sql("""INSERT INTO survey.stops VALUES (2,'Hidden',NULL,ST_SetSRID(ST_Point(10,20),3857));
+        ALTER TABLE survey.stops ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE survey.stops FORCE ROW LEVEL SECURITY;
+        CREATE POLICY by_role ON survey.stops USING (current_user='oq_combined' AND id=1)
+        WITH CHECK (name<>'Rejected')""")
+    spec, = call('/v2/layers',token=token)['layers']
+    assert spec['rls']
+    assert inventory()['remove']==['2']
+    assert set(call(route+'/sync',pull,token)['features'])=={'1'}
+    assert call(route+'/sync',pull,login()['token'])['features']=={}
+    path = '/v2/projects/'
+    meta, = call('/v2/projects',token=token)['projects']
+    timeline = path+meta['id']+'/timeline'
+    calendar = call(timeline,dict(calendar=True),token)
+    assert all(e.get('ref')!='2' for e in calendar['events'])
+    at=calendar['now']
+    snapshot=call(timeline,dict(at=at),token)
+    assert set(snapshot['layers'][0]['features'])=={'1'}
+    assert {e['uid'] for e in call(timeline,dict(window={}),token)['layers'][0]['events']}=={'1'}
+    req=Request(origin+route+'/copy',headers={'Authorization':'Bearer '+token})
+    with urlopen(req) as res, ZipFile(BytesIO(res.read())) as z, closing(sqlite3.connect(':memory:')) as local:
+        local.deserialize(z.read('features.gpkg'))
+        assert local.execute('SELECT name FROM pragma_table_info("features")').fetchall()
+        assert local.execute('SELECT qc_key FROM features').fetchall()==[('1',)]
+        assert local.execute('SELECT qc_key FROM oneqgis_events').fetchall()==[('1',)]
+    edit = dict(id=str(uuid4()),kind='update',rev=2,uid='1',changes=dict(name='Rejected'))
+    def command(item):
+        return dict(client='field',edits=[item])
+    call(route+'/sync',command(edit),token,403)
+    call(route+'/sync',command(dict(edit,uid='2',rev=1)),token,403)
+    sql('ALTER POLICY by_role ON survey.stops USING (id=2)')
+    assert inventory()['remove']==['1']
+    delta=call(route+'/sync',dict(pull,known={'1':2}),token)
+    assert delta['features']['1']==dict(v=None,rev=0,evict=True)
+    assert delta['features']['2']['v']['name']=='Hidden'
+    assert set(call(timeline,dict(at=at),token)['layers'][0]['features'])=={'2'}
+    sql('REVOKE SELECT ON survey.stops FROM oq_reader')
+    assert inventory()==dict(state='revoked')
+    call(route+'/sync',pull,token,403)
+    masked, = call('/v2/projects',token=token)['projects']
+    assert masked['restricted']==1 and not masked['layers'] and 'stops' not in json.dumps(masked)
+    assert call(timeline,dict(at=at),token)['layers']==[]
+    submission = dict(command(dict(edit,changes=dict(name='Reviewed'))), proof=spec['reviewProof'])
+    call(route+'/review',submission,other,403)
+    result=call(route+'/review',submission,token)
+    assert result['held'] and call(route+'/review',submission,token)==result
+    sql('GRANT SELECT ON survey.stops TO oq_reader')
+    assert not call(timeline,dict(calendar=True),token)['conflicts']
+    sql('ALTER POLICY by_role ON survey.stops USING (id=1)')
+    issue, = call(timeline,dict(calendar=True),token)['conflicts']
+    assert issue['rows'][0]['current']['name']=='Edited'
+    call(path+meta['id']+'/resolve',dict(id=str(uuid4()),proposal=issue['id'],
+        choice='proposal',version=issue['version']),token)
+    assert call(route+'/sync',pull,token)['features']['1']['v']['name']=='Reviewed'
+    for i in range(6):
+        sql('UPDATE survey.stops SET name=%s WHERE id=1',(str(i)+'X'*1024,))
+    full = call(timeline,dict(window=dict(days=7)),token)
+    short = call(timeline,dict(window=dict(days=7,maxBytes=5000)),token)
+    assert full['start'] < short['start'] and len(json.dumps(short,separators=(',',':')).encode())<=5000
+    assert short['layers'][0]['events'][-1]['value']==full['layers'][0]['events'][-1]['value']
+    call(timeline,dict(window=dict(maxBytes=512)),token,400)
+    sql("DELETE FROM survey.stops WHERE id=1")
+    assert not call(timeline,dict(at=at),token)['layers'][0]['features']
+    sql("INSERT INTO survey.stops(id,name) VALUES (1,'New occupant')")
+    assert not call(timeline,dict(at=at),token)['layers'][0]['features']
+    assert len(call(timeline,dict(window={}),token)['layers'][0]['events'])==1
+    assert len([e for e in call(timeline,dict(calendar=True),token)['events'] if e.get('ref')=='1'])==1
+    sql("ALTER TABLE survey.stops DISABLE ROW LEVEL SECURITY")
+    sql("ALTER TABLE survey.qgis_projects ENABLE ROW LEVEL SECURITY")
+    assert call('/v2/projects',token=token)['projects']==[]
+    call(timeline,dict(at=at),token,403)
+    sql("CREATE POLICY view_plan ON survey.qgis_projects USING (name='Plan')")
+    assert len(call('/v2/projects',token=token)['projects'])==1
+    print('PASS: current role RLS, external policy and ACL changes, sync, cache, snapshots and review')
 
 
 def check(db, setup):
@@ -165,7 +277,7 @@ def check(db, setup):
         login(status=401, **bad)
     login('missing', status=403)
     login('unsafe', status=403)
-    clients()
+    clients(db)
     assert 'refresh' not in login(renewable=False)
     sample = login(groups=['writers'])
     assert 0 < sample['refresh_in'] < 300
@@ -226,6 +338,8 @@ def check(db, setup):
         assert c.fetchone()[0] == user['actor']
         c.execute("SELECT rolcanlogin FROM pg_roles WHERE rolname='oq_reader'")
         assert c.fetchone()[0]
+    policies(db,token,group['token'],layer)
+    with db, db.cursor() as c:
         c.execute('REVOKE oq_updates FROM oq_combined')
     call('/v2/layers',token=token,status=403)
     call('/auth/logout',{},reader)
@@ -236,11 +350,14 @@ def check(db, setup):
 
 with TemporaryDirectory() as folder, closing(psycopg2.connect('')) as db:
     with db, db.cursor() as c:
+        c.execute(Path('ci/ddl.sql').read_text())
         c.execute('''CREATE ROLE oq_reader LOGIN;
             CREATE ROLE oq_updates NOLOGIN;
             CREATE ROLE oq_combined NOLOGIN;
             GRANT oq_reader,oq_updates TO oq_combined;
             CREATE SCHEMA survey;
+            CREATE TABLE survey.qgis_projects (name text PRIMARY KEY,metadata jsonb,content bytea);
+            GRANT SELECT ON survey.qgis_projects TO oq_reader;
             CREATE TABLE survey.stops (id integer PRIMARY KEY,name text, edited_by text,geom geometry(Point,3857));
             INSERT INTO survey.stops VALUES (1,'Start',NULL,ST_SetSRID(ST_Point(1,2),3857));
             CREATE FUNCTION survey.stamp() RETURNS trigger LANGUAGE plpgsql AS
@@ -258,7 +375,7 @@ with TemporaryDirectory() as folder, closing(psycopg2.connect('')) as db:
         httpd.socket = tls.wrap_socket(httpd.socket, server_side=True)
         Thread(target=httpd.serve_forever,daemon=True).start()
         env = dict(os.environ, NO_PROXY='127.0.0.1', no_proxy='127.0.0.1',
-                   ONEQGIS_SCHEMAS='survey', ONEQGIS_OIDC_ISSUER=issuer,
+                   ONEQGIS_SCHEMAS='survey', ONEQGIS_PROJECT_SCHEMAS='survey', ONEQGIS_OIDC_ISSUER=issuer,
                    ONEQGIS_OIDC_CA_FILE='/tmp/test-tls/ca.crt',
                    ONEQGIS_OIDC_CLIENT_ID='desktop', ONEQGIS_OIDC_ROLES_FILE=str(roles))
         with subprocess.Popen(['./oneqgis-server'], env=env, stdout=subprocess.PIPE, text=True) as proc:

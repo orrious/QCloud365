@@ -56,7 +56,35 @@ Grant sequence usage separately if the table needs it. For an existing approved 
 
 A single match selects its mapped role. Multiple matches require one exact `combined` entry with a DBA-approved role inheriting every matched role. No match, a missing combination, a privileged role path, access to the private oneQGIS schema, or loss of the required membership denies access. Review all effective privileges of aggregate roles, including grants made independently of oneQGIS. A database role can be shared. The author of edits and owner of retry receipts is always the stable `oidc:` hash of the issuer and subject. To grant project design edits, include this actor in `ONEQGIS_PROJECT_EDITORS` and grant update on the project table's content and metadata columns.
 
-The service checks schema and table grants before exposing the registered layers and their history. A project requires read access to its project table and every referenced layer. The application keeps the internal journal private, switching PostgreSQL roles with `SET LOCAL ROLE` for source writes. Tables owned by the selected role and tables protected by row-level security are withheld. This release supports one configured database and issuer per deployment.
+## PostgreSQL is the permission authority
+
+In OpenID mode, change layer grants, memberships and policies in PostgreSQL. There is no layer permission list to mirror into oneQGIS. The service keeps identity mappings, registered layer definitions, user sessions and change receipts. The device grant table is for the legacy demo only. A user still needs schema usage and table SELECT. Each write also requires the corresponding PostgreSQL privilege. A role that owns the source or can bypass RLS is ineligible.
+
+The service uses `SET LOCAL ROLE` for reads of protected source keys and project rows, and for source writes. Write policies with `current_user` for the mapped database role. `session_user` remains the connection pool login. People sharing a mapped role have the same PostgreSQL visibility. The OpenID issuer and subject identify the author of each edit independently.
+
+Make sure the journal service can see the complete baseline **before registration**. If the source already uses RLS, a DBA can grant the trusted ingestion role a separate SELECT policy for that layer. It still needs the grants described in [registration](../layers/README.md). Keep the private oneQGIS schema inaccessible to mapped roles. Do not grant BYPASSRLS. Example for a DBA who wants to allow the initial capture of an existing protected table
+
+```sql
+CREATE POLICY stops_journal ON survey.stops FOR SELECT TO oneqgis_app USING (true);
+```
+
+Each data request checks current grants. For a protected layer, only keys visible through the source policy in the same PostgreSQL snapshot may be returned from the private journal, project copies, timeline, offline windows and exports. Access to a current feature includes its prior states. A deleted feature has no visible current row. Reusing its key does not grant access to the prior lifetime. A mixed-visibility atomic proposal is withheld as a unit. A restricted project uses a minimal layer tree with anonymous locked groups to prevent hidden source details leaking through XML. Editing the project definition requires full access. Source edits on authorized layers remain available.
+
+New Compose databases install the [DDL event trigger](../ci/ddl.sql). Apply that script as a DBA on existing databases to include policy changes. An external GRANT, REVOKE, ALTER TABLE or policy DDL emits an invalidation after commit. Connected clients recheck access over HTTPS. For changes to shared roles or a separate policy lookup table, include `NOTIFY oneqgis, 'catalog'` in the administrative transaction if immediate invalidation is needed. PostgreSQL does not fire database DDL triggers for every change to a shared object. Requests still enforce current privileges independently of delivery. No permission polling is required.
+
+## Offline access
+
+Configure these variables on the OpenID Compose overlay and download the current plugins from the dashboard.
+
+| Variable | Behavior |
+| --- | --- |
+| `ONEQGIS_OFFLINE_DAYS` | Days of offline editing after the bearer expires. Defaults to 30. Zero ends editing at expiry. |
+| `ONEQGIS_OFFLINE_REQUIRE_LOGIN` | Defaults to false for read-only use after expiry. Set true to require sign-in before viewing through the plugin. |
+| `ONEQGIS_ENCRYPTED_PROJECTS` | Comma-separated project UUIDs or `*` for all. The current providers cannot open application-encrypted GeoPackages. The server therefore refuses protected package and offline window downloads. Standalone downloads are disabled when any project requires encryption. |
+
+The plugins revalidate at sign-in, session renewal, reconnect and access notifications. An outage or failed authentication is insufficient evidence for deletion. The access endpoint distinguishes a confirmed revoked grant from an unavailable source. Sync reports lost visibility only for keys the client already knew. After a confirmed layer revocation, the plugins isolate edits before removing the working data. A submission proof issued with an editable layer binds the offline review path to the original author and layer. It cannot fetch data or write a feature. Original UUIDs make retry safe. Reviewers see pending proposals on the project timeline, subject to their current permissions. Approval issues the source edit as the reviewer.
+
+An offline device cannot learn about revocation until it reconnects. Plugin-managed removal is logical deletion. Protect local OS profiles, backups and exported files separately. Inactive QField imports may require opening the copy to reconcile its journal. Restricted projects should stay disabled for offline work until an encrypted storage provider is available. Large RLS layers currently materialize the visible key set per request. Measure memory and latency with representative data before deployment.
 
 ## Start and sign in
 

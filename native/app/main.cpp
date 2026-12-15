@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "oidc.hpp"
+#include "offline.hpp"
 #include <arpa/inet.h>
 #include <csignal>
 #include <curl/curl.h>
@@ -105,6 +106,7 @@ struct RequestContext {
             audit.update({{"device", device}, {"auth", "ticket"}});
             checkIdentity(db, device);
             permit(!oidcEnabled() || id || layer);
+            if (oidcEnabled()) allowCopy(id ? id->substr(0,id->find('/')) : "");
             if (id)
                 reply.binary(projectCopy(db, {device, "", editable}, *id, false));
             else if (layer)
@@ -133,7 +135,17 @@ struct RequestContext {
         }
         if (route.guarded && db("SELECT enabled FROM oneqgis.project FOR SHARE").at() != "t")
             throw Paused{};
-        if (op == "projects") {
+        if (op == "access") {
+            permit(oidcEnabled());
+            reply.json(accessStatus(db,user,Json::parse(payload)));
+        } else if (op == "layer_review") {
+            permit(oidcEnabled() && uuid(ref));
+            auto body=Json::parse(payload);
+            auto spec=reviewLayer(db,user,ref,str(body,"proof"));
+            body.erase("proof");
+            reply.data=holdOffline(ptr,spec.dump(),body.dump(),actor);
+            event="offline.submitted";
+        } else if (op == "projects") {
             Json items = Json::array();
             Strings ids;
             for (auto &p : projects(db, user)) {
@@ -145,9 +157,10 @@ struct RequestContext {
                 if (!held.contains(id))
                     held[id] = Json::array();
             reply.json({{"projects", items}, {"pending", held}});
-        } else if (op == "project_copy")
+        } else if (op == "project_copy") {
+            if (oidcEnabled()) allowCopy(ref.substr(0,ref.find('/')));
             reply.binary(projectCopy(db, user, ref, false));
-        else if (op == "project_tickets")
+        } else if (op == "project_tickets")
             reply.json({{"path", projectCopy(db, user, ref, true)}});
         else if (op == "project_timeline" || op == "project_resolve") {
             auto body = Json::parse(payload);
@@ -165,9 +178,10 @@ struct RequestContext {
             reply.json({{"layers", items}});
         } else if (op == "layer_sync")
             reply.data = exchange(ptr, resolve(ptr, schemas, device, ref), payload, actor, editable);
-        else if (op == "layer_copy")
+        else if (op == "layer_copy") {
+            if (oidcEnabled()) allowCopy("");
             reply.binary(generate(db, describe(Json::parse(resolve(ptr, schemas, device, ref)), editable)));
-        else if (op == "layer_tickets") {
+        } else if (op == "layer_tickets") {
             resolve(ptr, schemas, device, ref);
             reply.json({{"path", ticket(ptr, device, ref, std::nullopt)}});
         } else if (op == "demo_ticket")
@@ -264,6 +278,9 @@ struct RequestContext {
         }
         {
             Session session;
+            // Visibility checks and all subsequent journal reads share one MVCC snapshot.
+            if (oidcEnabled() && !route.management)
+                session.db()("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
             execute(session, req, payload);
             session.commit();
         }

@@ -390,6 +390,7 @@ Json exchangeSignIn(const string &code) {
     auto pending = db("SELECT sealed FROM oneqgis.renewal WHERE session_id=$1",{row.at()});
     if (pending.size())
         rotate(db,row.at(),wrap(code.substr(4),pending.at(),false),reply);
+    reply["remaining"]=std::max(0,std::stoi(db("SELECT floor(extract(epoch FROM expires_at-clock_timestamp()))::int FROM oneqgis.device WHERE id=$1",{row.at()}).at()));
     s.commit();
     log("session.issued", {{"actor",row.at(0,1)},{"session",row.at()}});
     return reply;
@@ -438,6 +439,7 @@ Json refreshSignIn(const string &secret) {
            {id,role.name,role.oid,role.members.dump()});
         Json reply={{"actor",actor},{"token",next},{"expires",row.at()}};
         rotate(db,id,tokens.value("refresh_token",prior),reply);
+        reply["remaining"]=std::max(0,std::stoi(db("SELECT floor(extract(epoch FROM expires_at-clock_timestamp()))::int FROM oneqgis.device WHERE id=$1",{id}).at()));
         s.commit();
         log("session.refreshed", {{"actor",actor},{"session",id},{"role",role.name}});
         return reply;

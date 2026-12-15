@@ -9,9 +9,9 @@ import zipfile
 
 from qgis.core import QgsNetworkAccessManager, QgsProject
 from qgis.gui import QgsMapCanvas
-from qgis.PyQt.QtCore import Qt, QUrl, QTimer
+from qgis.PyQt.QtCore import Qt, QUrl, QTimer, QSettings
 from qgis.PyQt.QtNetwork import QNetworkRequest
-from qgis.PyQt.QtWidgets import (QWidget, QHBoxLayout, QCheckBox, QDockWidget, QVBoxLayout, QPushButton,
+from qgis.PyQt.QtWidgets import (QWidget, QHBoxLayout, QSpinBox, QCheckBox, QDockWidget, QVBoxLayout, QPushButton,
     QLineEdit, QListWidget, QPlainTextEdit, QLabel, QDialog, QDialogButtonBox, QComboBox)
 
 
@@ -39,7 +39,21 @@ class Timeline(QDockWidget):
         self.latest = QPushButton('Latest events')
         self.items.itemClicked.connect(self.toggle)
         self.items.itemActivated.connect(self.toggle)
-        self.cacheButton = QPushButton('Cache 30 days')
+        self.cacheButton = QPushButton('Cache history')
+        self.keepAll = QCheckBox('Keep downloaded history')
+        settings = QSettings()
+        self.keepAll.setChecked(settings.value('oneqgis/history/all',False,type=bool))
+        self.keepAll.toggled.connect(lambda v:QSettings().setValue('oneqgis/history/all',v))
+        self.days,self.limit = QSpinBox(),QSpinBox()
+        row = QHBoxLayout()
+        for control,key,default,maximum,suffix in [(self.days,'days',30,36500,' days'),(self.limit,'size',16,16,' MiB')]:
+            control.setRange(1,maximum)
+            control.setSuffix(suffix)
+            control.setValue(settings.value('oneqgis/history/'+key,default,type=int))
+            control.valueChanged.connect(lambda v,k=key:QSettings().setValue('oneqgis/history/'+k,v))
+            row.addWidget(control)
+        layout.addWidget(self.keepAll)
+        layout.addLayout(row)
         self.cacheButton.clicked.connect(self.download)
         self.local = QPushButton('Cached history')
         self.local.clicked.connect(self.use_local)
@@ -115,17 +129,22 @@ class Timeline(QDockWidget):
         reply.finished.connect(finished)
 
     def location(self):
-        return offline.path(self.owner.cache,self.owner.design.meta['id'],self.owner.provider.credential)
+        owner=self.owner.cache.with_suffix('.owner')
+        identity=owner.read_text() if owner.is_file() else self.owner.provider.credential
+        return offline.path(self.owner.cache,self.owner.design.meta['id'],identity)
 
     def download(self):
         self.status.setText('Downloading history…')
         def loaded(raw):
             offline.save(self.location(),self.owner.design.meta['id'],json.loads(raw))
             self.use_local()
-        self.post('timeline',dict(window={}),loaded)
+        options=dict(days=self.days.value(),maxBytes=self.limit.value()*1024*1024)
+        if self.keepAll.isChecked() and self.owner.design and self.location().is_file():
+            options['start']=offline.read(self.location())[0]
+        self.post('timeline',dict(window=options),loaded)
 
     def use_local(self):
-        if not self.owner.design or not self.owner.provider.credential:
+        if not self.owner.design or self.owner.offline_mode()=='locked':
             self.clear()
             return
         self.clear()
@@ -245,7 +264,7 @@ class Timeline(QDockWidget):
                 dialog.deleteLater()
         if self.cached:
             try:
-                if not self.owner.provider.credential or self.location()!=self.cached:
+                if self.owner.offline_mode()=='locked' or self.location()!=self.cached:
                     self.clear()
                     return
                 show(None)

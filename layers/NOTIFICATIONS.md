@@ -23,6 +23,7 @@ Send the logical project ID from the catalog. The server derives its registered 
 
 | Received text frame | Client action |
 | --- | --- |
+| `{"type":"access"}` | Recheck the current PostgreSQL grants and visibility of known features. A notification alone never authorizes cache deletion. |
 | `{"type":"ready"}` | Reconcile the open workspace from durable local checkpoints, including outstanding edits. |
 | `{"type":"layer","layer":"UUID"}` | Synchronize that layer using its incremental REST endpoint. |
 | `{"type":"projects","project":"UUID"}` | Check the active project's version and reconcile the design and membership. |

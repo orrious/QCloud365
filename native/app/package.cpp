@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "../visibility.hpp"
 #include "oidc.hpp"
 #include "templates.hpp"
 #include <sqlite3.h>
@@ -52,7 +53,7 @@ string archive(const string &name) {
     bool field = name == "oneQGIS-QField.zip";
     Strings paths = field ? Strings{"main.qml", "LayerSync.qml", "History.js", "metadata.txt"}
                           : Strings{"__init__.py",   "metadata.txt", "plugin.py",  "outbox.py",
-                                    "registered.py", "design.py",    "timeline.py", "offline.py"};
+                                    "registered.py", "cache.py", "design.py",    "timeline.py", "offline.py"};
     Files files;
     for (auto &path : paths) {
         string data = file((field ? "qfield/" : "qgis/oneqgis/") + path);
@@ -194,15 +195,18 @@ string generate(Transaction pg, const Json &spec, bool native, const string &at)
            {srid});
     require(crs.size(), "EPSG coordinate system required");
     auto rows = pg(R"(WITH latest AS (
-          SELECT DISTINCT ON(uid) uid,rev,value FROM oneqgis.feature_history
-          WHERE layer=$1 AND ($2='' OR NOT EXISTS (SELECT FROM oneqgis.boundary b WHERE b.xid=transaction_id
+          SELECT DISTINCT ON(uid) uid,rev,value FROM oneqgis.feature_history h
+          WHERE layer=$1 AND ($4='' OR (
+              uid IN (SELECT jsonb_object_keys(nullif($4,'')::jsonb))
+              AND NOT EXISTS (SELECT FROM oneqgis.feature_history gone
+                  WHERE gone.layer=h.layer AND gone.uid=h.uid AND gone.operation='DELETE' AND gone.rev>=h.rev))) AND ($2='' OR NOT EXISTS (SELECT FROM oneqgis.boundary b WHERE b.xid=transaction_id
           AND b.stamp>nullif($2,'')::timestamptz)) ORDER BY uid,rev DESC
         ), data AS (
           SELECT uid,rev,value,ST_GeomFromGeoJSON(NULLIF(value->$3::text,'null'::jsonb)) AS g
           FROM latest WHERE value IS NOT NULL
         ) SELECT uid,rev,value,encode(ST_AsBinary(g,'NDR'),'hex'),ST_XMin(g),ST_YMin(g),ST_XMax(g),ST_YMax(g)
           FROM data ORDER BY uid)",
-                   {spec.at("id"), at, spec.at("geometry")});
+                   {spec.at("id"), at, spec.at("geometry"), visibleKeys(pg,spec)});
     double extent[] = {-1, -1, 1, 1};
     bool first = true;
     for (int i = 0; i < rows.size(); i++)

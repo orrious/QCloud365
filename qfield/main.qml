@@ -51,7 +51,7 @@ Item {
     property var stream: null
     Timer { id: reconnect; interval: 1500; onTriggered: root.subscribe() }
     Timer { id: switchWhenReady; interval: 100; onTriggered: root.tryUpdate() }
-    onCredentialChanged: Qt.callLater(subscribe)
+    onCredentialChanged: { Qt.callLater(subscribe); if (oidc) Qt.callLater(checkAccess) }
     onPointsLayerChanged: Qt.callLater(subscribe)
     onUpdateTargetChanged: if (updateTarget) switchWhenReady.restart()
     Component {
@@ -76,6 +76,133 @@ Item {
             }
         }
     }
+    property bool sendingReview: false
+    property bool checkingAccess: false
+    property bool checkAgain: false
+    property double tokenDeadline: 0
+    property string offlineMode: "edit"
+    Timer { id: expiry; onTriggered: root.enforceExpiry() }
+    function enforceExpiry() {
+        if (!oidc || !db) return
+        const policy=read("policy",null)
+        const left=policy ? policy.expires+policy.days*86400000-Date.now() : -1
+        const protect=policy && (policy.encrypted || [])
+        const locked=protect && (protect.includes("*") || (activeProject ? protect.includes(activeProject.id) : protect.length>0))
+        offlineMode=locked ? "locked" : left>=0 ? "edit" : (!policy || policy.requireLogin ? "locked" : "read")
+        if (offlineMode==="edit") {
+            expiry.interval=Math.min(2000000000,left+100)
+            expiry.restart()
+            return
+        }
+        if (offlineMode==="locked") historyPanel.close()
+        for (const w of [primary].concat(workers)) {
+            if (!w.pointsLayer || !w.layerSpec) continue
+            if (offlineMode==="read") w.pointsLayer.readOnly=true
+            else lockLayer(w,false)
+        }
+        report("Offline editing expired · sign in again")
+    }
+    function forgetHistory() {
+        db.transaction(tx=>tx.executeSql("DELETE FROM checkpoint WHERE k LIKE 'history:%'"))
+        historyPanel.serial++
+        historyPanel.useLocal(null)
+        historyMap.layers=[]
+        detail.text=""
+    }
+    function lockLayer(worker,purge) {
+        const spec=worker.layerSpec
+        const id=spec.id
+        if (!/^[0-9a-f-]{36}$/.test(id)) throw Error("Invalid layer")
+        const file=qgisProject.fileName
+        const folder=QfFileUtils.absolutePath(file)
+        const journal=worker.journalId
+        const source=folder+"/"+(spec.mapId ? id+".gpkg" : "features.gpkg")
+        const original=worker.path
+        const mid=spec.mapId || "qc_"+id.replace(/-/g,"")
+        worker.reset()
+        QfProjectUtils.removeMapLayer(qgisProject,mid)
+        QfProjectUtils.removeMapLayer(qgisProject,journal)
+        if (purge) {
+            forgetHistory()
+            write("sync2:"+original,null)
+            if (activeProject) {
+                delete savedProjects[revision(activeProject)]
+                write("shared",savedProjects)
+                shared=shared.filter(p=>p.id!==activeProject.id)
+            } else {
+                delete copies[id]
+                write("copies",copies)
+                layerChoices=layerChoices.filter(s=>s.id!==id)
+            }
+            Qt.callLater(function() {
+                const files=[source,source+"-wal",source+"-shm",source+"-journal"].filter(f=>QfFileUtils.fileExists(f))
+                QfFileUtils.deleteFiles(files)
+                if (QfFileUtils.fileExists(source)) root.report("Authorization Required · removal pending")
+            })
+            report("🔒 Authorization Required")
+        }
+    }
+    function sendReviews() {
+        if (sendingReview || !credential) return
+        const queue=read("review",[])
+        if (!queue.length) return
+        const first=queue[0]
+        sendingReview=true
+        request("/v2/layers/"+first.layer+"/review",first.body,function(reply) {
+            sendingReview=false
+            if (!reply || !first.body.edits.every(e=>reply.ack && reply.ack[e.id])) return
+            const pending=read("review",[])
+            if (pending[0].body.edits[0].id!==first.body.edits[0].id) return
+            db.transaction(function(tx) {
+                for (const e of first.body.edits)
+                    tx.executeSql("INSERT OR IGNORE INTO receipts VALUES(?,?,?,?)",
+                        [e.id,reply.ack[e.id],reply.revisions[e.uid],reply.held?1:0])
+                tx.executeSql("INSERT OR REPLACE INTO checkpoint VALUES('review',?)",[JSON.stringify(pending.slice(1))])
+            })
+            sendReviews()
+        })
+    }
+    function checkAccess() {
+        if (!oidc || !credential || !db) return
+        if (checkingAccess) { checkAgain=true; return }
+        const layers={}
+        for (const id in copies) layers[id]=[]
+        for (const ref in savedProjects)
+            for (const s of savedProjects[ref].meta.layers) layers[s.id]=[]
+        const token=credential, epoch=projectEpoch
+        checkingAccess=true
+        request("/v2/access",{layers:layers},function(reply) {
+            checkingAccess=false
+            if (checkAgain) { checkAgain=false; Qt.callLater(checkAccess) }
+            if (!reply || token!==credential || reply.actor!==read("owner","")) return
+            const scopes={}
+            for (const id in reply.layers) if (reply.layers[id].rls) scopes[id]=reply.layers[id].scope
+            if (JSON.stringify(read("scopes",{}))!==JSON.stringify(scopes)) forgetHistory()
+            write("scopes",scopes)
+            write("policy",{days:reply.days,requireLogin:reply.requireLogin,expires:tokenDeadline,encrypted:reply.encrypted})
+            const denied={}
+            for (const id in reply.layers) if (reply.layers[id].state==="revoked") denied[id]=true
+            write("denied",denied)
+            if (Object.keys(denied).length) forgetHistory()
+            if (epoch!==projectEpoch) { Qt.callLater(checkAccess); return }
+            for (const w of [primary].concat(workers)) {
+                if (!w.layerSpec || !w.pointsLayer) continue
+                const a=reply.layers[w.layerSpec.id]
+                if (!a || a.state==="unavailable") continue
+                if (a.state==="revoked") {
+                    if (w.editing || w.busy) { w.pending=true; w.revoked=true; continue }
+                    w.isolate()
+                    lockLayer(w,true)
+                } else {
+                    w.reviewOnly=!a.editable
+                    w.pointsLayer.readOnly=!a.editable
+                    w.start()
+                }
+            }
+            enforceExpiry()
+            sendReviews()
+        })
+    }
     function subscribe() {
         reconnect.stop()
         const old = stream
@@ -86,6 +213,7 @@ Item {
         stream.active = true
     }
     function notified(event) {
+        if (event.type==="access" || event.type==="ready") checkAccess()
         if (historyPanel.visible && !historyRefresh.running) historyRefresh.start()
         const all = event.type==="ready" || event.type==="settings"
         if (activeProject && (all || event.type==="projects" || event.type==="catalog"))
@@ -148,6 +276,7 @@ Item {
         for (const key in savedProjects) {
             const copy = savedProjects[key]
             if (!QfFileUtils.fileExists(copy.path)) continue
+            if (oidc && copy.meta.layers.some(s=>read("denied",{})[s.id])) continue
             const id = copy.meta.id
             if (!last[id] || (copy.opened || 0)>=(last[id].opened || 0)) last[id] = copy
         }
@@ -224,6 +353,7 @@ Item {
     function listLayers(available) {
         const result = available.slice()
         for (const id in copies) {
+            if (oidc && read("denied",{})[id]) continue
             if (!result.some(item=>item.id===id)) result.push(copies[id].spec)
         }
         layerChoices = result
@@ -279,6 +409,10 @@ Item {
     }
     function attach() {
         detach()
+        if (oidc) {
+            Qt.callLater(checkAccess)
+            if (!credential) Qt.callLater(enforceExpiry)
+        }
         if (attachProject()) return
         if (attachLayer()) return
         pointsLayer = (importingDemo || (cached && cached === qgisProject.fileName))
@@ -303,6 +437,11 @@ Item {
             if (xhr.readyState !== XMLHttpRequest.DONE) return
             if (xhr.status === 401 || xhr.status === 403) {
                 if (activeToken!==root.credential) { done(null); return }
+                if (xhr.status===403 && oidc && route!=="/v2/access") {
+                    done(null,403)
+                    if (!route.endsWith("/review")) Qt.callLater(checkAccess)
+                    return
+                }
                 root.credential = ""
                 done(null)
                 root.report("Access denied · check permissions and sign in")
@@ -325,6 +464,7 @@ Item {
     function setSession(session) {
         renewTimer.stop()
         renewal=session.refresh || ""
+        if (session.token) tokenDeadline=Date.now()+session.remaining*1000
         credential=session.token || ""
         if (renewal) {
             renewTimer.interval=session.refresh_in*1000
@@ -505,7 +645,11 @@ Item {
             const key=cacheKey()
             const ticket=++serial
             availability="Downloading history…"
-            root.request("/v2/projects/"+root.activeProject.id+"/timeline",{window:{}},function(data) {
+            const options={days:historyDays.value,maxBytes:historySize.value*1048576}
+            const previous=keepHistory.checked && root.read(key,null)
+            if (previous) options.start=previous.start
+            root.write("historyOptions",{days:historyDays.value,size:historySize.value,keep:keepHistory.checked})
+            root.request("/v2/projects/"+root.activeProject.id+"/timeline",{window:options},function(data) {
                 if (ticket!==serial || !root.activeProject || cacheKey()!==key) return
                 if (!data || data.project!==root.activeProject.id) {
                     availability="Download failed · existing cache unchanged"
@@ -528,7 +672,7 @@ Item {
             redraw()
         }
         function local() {
-            if (!root.activeProject || !root.credential) return
+            if (!root.activeProject || root.offlineMode==="locked") return
             serial++
             useLocal(root.read(cacheKey(),null))
         }
@@ -600,8 +744,15 @@ Item {
                 Button { text: "Close"; onClicked: historyPanel.close() }
             }
             Row {
-                Button { text: "Cache 30 days"; enabled: !!root.credential; onClicked: historyPanel.download() }
-                Button { text: "Cached"; enabled: !!root.credential; onClicked: historyPanel.local() }
+                Button { text: "Cache history"; enabled: !!root.credential; onClicked: historyPanel.download() }
+                Button { text: "Cached"; enabled: root.offlineMode!=="locked"; onClicked: historyPanel.local() }
+            }
+            CheckBox { id: keepHistory; text: "Keep downloaded history" }
+            Row {
+                Label { text: "Days" }
+                SpinBox { id: historyDays; from: 1; to: 36500; value: 30; editable: true; width: 124 }
+                Label { text: "MiB" }
+                SpinBox { id: historySize; from: 1; to: 16; value: 16; editable: true; width: 112 }
             }
             Label { text: historyPanel.availability; width: parent.width; wrapMode: Text.Wrap; visible: !!text }
             ListView {
@@ -789,6 +940,10 @@ Item {
         db = LocalStorage.openDatabaseSync("oneQGIS_demo","1.0","Revisions",1000000)
         db.transaction(tx => tx.executeSql("CREATE TABLE IF NOT EXISTS checkpoint (k TEXT PRIMARY KEY, data TEXT)"))
         db.transaction(tx => tx.executeSql("CREATE TABLE IF NOT EXISTS receipts (local_id TEXT PRIMARY KEY, ephemeral_id TEXT, rev INTEGER, held INTEGER)"))
+        const prefs=read("historyOptions",{days:30,size:16,keep:false})
+        historyDays.value=prefs.days
+        historySize.value=prefs.size
+        keepHistory.checked=prefs.keep
         cached = read("cached","")
         copies = read("copies",{})
         savedProjects = read("shared",{})

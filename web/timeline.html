@@ -89,6 +89,7 @@ async function request(body,action='timeline'){
   method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
   body:body?JSON.stringify(body):null});
  if(session!==epoch)throw Error('Project changed');
+ if(r.status===401||r.status===403){reset();projects=[];$('project').replaceChildren();throw Error('Access denied')}
  if(!r.ok)throw Error(r.status===409?'Changed or rejected. Review the latest conflict.':(await r.json()).error||'Access denied');
  return body?.download?r.blob():r.json();
 }
@@ -188,7 +189,32 @@ async function refresh(older=false){
 function connect(){
  const ws=socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/v2/events');
  ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify({token,project:pid}))};
- ws.onmessage=()=>{if(socket===ws&&!timer)timer=setTimeout(()=>{timer=null;refresh()},250)};
+ ws.onmessage=async e=>{
+  if(socket!==ws)return;
+  const hint=JSON.parse(e.data);
+  const protectedLayer=hint.type==='layer'&&projects.find(p=>p.id===pid)?.layers?.some(s=>s.id===hint.layer&&s.rls);
+  if(hint.type==='access'||hint.type==='projects'||hint.type==='ready'||protectedLayer&&!live){
+   // A snapshot in the past can become inaccessible while it is on screen.
+   const at=live?null:selected?.at;
+   clearTimeout(timer);timer=null;sequence++;epoch++;events=[];expanded={};clear();
+   $('events').replaceChildren();$('open').replaceChildren();
+   projects=[];$('project').replaceChildren();
+   const current=epoch;
+   try{
+    const updated=await request();
+    if(current!==epoch||socket!==ws)return;
+    projects=updated.projects;
+    for(const p of projects)$('project').add(new Option(p.name,p.id));
+    if(!projects.some(p=>p.id===pid)){reset();status('Access denied');return}
+    $('project').value=pid;
+    live=!at;
+    await refresh();
+    if(at&&current===epoch)await preview(at);
+   }catch(error){if(socket===ws)status(error.message)}
+   return;
+  }
+  if(!timer)timer=setTimeout(()=>{timer=null;refresh()},250);
+ };
  ws.onclose=e=>{
   if(socket!==ws)return;
   if(e.code===1008){reset();status('Access denied');return}

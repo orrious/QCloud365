@@ -48,7 +48,7 @@ td,th{padding:12px 5px;text-align:left;border-bottom:1px solid #edf1f3;overflow-
 <p id="deviceInfo">Each token grants access to this entire demo dataset for 30 days. Use one per person and device.</p>
 <div class="row"><h2>PostGIS layers</h2><button id="rescan">Scan approved schemas</button></div>
 <details id="restricted" hidden><summary id="restrictedTitle"></summary>
-<p>These layers use PostgreSQL row-level security. oneQGIS skips them during registration and sync.</p>
+<p>These layers use PostgreSQL row-level security. OpenID sessions use current PostgreSQL visibility. Demo credentials cannot access these layers.</p>
 <ul id="restrictedLayers"></ul></details>
 <div id="grantControls"><p>Choose additional layers for the new token. Each selection grants access to the entire layer.</p>
 <div id="layers"></div>
@@ -84,7 +84,7 @@ el('issue').onsubmit=e=>{
 el('hide').onclick=()=>{el('secret').value='';el('issued').hidden=true}
 function showLayers(items,restricted=[]){
  el('restricted').hidden=!restricted.length
- el('restrictedTitle').textContent='Row-level security · '+restricted.length+' excluded'
+ el('restrictedTitle').textContent='Row-level security · '+restricted.length+' detected'
  el('restrictedLayers').replaceChildren()
  for(const layer of restricted){
   const row=document.createElement('li')

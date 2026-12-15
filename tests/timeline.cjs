@@ -31,7 +31,7 @@ console.log('PASS: web script parse, day/hour/quarter grouping, UTC boundary, de
 // Exercise the real login handler with deterministic timers and no external traffic.
 async function testRenewal(){
  const elements={}, timers=new Map(), requests=[], sockets=[];
- let serial=0;
+ let serial=0,revoked=false;
  const document={getElementById(id){
   return elements[id]??={replaceChildren(){},add(option){this.value=option.value}}
  }};
@@ -48,7 +48,7 @@ async function testRenewal(){
    requests.push(path)
    let reply;
    if(path==='/auth/exchange')reply={token:'first',refresh:'a',refresh_in:7}
-   else if(path==='/v2/projects')reply={projects:[{name:'Map',id:'map'}]}
+   else if(path==='/v2/projects')reply={projects:revoked?[]:[{name:'Map',id:'map'}]}
    else if(path==='/auth/refresh'){
     if(JSON.parse(opts.body).refresh==='b')return {status:401,ok:false}
     assert.equal(JSON.parse(opts.body).refresh,'a')
@@ -73,6 +73,11 @@ async function testRenewal(){
  assert(sockets[0].closed)
  sockets[1].onopen()
  assert.deepEqual(sockets[1].message,{token:'second',project:'map'})
+ document.getElementById('details').textContent='Private feature'
+ revoked=true
+ await sockets[1].onmessage({data:'{"type":"access"}'})
+ assert.equal(elements.details.textContent,'')
+ assert.match(elements.state.textContent,/denied/)
  await fire(12000)
  assert(sockets[1].closed)
  assert.equal(timers.size,0)

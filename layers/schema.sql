@@ -3,6 +3,9 @@ CREATE TABLE IF NOT EXISTS oneqgis.layer (
     relation oid NOT NULL UNIQUE,
     definition jsonb NOT NULL
 );
+-- A write-only submission proof is bound to an author and layer. It grants
+-- neither read access nor permission to mutate a source table.
+ALTER TABLE oneqgis.layer ADD COLUMN IF NOT EXISTS review_secret uuid NOT NULL DEFAULT gen_random_uuid();
 CREATE TABLE IF NOT EXISTS oneqgis.layer_access (
     device bigint REFERENCES oneqgis.device ON DELETE CASCADE,
     layer uuid REFERENCES oneqgis.layer,
@@ -20,6 +23,8 @@ CREATE TABLE IF NOT EXISTS oneqgis.feature_history (
     ephemeral_id bigint UNIQUE NOT NULL DEFAULT nextval('oneqgis.change_number'),
     PRIMARY KEY(layer,uid,rev)
 );
+CREATE INDEX IF NOT EXISTS oneqgis_deleted_versions ON oneqgis.feature_history(layer,uid,rev)
+    WHERE operation='DELETE';
 CREATE TABLE IF NOT EXISTS oneqgis.feature_conflict (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     layer uuid REFERENCES oneqgis.layer,

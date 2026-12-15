@@ -46,6 +46,10 @@ def checkout(cache, spec, token, fetch):
                     (dest/member).write_bytes(package.read(member))
             if not folder.exists():
                 dest.rename(folder)
+            elif not (folder/name).exists():
+                for member in dest.iterdir():
+                    if not (folder/member.name).exists():
+                        member.rename(folder/member.name)
     return folder/name
 
 
@@ -245,6 +249,10 @@ def project_checkout(cache,meta,token,fetch):
                 (dest/'baseline.sha256').write_text(definition_hash(dest/name))
             if not folder.exists():
                 dest.rename(folder)
+            elif not (folder/name).exists():
+                for member in dest.iterdir():
+                    if not (folder/member.name).exists():
+                        member.rename(folder/member.name)
     return folder/name
 
 

@@ -1,14 +1,22 @@
 #include "app.hpp"
+#include "../visibility.hpp"
+#include "offline.hpp"
 namespace qc {
 namespace {
 // Page by seven active UTC dates. Summarize dense quarters without transferring
 // their feature IDs. The ordinary history cursor still keeps transactions intact.
-Json calendar(Transaction db, const Strings &topics, const string &before) {
+Json calendar(Transaction db, const Strings &topics, const string &before,const string &visibility) {
     auto result = db(R"(
         WITH visible AS NOT MATERIALIZED (
             SELECT stamp,kind,actor,topic,ref, (stamp AT TIME ZONE 'UTC')::date AS day
             FROM oneqgis.timeline JOIN oneqgis.boundary USING(xid)
             WHERE topic IN (SELECT jsonb_array_elements_text($1::jsonb))
+            AND (NOT ($4::jsonb ? topic) OR
+                (kind IN ('BASELINE','INSERT','UPDATE') AND ($4::jsonb->topic) ? ref
+                 AND NOT EXISTS (SELECT FROM oneqgis.feature_history gone
+                     JOIN oneqgis.boundary deleted ON deleted.xid=gone.transaction_id
+                     WHERE 'layer:'||gone.layer=topic AND gone.uid=ref AND gone.operation='DELETE'
+                     AND deleted.stamp>=boundary.stamp)))
             AND stamp<$2 AND stamp>=(SELECT min(stamp) FROM oneqgis.timeline
               JOIN oneqgis.boundary USING(xid) WHERE topic=$3 AND kind='project')
         ), days AS (
@@ -34,7 +42,7 @@ Json calendar(Transaction db, const Strings &topics, const string &before) {
         SELECT coalesce(json_agg(item ORDER BY stamp DESC),'[]'),
           CASE WHEN (SELECT count(*) FROM days)>7 THEN
             to_char((SELECT min(day) FROM page),'YYYY-MM-DD')||'T00:00:00Z' ELSE '' END
-        FROM items)", {Json(topics).dump(), before, topics.front()});
+        FROM items)", {Json(topics).dump(), before, topics.front(),visibility});
     return {{"events", Json::parse(result.at())}, {"before", result.at(0, 1)}};
 }
 Json reviews(Transaction db, const User &u, const Project &p, const string &only = "") {
@@ -49,6 +57,7 @@ Json reviews(Transaction db, const User &u, const Project &p, const string &only
         auto req = issue.at("request");
         issue.erase("request");
         if (req.contains("edit")) {
+            if (p.meta.contains("restricted")) continue;
             auto edit = req.at("edit");
             string mid = edit.at("layer"), key = edit.at("section");
             if (!p.meta.at("bases").contains(mid))
@@ -60,6 +69,9 @@ Json reviews(Transaction db, const User &u, const Project &p, const string &only
                           {"editable", u.editor()}});
         } else {
             auto spec = specs.at(str(req, "layer"));
+            if (req.value("offline",false) && !spec.value("editable",false)) continue;
+            // Never split an atomic proposal or disclose a hidden member to a reviewer.
+            if (spec.value("rls",false) && !canReview(db,spec,req.at("edits"))) continue;
             auto rows = Json::parse(feature_state(ptr, spec.dump(), req.at("edits").dump(), !only.empty()));
             Json version = Json::array();
             for (auto &row : rows)
@@ -135,13 +147,17 @@ void timeline(Transaction db, const User &u, const Route &route, const Json &bod
         db(R"(SELECT to_char(greatest(clock_timestamp(),max(stamp)) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US')||'+00:00' FROM oneqgis.boundary)")
             .at();
     db("SELECT pg_advisory_unlock_shared(365,7)");
+    if (oidcEnabled() && (body.contains("window") || body.value("download",false) || body.contains("entry")))
+        allowCopy(route.ref);
     if (body.contains("window")) {
         const auto &options = body.at("window");
         require(options.is_object() && body.size() == 1, "Invalid history window");
         auto end = options.contains("end") ? timestamp(db, str(options, "end")) : now;
+        auto days=options.value("days",30);
+        require(days>0 && days<=36500,"Invalid rolling period");
         auto start = options.contains("start") ? timestamp(db, str(options, "start")) :
-            timestamp(db, db(R"(SELECT to_char(($1::timestamptz AT TIME ZONE 'UTC') - interval '30 days',
-                              'YYYY-MM-DD"T"HH24:MI:SS.US')||'Z')", {end}).at());
+            timestamp(db, db(R"(SELECT to_char(($1::timestamptz AT TIME ZONE 'UTC') - make_interval(days=>$2::int),
+                              'YYYY-MM-DD"T"HH24:MI:SS.US')||'Z')", {end,to_string(days)}).at());
         require(start <= end && end <= now, "Invalid history range");
         reply.json(offlineWindow(db, u, p, options, start, end));
         return;
@@ -158,9 +174,13 @@ void timeline(Transaction db, const User &u, const Route &route, const Json &bod
         Strings topics = {p.topic, "review:" + route.ref};
         for (auto &s : p.meta.at("layers"))
             topics.push_back("layer:" + str(s, "id"));
+        Json visibility = Json::object();
+        for (auto &s : p.meta.at("layers"))
+            if (s.value("rls",false))
+                visibility["layer:"+str(s,"id")] = Json::parse(visibleKeys(db,s));
         auto before = body.contains("before") ? timestamp(db, str(body, "before")) : now;
         if (body.value("calendar", false)) {
-            auto page = calendar(db, topics, before);
+            auto page = calendar(db, topics, before,visibility.dump());
             page["now"] = now;
             page["actions"] = keys;
             page["conflicts"] = reviews(db, u, p);
@@ -169,7 +189,7 @@ void timeline(Transaction db, const User &u, const Route &route, const Json &bod
         }
         reply.json({{"now", now},
                     {"actions", keys},
-                    {"events", Json::parse(history(ptr, topics, before))},
+                    {"events", Json::parse(history(ptr, topics, before,visibility.dump()))},
                     {"conflicts", reviews(db, u, p)}});
         return;
     }
@@ -190,7 +210,7 @@ void timeline(Transaction db, const User &u, const Route &route, const Json &bod
         return;
     }
     for (auto &s : layers)
-        s["features"] = Json::parse(preview(ptr, s.at("id"), at));
+        s["features"] = Json::parse(preview(ptr, s, at));
     Json snapshot = {{"at", at}, {"layers", std::move(layers)}, {"xml", xml}};
     if (!body.contains("entry")) {
         reply.json(snapshot);

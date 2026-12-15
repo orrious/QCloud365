@@ -1,7 +1,8 @@
 """QGIS 3.40 Browser integration and synchronization for the demo working copy."""
 import io
 import uuid
-from . import registered
+from . import registered, cache as cache_rules
+import time
 from .design import Design
 import json
 from .outbox import Outbox
@@ -159,6 +160,11 @@ class OneQGIS:
         self.timeline = None
         self.cache = Path(QgsApplication.qgisSettingsDirPath()).resolve() / 'oneqgis-demo'
         self.provider = Browser(self.cache)
+        self.masked=False
+        self.access_busy=self.access_again=False
+        self.expiry_timer=QTimer()
+        self.expiry_timer.setSingleShot(True)
+        self.expiry_timer.timeout.connect(self.enforce_expiry)
         self.renewal = None
         self.renew_timer = QTimer()
         self.renew_timer.setSingleShot(True)
@@ -188,6 +194,159 @@ class OneQGIS:
         self.synced = False
         self.checking = False
         self.update = None
+
+    def offline_mode(self):
+        if not OIDC:
+            return 'edit'
+        try:
+            policy=json.loads(self.cache.with_suffix('.policy').read_text())
+            if cache_rules.protected(policy,self.design.meta['id'] if self.design else ''):
+                return 'locked'
+            return cache_rules.mode(policy)
+        except (OSError,ValueError,KeyError):
+            return 'locked'
+
+    def enforce_expiry(self):
+        if not OIDC or self.parent_sync:
+            return
+        policy=self.cache.with_suffix('.policy')
+        if policy.exists():
+            data=json.loads(policy.read_text())
+            delay=int((data['expires']+data['days']*86400-time.time())*1000)
+            if delay>=0:
+                self.expiry_timer.start(min(2000000000,delay+100))
+                return
+        mode=self.offline_mode()
+        for worker in self.sessions or [self]:
+            if worker.spec and worker.bound and mode!='edit':
+                worker.bound.setReadOnly(True)
+                if mode=='locked':
+                    worker.bound.setSubsetString('0=1')
+                    worker.masked=True
+        if mode!='edit':
+            if self.timeline:
+                self.timeline.clear()
+            self.report('Offline editing expired. Sign in to resume.')
+
+    def check_access(self):
+        if not OIDC or not self.provider.credential:
+            return
+        if self.parent_sync:
+            self.parent_sync.check_access()
+            return
+        if self.access_busy:
+            self.access_again=True
+            return
+        token=self.provider.credential
+        ids={}
+        for file in registered.registry(self.cache).glob('*/layer.json'):
+            ids[file.parent.name]=[]
+        for file in registered.projects(self.cache).glob('*/project.json'):
+            for spec in json.loads(file.read_text())['layers']:
+                ids[spec['id']]=[]
+        for worker in self.sessions or [self]:
+            if worker.spec and worker.bound:
+                ids[worker.spec['id']]=[]
+        body=json.dumps(dict(layers=ids)).encode()
+        req=QNetworkRequest(QUrl(URL+'/v2/access'))
+        req.setAttribute(QNetworkRequest.RedirectPolicyAttribute,QNetworkRequest.ManualRedirectPolicy)
+        req.setRawHeader(b'Content-Type',b'application/json')
+        req.setRawHeader(b'Authorization',('Bearer '+token).encode())
+        req.setTransferTimeout(8000)
+        self.access_busy=True
+        reply=QgsNetworkAccessManager.instance().post(req,body)
+
+        def done():
+            self.access_busy=False
+            reply.deleteLater()
+            if self.access_again:
+                self.access_again=False
+                QTimer.singleShot(0,self.check_access)
+            if token!=self.provider.credential or reply.error():
+                return
+            try:
+                data=json.loads(bytes(reply.readAll()))
+                if data['actor']!=self.cache.with_suffix('.owner').read_text():
+                    return
+                policy={k:data[k] for k in ('days','requireLogin','encrypted')}
+                policy['expires']=self.provider.expires
+                file=self.cache.with_suffix('.policy')
+                previous=json.loads(file.read_text()) if file.exists() else {}
+                policy['scopes']={k:s['scope'] for k,s in data['layers'].items() if s.get('rls')}
+                if previous.get('scopes',{})!=policy['scopes']:
+                    cache_rules.forget_history(self.cache)
+                    if self.timeline: self.timeline.clear()
+                file.write_text(json.dumps(policy))
+                self.reconcile(data['layers'],policy)
+                self.enforce_expiry()
+                cache_rules.submit(self.cache,token,fetch)
+            except Exception as exc:
+                self.report('Offline access check: '+str(exc))
+        reply.finished.connect(done)
+
+    def reconcile(self, access, policy):
+        project=QgsProject.instance()
+        removed={lid for lid,v in access.items() if v['state']=='revoked'}
+        if removed:
+            cache_rules.forget_history(self.cache)
+            if self.timeline:
+                self.timeline.clear()
+        for worker in list(self.sessions) or [self]:
+            if not worker.spec or not worker.bound:
+                continue
+            lid=worker.spec['id']
+            current=access.get(lid)
+            if not current:
+                continue
+            if lid in removed:
+                worker.changed()
+                cache_rules.isolate(self.cache,worker.outbox,worker.spec)
+                worker.generation+=1
+                layer=worker.bound
+                worker.disconnect()
+                if worker in self.sessions:
+                    self.sessions.remove(worker)
+                project.removeMapLayer(layer.id())
+                project.removeMapLayer(worker.spec.get('journalId','oneqgis_events'))
+                project.layerTreeRoot().addGroup('🔒 Authorization Required')
+                self.report('🔒 Authorization Required')
+            elif current['state']=='available':
+                if worker.masked:
+                    worker.bound.setSubsetString('')
+                    worker.masked=False
+                    worker.observe()
+                worker.bound.setReadOnly(not current['editable'] or self.offline_mode()!='edit')
+                if not current['editable'] and worker.spec.get('reviewProof'):
+                    cache_rules.isolate(self.cache,worker.outbox,worker.spec)
+                worker.tick()
+        for file in list(registered.registry(self.cache).glob('*/layer.json'))+list(registered.projects(self.cache).glob('*/project.json')):
+            root=file.parent
+            if root.is_symlink() or file.is_symlink():
+                continue
+            meta=json.loads(file.read_text())
+            multi=file.name=='project.json'
+            stale=False
+            for spec in (meta['layers'] if multi else [meta]):
+                lid=str(uuid.UUID(spec['id']))
+                if lid not in removed:
+                    continue
+                store=root/lid if multi else root
+                if store.is_symlink():
+                    continue
+                if (store/'sync.sqlite').exists():
+                    cache_rules.isolate(self.cache,Outbox(store,{}),spec)
+                    cache_rules.erase_db(store/'sync.sqlite')
+                cache_rules.erase_db(root/(lid+'.gpkg' if multi else 'features.gpkg'))
+                stale=True
+            if stale:
+                # Do not reopen stale XML with protected source names.
+                name='QP-'+registered.revision(meta)+'.qgs' if multi else registered.project_name(meta)
+                for suffix in ('','~'):
+                    (root/(name+suffix)).unlink(missing_ok=True)
+                file.unlink(missing_ok=True)
+                if multi and self.design and self.design.path.parent==root:
+                    self.design=None
+                    self.design_timer.stop()
 
     def sign_in(self):
         if OIDC:
@@ -220,11 +379,14 @@ class OneQGIS:
             for child in self.sessions:
                 child.synced = False
             self.provider.credential = value.strip()
+            self.check_access()
             self.subscribe()
             self.report('Refresh oneQGIS in Browser')
 
     def schedule_renewal(self, session):
         self.renew_timer.stop()
+        if session:
+            self.provider.expires=cache_rules.deadline(session)
         self.renewal = session.get('refresh')
         if self.renewal:
             self.renew_timer.start(session['refresh_in'] * 1000)
@@ -253,6 +415,7 @@ class OneQGIS:
                     raise ValueError()
                 self.schedule_renewal(session)
                 self.provider.credential = session['token']
+                self.check_access()
                 self.subscribe()
             except (ValueError, KeyError):
                 self.schedule_renewal({})
@@ -361,6 +524,7 @@ class OneQGIS:
         self.attach()
 
     def unload(self):
+        self.expiry_timer.stop()
         self.schedule_renewal({})
         self.provider.credential = None
         if self.iface:
@@ -445,6 +609,9 @@ class OneQGIS:
                 return
             self.stream = None
             if ws.closeCode()==1008:
+                if OIDC:
+                    self.check_access()
+                    return
                 self.provider.credential = None
                 self.report('Access denied. Sign in again.')
             elif self.provider.credential:
@@ -461,6 +628,8 @@ class OneQGIS:
         if self.timeline:
             self.timeline.refresh()
         kind = event['type']
+        if kind in ('ready','access'):
+            self.check_access()
         if kind in ('ready','settings'):
             self.check_version()
             self.tick()
@@ -595,6 +764,9 @@ class OneQGIS:
             self.bound = None
 
     def attach(self, *_):
+        if OIDC:
+            QTimer.singleShot(0,self.enforce_expiry)
+            QTimer.singleShot(0,self.check_access)
         self.generation += 1
         self.disconnect()
         project = QgsProject.instance()
@@ -677,7 +849,7 @@ class OneQGIS:
             for child in self.sessions:
                 child.tick()
             return
-        if not self.provider.credential:
+        if not self.provider.credential or self.masked:
             return
         layer = self.layer()
         if self.reply is not None:
@@ -716,6 +888,11 @@ class OneQGIS:
                 if active_token != self.provider.credential:
                     self.timer.start(100)
                     return
+                if OIDC and reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)==403:
+                    if 'edits' in sent and self.spec and self.spec.get('reviewProof'):
+                        cache_rules.isolate(self.cache,self.outbox,self.spec)
+                    self.check_access()
+                    return
                 self.provider.credential = None
                 self.report('Access denied. Check device permissions and sign in again.')
                 return
@@ -750,12 +927,23 @@ class OneQGIS:
                     self.applying = True
                     try:
                         if self.spec:
-                            registered.apply(layer,self.spec,changes)
+                            readonly=layer.readOnly()
+                            try:
+                                if readonly: layer.setReadOnly(False)
+                                registered.apply(layer,self.spec,changes)
+                            finally:
+                                if readonly: layer.setReadOnly(True)
                         else:
                             apply_updates(layer,changes)
                         self.observe()
                     finally:
                         self.applying = False
+                evicted=[k for k,r in rows.items() if r.get('evict')]
+                if evicted:
+                    cache_rules.scrub(Path(layer.source().split('|')[0]),evicted)
+                    cache_rules.forget_history(self.cache)
+                    if self.parent_sync and self.parent_sync.timeline:
+                        self.parent_sync.timeline.clear()
                 conflicts = self.outbox.checkpoint(response)
                 self.synced = not conflicts
                 if self.parent_sync:

@@ -97,6 +97,10 @@ class Outbox:
     def checkpoint(self, reply):
         with self.transaction() as db:
             for uid, row in reply['points'].items():
+                if row.get('evict'):
+                    db.execute('DELETE FROM state WHERE uid=?',(uid,))
+                    db.execute('DELETE FROM aliases WHERE permanent=?',(uid,))
+                    continue
                 db.execute('INSERT OR REPLACE INTO state VALUES(?,?,0)',(uid,row['rev']))
             if reply.get('replaceConflicts'):
                 db.execute('DELETE FROM issues')

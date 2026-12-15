@@ -15,7 +15,28 @@ Item {
     function write(key, value) { host.write(key, value) }
     function report(message) { host.report(message) }
     function request(route, data, done) { return host.request(route, data, done) }
+    property bool reviewOnly: false
+    property bool revoked: false
+    function isolate() {
+        const s=state()
+        const queue=read("review",[])
+        for (;;) {
+            const cmd=prepare(s).body
+            if (!cmd.edits) break
+            if (!layerSpec.reviewProof) throw Error("Review proof unavailable · preserve local edits")
+            for (const edit of cmd.edits) s.refresh[edit.uid]=true
+            cmd.proof=layerSpec.reviewProof
+            queue.push({layer:layerSpec.id,body:cmd})
+            db.transaction(function(tx) {
+                tx.executeSql("INSERT OR REPLACE INTO checkpoint VALUES('review',?)",[JSON.stringify(queue)])
+                tx.executeSql("INSERT OR REPLACE INTO checkpoint VALUES(?,?)",["sync2:"+path,JSON.stringify(s)])
+            })
+        }
+        host.sendReviews()
+    }
     function reset() {
+        reviewOnly=false
+        revoked=false
         synced = false
         generation++
         pending = false
@@ -296,6 +317,23 @@ Item {
         for (const k in s.refresh) known[k] = 0
         return {body:{client:"QField",known:known,conflict:s.conflict}}
     }
+    function scrubJournal(key) {
+        const journal=qgisProject.mapLayer(journalId)
+        const remove=[]
+        const it=QfLayerUtils.createFeatureIterator(journal)
+        try {
+            while (it.hasNext()) {
+                const f=it.next()
+                if (String(f.attribute("qc_key"))===key) remove.push(f.id)
+            }
+        } finally { it.close() }
+        const ro=journal.readOnly
+        try {
+            journal.readOnly=false
+            for (const fid of remove)
+                if (!QfLayerUtils.deleteFeature(qgisProject,journal,fid,true)) throw Error("Cannot clear local journal")
+        } finally { journal.readOnly=ro }
+    }
     function receive(s, sent, reply) {
         if (sent.body.edits) {
             const receipts = []
@@ -325,12 +363,27 @@ Item {
                 for (const local in s.aliases) if (s.aliases[local]===remoteKey) k = local
             }
             const row = incoming[remoteKey]
+            if (row.evict) {
+                host.forgetHistory()
+                if (!rows[k]) {
+                    scrubJournal(k)
+                    delete s.rev[remoteKey]
+                    delete s.seen[k]
+                    delete s.refresh[remoteKey]
+                    delete s.aliases[k]
+                    continue
+                }
+            }
             const current = rows[k] ? rows[k].v : null
             if (!equalRows(current,row.v)) {
                 if (blocked()) { report("Return to browse mode to receive changes"); return }
                 s.applying = {uid:k,v:row.v,rev:row.rev}
                 checkpoint(s,[])
-                apply(k,rows[k],row.v)
+                const readOnly=pointsLayer.readOnly
+                try {
+                    if (readOnly) pointsLayer.readOnly=false
+                    apply(k,rows[k],row.v)
+                } finally { if (readOnly) pointsLayer.readOnly=true }
                 // Wait for the journal before advancing the revision.
                 soon.restart()
                 return
@@ -352,20 +405,26 @@ Item {
     }
     function tick() {
         if (!credential || !pointsLayer) return
+        if (revoked) { host.checkAccess(); return }
         if (busy || editing || host.upgrading) { pending = true; return }
         pending = false
         retry.stop()
         synced = false
         try {
+            if (reviewOnly && layerSpec.reviewProof) isolate()
             const s = state()
             const sent = prepare(s)
             const session = generation
             busy = true
             const route = layerSpec ? "/v2/layers/"+layerSpec.id+"/sync" : "/v2/sync"
-            activeRequest = request(route, sent.body, function(reply) {
+            activeRequest = request(route, sent.body, function(reply,code) {
                 busy = false
                 timeout.stop()
                 if (!pointsLayer || generation !== session || editing) return
+                if (code===403 && layerSpec) {
+                    if (sent.body.edits && layerSpec.reviewProof) isolate()
+                    return
+                }
                 if (!reply) { retry.restart(); report("Offline or rejected · retrying"); return }
                 if (pending) soon.restart()
                 try { receive(s,sent,reply) } catch(e) { report(String(e)) }

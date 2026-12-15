@@ -1,6 +1,50 @@
 #include "app.hpp"
+#include "../visibility.hpp"
 
 namespace qc {
+namespace {
+// Move the left edge only at committed timestamps. Keep the last state at
+// that boundary for every feature and the last applicable project design.
+Json trimWindow(const Json &input,size_t limit) {
+    if (input.dump().size()<=limit) return input;
+    const string start=input.at("start");
+    Set boundaries;
+    for (auto &d:input.at("designs"))
+        if (d.at("at")>start) boundaries.insert(d.at("at"));
+    for (auto &s:input.at("layers"))
+        for (auto &e:s.at("events"))
+            if (e.at("at")>start) boundaries.insert(e.at("at"));
+    Strings times(boundaries.begin(),boundaries.end());
+    Json best;
+    size_t lo=0,hi=times.size();
+    while (lo<hi) {
+        auto mid=(lo+hi)/2;
+        auto &stamp=times[mid];
+        Json candidate=input;
+        candidate["start"]=stamp;
+        auto &designs=candidate["designs"];
+        while (designs.size()>1 && designs[1].at("at")<=stamp) designs.erase(designs.begin());
+        for (auto &s:candidate["layers"]) {
+            auto &rows=s["events"];
+            std::map<string,size_t> last;
+            for (size_t i=0;i<rows.size();++i)
+                if (rows[i].at("at")<=stamp) last[rows[i].at("uid")]=i;
+            Json kept=Json::array();
+            for (size_t i=0;i<rows.size();++i)
+                if (rows[i].at("at")>stamp || last.at(rows[i].at("uid"))==i)
+                    kept.push_back(std::move(rows[i]));
+            rows=std::move(kept);
+        }
+        if (candidate.dump().size()<=limit) {
+            best=std::move(candidate);
+            hi=mid;
+        } else lo=mid+1;
+    }
+    require(!best.is_null(),"Cache budget cannot fit the current baseline");
+    return best;
+}
+}
+
 // Only the final state of a transaction is visible. A tile exit is a membership
 // change. Never expose the geometry outside the tile or call it a deletion.
 Json offlineWindow(Transaction db, const User &user, const Project &p, const Json &options,
@@ -48,7 +92,11 @@ Json offlineWindow(Transaction db, const User &user, const Project &p, const Jso
           WITH states AS (
             SELECT DISTINCT ON (uid,stamp) uid,stamp,rev,operation,actor,value
             FROM oneqgis.feature_history h JOIN oneqgis.boundary b ON h.transaction_id=b.xid
-            WHERE layer=$1 AND stamp<=$3 ORDER BY uid,stamp,rev DESC
+            WHERE layer=$1 AND ($8='' OR (
+              uid IN (SELECT jsonb_object_keys(nullif($8,'')::jsonb))
+              AND NOT EXISTS (SELECT FROM oneqgis.feature_history gone
+                  WHERE gone.layer=h.layer AND gone.uid=h.uid AND gone.operation='DELETE' AND gone.rev>=h.rev)))
+              AND stamp<=$3 ORDER BY uid,stamp,rev DESC
           ), needed AS (
             (SELECT DISTINCT ON (uid) * FROM states WHERE stamp<=$2 ORDER BY uid,stamp DESC)
             UNION ALL SELECT * FROM states WHERE stamp>$2
@@ -66,7 +114,7 @@ Json offlineWindow(Transaction db, const User &user, const Project &p, const Jso
             CASE WHEN inside THEN value::text END
           FROM transitions WHERE inside OR was_inside ORDER BY stamp,uid LIMIT $7)",
             {s.at("id"), since, end, s.at("geometry"), bounds.dump(), s.at("srid").dump(),
-             to_string(left + 1)});
+             to_string(left + 1), visibleKeys(db,s)});
         left -= rows.size();
         require(left >= 0, "Select a smaller area or time range");
         Json events = Json::array();
@@ -79,7 +127,9 @@ Json offlineWindow(Transaction db, const User &user, const Project &p, const Jso
         }
         s["events"] = std::move(events);
     }
-    return {{"project", p.meta.at("id")}, {"start", since}, {"end", end}, {"bbox", bounds},
-            {"designs", std::move(designs)}, {"layers", std::move(layers)}};
+    auto limit=options.value("maxBytes",int(maxBytes));
+    require(limit>=512 && limit<=int(maxBytes),"Invalid history cache budget");
+    return trimWindow({{"project", p.meta.at("id")}, {"start", since}, {"end", end}, {"bbox", bounds},
+            {"designs", std::move(designs)}, {"layers", std::move(layers)}},limit);
 }
 } // namespace qc

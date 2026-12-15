@@ -1,5 +1,5 @@
 #include "receipt.hpp"
-#include "role.hpp"
+#include "visibility.hpp"
 #include "db.hpp"
 #include <algorithm>
 #include <map>
@@ -52,10 +52,12 @@ struct Layer {
         require(known.is_object(), "Invalid revision map");
         for (const auto& value : known) revision(value);
         revision(body.at("conflict"));
+        auto keys = visibleKeys(db,spec);
         auto rows = db(R"(SELECT DISTINCT ON (uid) uid,rev,value,ephemeral_id
             FROM oneqgis.feature_history
-            WHERE layer=$1 AND rev>coalesce(($2::jsonb->>uid)::integer,0)
-            ORDER BY uid,rev DESC)", {id,known.dump()});
+            WHERE layer=$1 AND ($3='' OR uid IN (SELECT jsonb_object_keys(nullif($3,'')::jsonb)))
+              AND rev>coalesce(($2::jsonb->>uid)::integer,0)
+            ORDER BY uid,rev DESC)", {id,known.dump(),keys});
         // Only typed integer and JSONB columns are emitted verbatim.
         string output = R"({"features":{)";
         for (int i=0; i<rows.size(); ++i) {
@@ -63,9 +65,20 @@ struct Layer {
             output += Json(rows.at(i)).dump() + R"(:{"rev":)" + rows.at(i,1)
                 + R"(,"v":)" + rows.at(i,2) + R"(,"ephemeral_id":)" + Json(rows.at(i,3)).dump() + "}";
         }
+        // Only return cache removals for keys supplied by this client. No hidden
+        // revision, actor, geometry or indication of deletion vs policy change.
+        if (!keys.empty()) {
+            auto visible=Json::parse(keys);
+            for (auto& [key,rev] : known.items()) {
+                if (visible.contains(key)) continue;
+                if (output.back()!='{') output+=',';
+                output+=Json(key).dump()+R"(:{"rev":0,"v":null,"evict":true})";
+            }
+        }
         auto conflicts = db(R"(SELECT id,uid,to_json(fields),ephemeral_id FROM oneqgis.feature_conflict
-            WHERE layer=$1 AND NOT EXISTS (SELECT FROM oneqgis.decision d
-            WHERE d.proposal=(feature_conflict.proposal->>'id')::uuid) ORDER BY id)", {id});
+            WHERE layer=$1 AND NOT ('offline'=ANY(fields)) AND ($2='' OR uid IN (SELECT jsonb_object_keys(nullif($2,'')::jsonb)))
+            AND NOT EXISTS (SELECT FROM oneqgis.decision d
+            WHERE d.proposal=(feature_conflict.proposal->>'id')::uuid) ORDER BY id)", {id,keys});
         Json list = Json::array();
         for (int i=0; i<conflicts.size(); ++i)
             list.push_back({{"id",parse(conflicts.at(i))},{"uid",conflicts.at(i,1)},
@@ -73,7 +86,7 @@ struct Layer {
         return output + R"(},"replaceConflicts":true,"conflicts":)" + list.dump() + "}";
     }
 
-    void validate(const Json& edit) const {
+    void validate(const Json& edit, bool review=false) const {
         require(edit.is_object() && edit.size()==5u+edit.contains("expected"), "Invalid edit");
         const string uid = edit.at("uid"), kind = edit.at("kind"), uuid = edit.at("id");
         static const std::regex canonical("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}");
@@ -81,7 +94,7 @@ struct Layer {
         revision(edit.at("rev"));
         require((kind=="insert" || kind=="update" || kind=="delete") &&
                 (kind=="insert")== (edit.at("rev")==0), "Invalid operation or revision");
-        if (oidcEnabled()) {
+        if (oidcEnabled() && !review) {
             auto privilege = kind=="insert" ? "INSERT" : kind=="delete" ? "DELETE" : "UPDATE";
             if (db("SELECT has_table_privilege(current_setting('oneqgis.mapped_role')::name,"
                    "$1::regclass,$2)", {table,privilege}).at() != "t")
@@ -107,6 +120,9 @@ struct Layer {
         auto latest = db(R"(SELECT rev,value FROM oneqgis.feature_history
             WHERE layer=$1 AND uid=$2 ORDER BY rev DESC LIMIT 1)", {id,uid});
         if (latest.size()) result.rev = std::stoi(latest.at());
+        if (spec.value("rls",false) && (kind!="insert" || result.rev) &&
+            (!visibleKey(db,spec,uid) || !currentLifetime(db,spec,edit)))
+            throw Forbidden("Feature unavailable");
         if (kind=="insert") {
             if (result.rev) result.reasons.push_back("duplicate");
             return result;
@@ -175,7 +191,7 @@ struct Layer {
                 sql = "UPDATE "+table+" SET "+join(clauses)+" WHERE "+pk+"="+bind(uid);
             }
         }
-        auto changed = sourceWrite(db,sql+" RETURNING "+pk+"::text",args);
+        auto changed = asUser(db,sql+" RETURNING "+pk+"::text",args);
         require(changed.size()==1, "Feature unavailable");
         auto row = db(R"(SELECT rev,ephemeral_id FROM oneqgis.feature_history
             WHERE layer=$1 AND uid=$2 AND transaction_id=pg_current_xact_id()
@@ -205,7 +221,7 @@ struct Layer {
         for (auto& edit : edits) stages.push_back(stage(edit));
 
         auto open = db(R"(SELECT f.uid,f.proposal FROM oneqgis.feature_conflict f
-            WHERE f.layer=$1 AND f.uid IN (SELECT e->>'uid' FROM jsonb_array_elements($2::jsonb) e)
+            WHERE f.layer=$1 AND NOT ('offline'=ANY(f.fields)) AND f.uid IN (SELECT e->>'uid' FROM jsonb_array_elements($2::jsonb) e)
             AND NOT EXISTS (SELECT FROM oneqgis.decision d WHERE d.proposal=(f.proposal->>'id')::uuid))",
             {id,edits.dump()});
         for (int i=0; i<open.size(); ++i) {
@@ -307,5 +323,40 @@ void resolve_group(uintptr_t conn,const string& metadata,const string& payload,c
         }
         layer.mutate(edit,staged);
     }
+}
+}
+
+namespace qc {
+// Write-only intake. Do not look up source values or leak current revisions.
+// Existing conflict review re-authorizes the reviewer and performs all source
+// writes as that reviewer. The original author's UUIDs remain idempotent.
+string holdOffline(uintptr_t conn,const string &metadata,const string &payload,const string &actor) {
+    Layer layer(conn,metadata);
+    auto db=layer.db;
+    auto request=parse(payload);
+    auto &edits=request.at("edits");
+    require(request.size()==2 && request.at("client").is_string() && edits.is_array() &&
+            !edits.empty() && edits.size()<=64,"Invalid offline command");
+    request["layer"]=layer.id;
+    std::set<string> ids,uids;
+    for (auto &edit : edits) {
+        layer.validate(edit,true);
+        require(ids.insert(edit.at("id")).second && uids.insert(edit.at("uid")).second,"Duplicate edit");
+    }
+    // A lost acknowledgment can precede revocation. Return that same receipt.
+    if (auto prior=replay(db,ids,actor,request.dump())) return *prior;
+    Json reply={{"ack",Json::object()},{"held",true},{"keys",Json::object()},{"revisions",Json::object()}};
+    for (auto &edit : edits) {
+        auto row=db(R"(INSERT INTO oneqgis.feature_conflict
+            (layer,uid,base_rev,server_rev,proposal,fields,actor)
+            VALUES ($1,$2,$3,0,$4,ARRAY['offline'],$5) RETURNING ephemeral_id)",
+            {layer.id,edit.at("uid"),edit.at("rev").dump(),edit.dump(),actor});
+        reply["ack"][edit.at("id").get<string>()]=row.at();
+        reply["revisions"][edit.at("uid").get<string>()]=edit.at("rev");
+    }
+    auto result=reply.dump();
+    for (auto &id:ids)
+        record(db,id,reply.at("ack").at(id),actor,request.dump(),result);
+    return result;
 }
 }

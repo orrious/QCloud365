@@ -30,7 +30,7 @@ The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The configur
 
 ## Registered PostGIS layers
 
-[Configure automatic discovery and synchronize additional layers](layers/README.md). The administrator’s schema scan lists layers excluded by PostgreSQL row-level security. In **Device access**, select the registered layers to grant when issuing a token. Each layer opens as its own local project. The original two-point demo remains available separately.
+[Configure automatic discovery and synchronize additional layers](layers/README.md). The administrator’s schema scan identifies layers with row-level security. [OpenID mode](deploy/OPENID.md) evaluates current PostgreSQL permissions and policies for each user. In **Device access**, select the registered layers to grant when issuing a token. Each layer opens as its own local project. The original two-point demo remains available separately.
 
 - **QGIS** — Sign in, refresh **oneQGIS** in Browser and expand a registered layer to download it. Open the project underneath it. You can also choose **Plugins → oneQGIS → Open registered layer…**. After refresh, cached projects open directly.
 - **QField** — Open **oneQGIS projects**, sign in and choose a layer. A cached entry can reopen offline. Use **oneQGIS** to sign in again after restarting.

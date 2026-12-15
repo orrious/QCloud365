@@ -38,6 +38,7 @@ Route route(const string& method, const string& path, const Strings& plugins) {
     if (target=="/admin/events") return match(get,"/admin/events","dashboard_events");
     if (target=="/v2/events") return match(get,"/v2/events","client_events");
     if (target=="/v2/projects") return match(get,"/v2/projects","projects");
+    if (target=="/v2/access") return match(post,target,"access","",Body::project);
     if (target=="/v2/layers") return match(get,"/v2/layers","layers");
     if (target=="/projects") return match(get,"/projects","demo_projects");
     if (target=="/tickets") return match(post,"/tickets","demo_ticket");
@@ -67,7 +68,7 @@ Route route(const string& method, const string& path, const Strings& plugins) {
     string endpoint = (project ? "project_" : "layer_")+action;
     if (action=="copy" || action=="tickets")
         return match(action=="copy" ? get : post,label,endpoint,ref);
-    if (action=="sync" || (project && (action=="publish" || action=="resolve" || action=="timeline")))
+    if (action=="sync" || (!project && action=="review") || (project && (action=="publish" || action=="resolve" || action=="timeline")))
         return match(post,label,endpoint,ref,project ? Body::project : Body::layer);
     return result;
 }

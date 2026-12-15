@@ -80,6 +80,7 @@ Json rewrite(Node root, const Sources &sources, const string &database) {
     root.child("properties").child("Paths").child("Absolute").text().set("false");
     Set used, ids;
     Json specs = Json::array();
+    int restricted=0;
     for (auto layer : tree.children("maplayer")) {
         string mid = layer.child_value("id"), uri = layer.child_value("datasource");
         require(!mid.empty() && ids.insert(mid).second && string(layer.child_value("provider")) == "postgres",
@@ -93,7 +94,11 @@ Json rewrite(Node root, const Sources &sources, const string &database) {
                     (params["host"].empty() || includes(hosts, params["host"])),
                 "Unsupported database");
         Strings key = {match[1], match[2], match[3]};
-        permit(sources.contains(key));
+        if (!sources.contains(key)) {
+            permit(oidcEnabled());
+            ++restricted;
+            continue;
+        }
         auto spec = sources.at(key);
         string id = spec.at("id"), journal = "qc_events_" + replace(id, "-", "");
         require(used.insert(id).second && ids.insert(journal).second, "Repeated source");
@@ -140,7 +145,35 @@ Json rewrite(Node root, const Sources &sources, const string &database) {
             set(f.append_child("editWidget"), "type", "Hidden");
         }
     }
-    require(!specs.empty(), "No layers");
+    require(!specs.empty() || restricted, "No layers");
+    if (restricted) {
+        // Arbitrary XML (joins, relations, expressions, layout metadata) may
+        // repeat a protected source. Build an allowlisted local document.
+        root.remove_children();
+        root.remove_attributes();
+        set(root,"version","3.40.0");
+        set(root,"oneqgisRestricted",std::to_string(restricted));
+        auto group=root.append_child("layer-tree-group");
+        tree=root.append_child("projectlayers");
+        for (auto &s : specs) {
+            string id=s.at("id"),mid="oq_"+replace(id,"-","");
+            s["mapId"]=mid;
+            auto n=tree.append_child("maplayer");
+            set(n,"type","vector");
+            set(n,"geometry",replace(replace(str(s,"shape"),"Multi",""),"LineString","Line"));
+            if (!s.value("editable",false)) set(n,"readOnly","1");
+            n.append_child("id").text().set(mid.c_str());
+            n.append_child("datasource").text().set(("./"+id+".gpkg|layername=features").c_str());
+            n.append_child("provider").text().set("ogr");
+            n.append_child("layername").text().set(str(s,"table").c_str());
+            auto item=group.append_child("layer-tree-layer");
+            set(item,"id",mid);
+            set(item,"name",str(s,"table"));
+            set(item,"checked","Qt::Checked");
+        }
+        for (int i=0;i<restricted;i++)
+            set(group.append_child("layer-tree-group"),"name","🔒 Authorization Required");
+    }
     for (auto &spec : specs) {
         auto e = tree.append_child("maplayer");
         set(e, "type", "vector");
@@ -201,20 +234,21 @@ std::vector<Project> projects(Transaction db, const User &user, const string &wa
     for (auto &schema : projectSchemas) {
         string table = db.quote(schema) + ".qgis_projects";
         if (db(R"(SELECT NOT EXISTS (SELECT FROM pg_class c WHERE c.oid=to_regclass($1)
-            AND (nullif(current_setting('oneqgis.mapped_role',true),'') IS NULL OR
-                (NOT c.relrowsecurity AND has_schema_privilege(nullif(current_setting('oneqgis.mapped_role',true),'')::name,c.relnamespace,'USAGE')
+            AND ((nullif(current_setting('oneqgis.mapped_role',true),'') IS NULL AND NOT c.relrowsecurity) OR
+                (has_schema_privilege(nullif(current_setting('oneqgis.mapped_role',true),'')::name,c.relnamespace,'USAGE')
                 AND has_table_privilege(nullif(current_setting('oneqgis.mapped_role',true),'')::name,c.oid,'SELECT')
                 AND NOT pg_has_role(nullif(current_setting('oneqgis.mapped_role',true),'')::name,c.relowner,'USAGE')))))",
             {table}).at() == "t")
             continue;
-        auto rows = db("SELECT name FROM " + table + " WHERE octet_length(content)<=33554432 ORDER BY name");
+        auto rows = asUser(db,"SELECT name FROM " + table + " WHERE octet_length(content)<=33554432 ORDER BY name",{});
         for (int i = 0; i < rows.size(); i++) {
             auto name = rows.at(i), id = pid(database, schema, name);
             if (!wanted.empty() && id != wanted)
                 continue;
+            if (lock) db("SELECT 1 FROM "+table+" WHERE name=$1 FOR UPDATE",{name});
             auto content =
-                db("SELECT encode(content,'hex') FROM " + table +
-                       " WHERE name=$1 AND octet_length(content)<=33554432" + (lock ? " FOR UPDATE" : ""),
+                asUser(db,"SELECT encode(content,'hex') FROM " + table +
+                       " WHERE name=$1 AND octet_length(content)<=33554432",
                    {name});
             if (!content.size())
                 continue;
@@ -227,6 +261,10 @@ std::vector<Project> projects(Transaction db, const User &user, const string &wa
                 string version = hash(blob + specs.dump()).substr(0, 24);
                 Json meta = {
                     {"name", name}, {"id", id}, {"version", version}, {"layers", specs}, {"bases", base}};
+                if (auto restricted=root.attribute("oneqgisRestricted")) {
+                    meta["restricted"]=restricted.as_int();
+                    meta["bases"]=Json::object();
+                }
                 out.push_back({meta, print(root),
                                "project:" + hash(schema, EVP_md5()) + hash(name, EVP_md5()), table,
                                lock ? blob : ""});
@@ -401,7 +439,7 @@ Node parseSection(Doc &doc, const string &xml, const string &key, Node current, 
 }
 } // namespace
 Json publish(Transaction db, const User &user, const Project &p, const Json &body, bool prefer) {
-    permit(user.editor());
+    permit(user.editor() && !p.meta.contains("restricted"));
     string mid = str(body, "layer"), key = str(body, "section"), base = str(body, "base");
     require(includes(mid.empty() ? projectKeys : layerKeys, key), "Unsupported section");
     auto entries = unzip(p.blob);
@@ -430,11 +468,12 @@ Json publish(Transaction db, const User &user, const Project &p, const Json &bod
     auto output = zip(entries);
     require(output.size() <= 33554432 && entries[path].size() <= 33554432, "Project too large");
     db("SELECT set_config('oneqgis.client',$1,true)", {user.actor});
-    sourceWrite(db, "UPDATE " + p.table +
+    auto updated=asUser(db, "UPDATE " + p.table +
            " SET "
            "content=decode($1,'hex'),metadata=metadata||jsonb_build_object('last_modified_time',now(),'last_"
-           "modified_user',$2::text) WHERE name=$3",
+           "modified_user',$2::text) WHERE name=$3 RETURNING name",
        {hex(output), user.actor, p.meta.at("name")});
+    permit(updated.size()==1);
     db("SELECT pg_notify('oneqgis',$1)", {p.topic});
     return {{"base", hash(print(replacement))}};
 }
@@ -463,7 +502,7 @@ Json design(Transaction db, const User &user, const Project &p, const Json &body
         }
         return {{"changes", changes}, {"removed", removed}, {"version", p.meta.at("version")}};
     }
-    permit(user.editor());
+    permit(user.editor() && !p.meta.contains("restricted"));
     require(body.size() == 6 && uuid(str(body, "id")) && body.at("before").is_string(), "Invalid edit");
     string id = p.meta.at("id"), mid = str(body, "layer"), key = str(body, "section");
     require(includes(mid.empty() ? projectKeys : layerKeys, key), "Unsupported section");
