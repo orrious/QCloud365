@@ -10,3 +10,6 @@ __pycache__/
 *.pfx
 .env.*
 /_oneqgis.so
+
+/.build/
+/oneqgis-server

@@ -14,7 +14,7 @@ Sign in as **admin**, open **Service plugins**, enable **geojson/export** and se
 
 ## Add an integration
 
-1. Build a trusted worker image in any language. Use the [example worker](geojson/worker.py) as a reference. Use a dedicated private network shared with the app and give the worker only the mounts it needs.
+1. Build a trusted worker image in any language. Use the [example worker](geojson/worker.cpp) as a reference. Use a dedicated private network shared with the app and give the worker only the mounts it needs.
 2. Mount a [manifest](geojson/manifest.json) at `/app/extensions/<id>/manifest.json` in the app container. The plugin ID must match its Compose service name. Restart the app after changes. Invalid contracts fail startup. The dashboard cannot upload executable code or choose arbitrary URLs.
 3. Give each entry a unique ID within its plugin, a source, a unique output owner, a format and one or more triggers. IDs use up to 48 lowercase letters, digits or hyphens and start with a letter. Treat contracts as immutable. Use a new entry ID and owner when changing one. Removed entries retain their owner reservation and last result in PostgreSQL.
 4. Enable entries individually. For a manual run, the dashboard posts `{"key":"geojson/export","action":"run"}` to `/admin/plugins` with admin credentials, the configured Origin and `X-oneQGIS: admin`. Actions also include `enable` and `disable`. GET the same path for status or append `/<plugin>/<entry>` for the last publication.

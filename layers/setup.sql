@@ -1,0 +1,30 @@
+CREATE TABLE IF NOT EXISTS oneqgis.device (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    digest bytea UNIQUE NOT NULL,
+    actor text NOT NULL,
+    editable boolean NOT NULL,
+    expires_at timestamptz NOT NULL,
+    revoked boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS oneqgis.download (
+    digest bytea PRIMARY KEY,
+    device bigint REFERENCES oneqgis.device(id) NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+ALTER TABLE oneqgis.download ADD COLUMN IF NOT EXISTS layer_id uuid;
+ALTER TABLE oneqgis.download ADD COLUMN IF NOT EXISTS project_ref text;
+ALTER TABLE oneqgis.conflicts ADD COLUMN IF NOT EXISTS actor text;
+CREATE SEQUENCE IF NOT EXISTS oneqgis.change_number;
+ALTER TABLE oneqgis.history ADD COLUMN IF NOT EXISTS ephemeral_id bigint
+    NOT NULL DEFAULT nextval('oneqgis.change_number');
+CREATE UNIQUE INDEX IF NOT EXISTS history_number ON oneqgis.history(ephemeral_id);
+ALTER TABLE oneqgis.conflicts ADD COLUMN IF NOT EXISTS ephemeral_id bigint
+    NOT NULL DEFAULT nextval('oneqgis.change_number');
+CREATE TABLE IF NOT EXISTS oneqgis.receipt (
+    change_id uuid PRIMARY KEY,
+    ephemeral_id bigint UNIQUE NOT NULL,
+    actor text NOT NULL,
+    request jsonb NOT NULL,
+    result jsonb NOT NULL,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);

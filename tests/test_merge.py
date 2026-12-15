@@ -1,5 +1,14 @@
 import unittest
-from service import merge, validate
+from native_client import unit
+
+
+def merge(*values):
+    return tuple(unit('merge',values=values))
+
+
+def validate(body,client_labels=('QGIS','QField')):
+    return unit('validate',body=body,clients=client_labels)
+
 
 class TestMerge(unittest.TestCase):
     base = ['Alex', 'Open', 1, 1]

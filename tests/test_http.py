@@ -1,17 +1,21 @@
 """Native routing and HTTP host contract."""
 import socket
-from threading import Thread
+import subprocess
+import os
 from http.client import HTTPResponse
 import unittest
-from unittest.mock import patch
+from native_client import unit, BINARY
 
-import _oneqgis
-from service import listener
-from transport import Transport
+class route:
+    def __init__(self,method,path):
+        self.params = dict(method=method,path=path)
+        vars(self).update(unit('route', **self.params))
 
+    def body_size(self,*args):
+        return unit('route', size=args, **self.params)
 
-def route(method, path):
-    return _oneqgis.route(method, path, ['plugin.zip'])
+    def headers(self,*args):
+        return unit('route', headers=args, **self.params)
 
 
 class RoutingTest(unittest.TestCase):
@@ -70,13 +74,13 @@ class RoutingTest(unittest.TestCase):
 
 
 class NativeListenerTest(unittest.TestCase):
-    def start(self, transport):
-        server = listener('127.0.0.1',0,transport)
-        self.address = ('127.0.0.1',server.port)
-        self.thread = Thread(target=server.serve_forever)
-        self.thread.start()
-        self.addCleanup(self.thread.join,3)
-        self.addCleanup(server.shutdown)
+    def start(self, origin='http://127.0.0.1:8765'):
+        env = dict(os.environ,PUBLIC_URL=origin,TLS_CERT='',TLS_KEY='')
+        server = subprocess.Popen([BINARY,'--listen-test'],stdout=subprocess.PIPE,env=env)
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait,5)
+        self.addCleanup(server.terminate)
+        self.address = ('127.0.0.1',int(server.stdout.readline()))
         return server
 
     def request(self, request):
@@ -88,17 +92,15 @@ class NativeListenerTest(unittest.TestCase):
                 return response.status,response.read()
 
     def test_short_upload_never_borrows_connection(self):
-        self.start(Transport())
-        with patch('layers.pool.requests') as pool:
-            for resource in (b'projects',b'layers'):
-                status,data = self.request(b'POST /v2/'+resource+b'/p/sync HTTP/1.1\r\n'
-                    b'Host: 127.0.0.1:8765\r\nContent-Length: 3\r\n\r\n{}')
-                self.assertEqual(status,400)
-                self.assertIn(b'Incomplete request body',data)
-            pool.execute.assert_not_called()
+        self.start()
+        for resource in (b'projects',b'layers'):
+            status,data = self.request(b'POST /v2/'+resource+b'/p/sync HTTP/1.1\r\n'
+                b'Host: 127.0.0.1:8765\r\nContent-Length: 3\r\n\r\n{}')
+            self.assertEqual(status,400)
+            self.assertIn(b'Incomplete request body',data)
 
     def test_proxy_requires_exact_host_and_https(self):
-        self.start(Transport('https://GIS.example:443/'))
+        self.start('https://GIS.example:443/')
         head = b'GET /timeline HTTP/1.1\r\nHost: gis.example\r\n'
         self.assertEqual(self.request(head+b'\r\n')[0],403)
         head += b'X-Forwarded-Proto: https\r\n'
@@ -107,18 +109,17 @@ class NativeListenerTest(unittest.TestCase):
         self.assertEqual(self.request(head+b'X-Forwarded-Proto: http\r\n\r\n')[0],403)
 
     def test_idle_request_does_not_block_accept_or_shutdown(self):
-        server = self.start(Transport())
+        server = self.start()
         with socket.create_connection(self.address,timeout=3) as idle:
             idle.sendall(b'GET /timeline ')
             status,body = self.request(b'GET /timeline HTTP/1.1\r\nHost: 127.0.0.1:8765\r\n\r\n')
             self.assertEqual(status,200)
             self.assertIn(b'Timeline',body)
-            server.shutdown()
-            self.thread.join(3)
-            self.assertFalse(self.thread.is_alive())
+            server.terminate()
+            self.assertEqual(server.wait(timeout=3),0)
 
     def test_invalid_framing_rejected_by_listener(self):
-        self.start(Transport())
+        self.start()
         for fields in (b'Content-Length: 1\r\nContent-Length: 1',b'Transfer-Encoding: chunked',
                        b'Content-Length: 65537'):
             status,_ = self.request(b'POST /sync HTTP/1.1\r\nHost: 127.0.0.1:8765\r\n'+fields+b'\r\n\r\n')

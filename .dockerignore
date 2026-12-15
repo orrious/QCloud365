@@ -1,11 +1,5 @@
 **
-!service.py
-!admin.py
-!access.py
-!engine.py
-!journal.py
 !schema.sql
-!package.py
 !layers/
 !integrations/
 !web/
@@ -13,7 +7,6 @@
 !tests/
 !qgis/
 !qfield/
-**/__pycache__
-!transport.py
 !native/
+**/__pycache__
 native/*.md

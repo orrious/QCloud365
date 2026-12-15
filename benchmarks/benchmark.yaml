@@ -7,3 +7,15 @@ services:
     depends_on:
       app:
         condition: service_healthy
+  driver:
+    build:
+      context: .
+      target: checks
+    environment:
+      PUBLIC_URL: https://proxy
+      ONEQGIS_SCHEMAS: bench
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      PGHOST: db
+      PGDATABASE: oneqgis
+      PGUSER: oneqgis_app
+      PGPASSWORD: ${APP_PASSWORD}

@@ -1,15 +1,21 @@
 FROM ubuntu:26.04 AS compiler
 WORKDIR /src
-RUN apt-get update && apt-get install -y --no-install-recommends g++ python3-dev libpq-dev libboost-dev libssl-dev pybind11-dev nlohmann-json3-dev && rm -rf /var/lib/apt/lists/*
-# Compile from a read-only source mount without shipping toolchains.
-RUN --mount=type=bind,source=native,target=/src/native sh native/build.sh
+RUN apt-get update && apt-get install -y --no-install-recommends g++ libpq-dev libboost-dev libssl-dev nlohmann-json3-dev libsqlite3-dev libzip-dev libpugixml-dev libcurl4-openssl-dev libwslay-dev && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,source=native,target=/src/native bash native/app/build.sh && rm -rf .build
 
-FROM ubuntu:26.04
+FROM ubuntu:26.04 AS checks
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-psycopg2 python3-wsproto && rm -rf /var/lib/apt/lists/*
-# .dockerignore explicitly allowlists the runtime sources.
-COPY --chown=10001:10001 . ./
-COPY --from=compiler /src/_oneqgis.so /app/
+RUN --mount=type=bind,target=/source cp -r /source/tests /source/qgis .
 USER 10001:10001
-CMD ["python3", "service.py", "--container"]
+CMD ["sleep","infinity"]
+
+FROM ubuntu:26.04 AS runtime
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends libpq5 libsqlite3-0 libzip5 libpugixml1v5 libcurl4t64 libwslay1 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,target=/source --mount=from=compiler,source=/src,target=/build \
+    cp /build/oneqgis-server /source/schema.sql . && \
+    cp -r /source/layers /source/integrations /source/web /source/seed /source/qgis /source/qfield .
+USER 10001:10001
+CMD ["/app/oneqgis-server"]

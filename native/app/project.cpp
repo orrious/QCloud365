@@ -1,0 +1,482 @@
+#include "app.hpp"
+#include <pugixml.hpp>
+namespace qc {
+namespace {
+using Node = pugi::xml_node;
+using Doc = pugi::xml_document;
+const Strings layerKeys = {"renderer-v2",  "labeling",    "fieldConfiguration",
+                           "aliases",      "defaults",    "attributeEditorForm",
+                           "editorlayout", "constraints", "constraintExpressions"};
+const Strings projectKeys = {"relations", "projectCrs", "projectColors", "Variables", "properties"};
+const std::regex secret(R"((dbname|password|authcfg)\s*=)", std::regex::icase);
+string print(Node node) {
+    std::ostringstream out;
+    if (node)
+        node.print(out, "", pugi::format_raw);
+    return out.str();
+}
+void parse(Doc &doc, const string &value) {
+    require(value.find("<!ENTITY") == string::npos && value.find('\0') == string::npos &&
+                doc.load_buffer(value.data(), value.size(), pugi::parse_default, pugi::encoding_utf8),
+            "Invalid XML");
+    require(!doc.document_element().next_sibling(), "Multiple document roots");
+    for (auto cur = doc.document_element(); cur;) {
+        int depth = 0;
+        for (auto n = cur; n; n = n.parent())
+            require(++depth < 180, "XML nesting limit");
+        if (cur.first_child())
+            cur = cur.first_child();
+        else {
+            while (cur && !cur.next_sibling())
+                cur = cur.parent();
+            if (cur)
+                cur = cur.next_sibling();
+        }
+    }
+}
+string document(Doc &doc, const Files &files) {
+    string path;
+    for (auto &[k, data] : files)
+        if (k.ends_with(".qgs")) {
+            require(path.empty(), "Multiple projects");
+            path = k;
+            parse(doc, data);
+        }
+    require(doc.child("qgis").child("projectlayers"), "Invalid project");
+    return path;
+}
+Node lookup(Node root, const string &id) {
+    if (id.empty())
+        return root;
+    for (auto n : root.child("projectlayers").children("maplayer"))
+        if (n.child_value("id") == id)
+            return n;
+    throw Conflict{};
+}
+void set(Node n, const char *key, const string &value) {
+    auto a = n.attribute(key);
+    if (!a)
+        a = n.append_attribute(key);
+    a.set_value(value.c_str());
+}
+template <typename F> void visit(Node n, const F &callback) {
+    callback(n);
+    for (auto c : n.children())
+        if (c.type() == pugi::node_element)
+            visit(c, callback);
+}
+using Sources = std::map<Strings, Json>;
+Sources allowed(Transaction db, const User &user) {
+    Sources result;
+    for (auto &s : Json::parse(catalog(reinterpret_cast<uintptr_t>(db.conn), schemas, user.device)))
+        result[{s.at("schema"), s.at("table"), s.at("geometry")}] = describe(s, user.editable);
+    return result;
+}
+Json rewrite(Node root, const Sources &sources, const string &database) {
+    static const std::regex table(R"uri(\btable="([^"]+)"\."([^"]+)"\s+\(([^)]+)\)\s*(?:sql=\s*)?$)uri");
+    static const std::regex param(R"((?:^|\s)(\w+)=(?:'([^']*)'|([^'\s]\S*)))");
+    auto tree = root.child("projectlayers");
+    root.child("properties").child("Paths").child("Absolute").text().set("false");
+    Set used, ids;
+    Json specs = Json::array();
+    for (auto layer : tree.children("maplayer")) {
+        string mid = layer.child_value("id"), uri = layer.child_value("datasource");
+        require(!mid.empty() && ids.insert(mid).second && string(layer.child_value("provider")) == "postgres",
+                "Unsupported map layer");
+        std::smatch match;
+        Files params;
+        require(uri.size() < 16384 && std::regex_search(uri, match, table), "Unsupported source");
+        for (std::sregex_iterator i(uri.begin(), uri.end(), param), end; i != end; ++i)
+            params[(*i)[1]] = (*i)[2].matched ? (*i)[2] : (*i)[3];
+        require(params["dbname"] == database && !params.contains("service") &&
+                    (params["host"].empty() || includes(hosts, params["host"])),
+                "Unsupported database");
+        Strings key = {match[1], match[2], match[3]};
+        permit(sources.contains(key));
+        auto spec = sources.at(key);
+        string id = spec.at("id"), journal = "qc_events_" + replace(id, "-", "");
+        require(used.insert(id).second && ids.insert(journal).second, "Repeated source");
+        spec["mapId"] = mid;
+        spec["journalId"] = journal;
+        spec["localKey"] = spec.at("key");
+        Set reserved = {"_qc_fid", "geom", "qc_rev"};
+        auto field = [&](string name) {
+            for (auto &ch : name)
+                ch = std::tolower((unsigned char)ch);
+            require(!name.starts_with("_qc_tmp_") && reserved.insert(name).second, "Reserved column");
+        };
+        field(spec.at("key"));
+        for (auto &f : spec["fields"]) {
+            field(f.at("name"));
+            f["journalLocal"] = f.at("local");
+            f["local"] = f.at("name");
+        }
+        specs.push_back(spec);
+        string path = "./" + id + ".gpkg|layername=";
+        visit(root, [&](Node n) {
+            for (auto a : n.attributes())
+                if (a.value() == uri) {
+                    a.set_value((path + "features").c_str());
+                    for (auto other : n.attributes())
+                        if (string(other.value()) == "postgres")
+                            other.set_value("ogr");
+                }
+            if (string(n.name()) == "layer-tree-layer" && n.attribute("id").value() == mid) {
+                set(n, "source", path + "features");
+                set(n, "providerKey", "ogr");
+            }
+        });
+        layer.child("datasource").text().set((path + "features").c_str());
+        layer.child("provider").text().set("ogr");
+        if (spec["editable"] == false)
+            set(layer, "readOnly", "1");
+        auto config = layer.child("fieldConfiguration");
+        if (!config)
+            config = layer.append_child("fieldConfiguration");
+        for (auto name : {"_qc_fid", "qc_rev"}) {
+            auto f = config.append_child("field");
+            set(f, "name", name);
+            set(f.append_child("editWidget"), "type", "Hidden");
+        }
+    }
+    require(!specs.empty(), "No layers");
+    for (auto &spec : specs) {
+        auto e = tree.append_child("maplayer");
+        set(e, "type", "vector");
+        set(e, "readOnly", "1");
+        string shape = spec.at("shape");
+        set(e, "wkbType", shape);
+        set(e, "geometry", replace(replace(shape, "Multi", ""), "LineString", "Line"));
+        e.append_child("id").text().set(str(spec, "journalId").c_str());
+        e.append_child("datasource")
+            .text()
+            .set(("./" + str(spec, "id") + ".gpkg|layername=oneqgis_events").c_str());
+        e.append_child("layername").text().set("oneQGIS local journal");
+        e.append_child("provider").text().set("ogr");
+        auto flags = e.append_child("flags");
+        flags.append_child("Private").text().set("1");
+        flags.append_child("Identifiable").text().set("0");
+    }
+    visit(root, [](Node n) {
+        if (includes({"Macros", "editforminitcode", "editforminit", "editforminitfilepath"}, n.name())) {
+            n.remove_children();
+            n.remove_attributes();
+        }
+    });
+    require(!std::regex_search(print(root), secret), "Embedded connection details");
+    return specs;
+}
+string pid(const string &db, const string &schema, const string &name) {
+    string seed = unhex("6ba7b8119dad11d180b400c04fd430c8") + "[" + Json(db).dump(-1, ' ', true) + ", " +
+                  Json(schema).dump(-1, ' ', true) + ", " + Json(name).dump(-1, ' ', true) + "]";
+    auto id = hash(seed, EVP_sha1());
+    id[12] = '5';
+    id[16] = "89ab"[std::stoi(id.substr(16, 1), nullptr, 16) % 4];
+    return id.substr(0, 8) + "-" + id.substr(8, 4) + "-" + id.substr(12, 4) + "-" + id.substr(16, 4) + "-" +
+           id.substr(20, 12);
+}
+Json bases(Node root) {
+    Json j;
+    for (auto &k : projectKeys)
+        j[""][k] = hash(print(root.child(k.c_str())));
+    for (auto n : root.child("projectlayers").children("maplayer"))
+        for (auto &k : layerKeys)
+            j[n.child_value("id")][k] = hash(print(n.child(k.c_str())));
+    return j;
+}
+} // namespace
+std::pair<Json, string> prepare(Transaction db, const User &user, const string &blob) {
+    Doc doc;
+    document(doc, unzip(blob));
+    auto specs = rewrite(doc.document_element(), allowed(db, user), db("SELECT current_database()").at());
+    return {specs, print(doc.document_element())};
+}
+std::vector<Project> projects(Transaction db, const User &user, const string &wanted, bool lock) {
+    std::vector<Project> out;
+    if (projectSchemas.empty())
+        return out;
+    auto sources = allowed(db, user);
+    string database = db("SELECT current_database()").at();
+    for (auto &schema : projectSchemas) {
+        string table = db.quote(schema) + ".qgis_projects";
+        if (db("SELECT to_regclass($1) IS NULL", {table}).at() == "t")
+            continue;
+        auto rows = db("SELECT name FROM " + table + " WHERE octet_length(content)<=33554432 ORDER BY name");
+        for (int i = 0; i < rows.size(); i++) {
+            auto name = rows.at(i), id = pid(database, schema, name);
+            if (!wanted.empty() && id != wanted)
+                continue;
+            auto content =
+                db("SELECT encode(content,'hex') FROM " + table +
+                       " WHERE name=$1 AND octet_length(content)<=33554432" + (lock ? " FOR UPDATE" : ""),
+                   {name});
+            if (!content.size())
+                continue;
+            auto blob = unhex(content.at());
+            try {
+                Doc doc;
+                document(doc, unzip(blob));
+                auto root = doc.document_element();
+                auto base = bases(root), specs = rewrite(root, sources, database);
+                string version = hash(blob + specs.dump()).substr(0, 24);
+                Json meta = {
+                    {"name", name}, {"id", id}, {"version", version}, {"layers", specs}, {"bases", base}};
+                out.push_back({meta, print(root),
+                               "project:" + hash(schema, EVP_md5()) + hash(name, EVP_md5()), table,
+                               lock ? blob : ""});
+            } catch (const Forbidden &) {
+            } catch (const std::invalid_argument &) {
+                log("project.unsupported", {{"project", id}}, true);
+            }
+        }
+    }
+    return out;
+}
+Project project(Transaction db, const User &user, const string &id, bool lock) {
+    permit(uuid(id));
+    auto result = projects(db, user, id, lock);
+    permit(!result.empty());
+    return std::move(result.front());
+}
+string projectCopy(Transaction db, const User &user, const string &ref, bool makeTicket) {
+    auto ptr = reinterpret_cast<uintptr_t>(db.conn);
+    auto p = project(db, user, ref.substr(0, ref.find('/')));
+    permit(ref == str(p.meta, "id") + "/" + str(p.meta, "version"));
+    if (makeTicket)
+        return ticket(ptr, user.device, std::nullopt, ref);
+    Files entries = {{package_name(std::nullopt, ref) + ".qgs", p.xml}, {"project.json", p.meta.dump()}};
+    for (auto &item : p.meta.at("layers")) {
+        auto id = str(item, "id");
+        entries[id + ".gpkg"] =
+            generate(db, describe(Json::parse(resolve(ptr, schemas, user.device, id)), user.editable), true);
+    }
+    return zip(entries);
+}
+string section(const string &xml, const string &mid, const string &key) {
+    Doc doc;
+    parse(doc, xml);
+    return print(lookup(doc.document_element(), mid).child(key.c_str()));
+}
+namespace {
+Json normalized(Node n) {
+    if (!n)
+        return nullptr;
+    Json result = {
+        {"tag", n.name()}, {"attrs", Json::object()}, {"text", n.child_value()}, {"children", Json::array()}};
+    for (auto attr : n.attributes())
+        result["attrs"][attr.name()] = attr.value();
+    for (auto c : n.children())
+        if (c.type() == pugi::node_element)
+            result["children"].push_back(normalized(c));
+    return result;
+}
+void restore(Node parent, const Json &value) {
+    if (value.is_null())
+        return;
+    auto n = parent.append_child(str(value, "tag").c_str());
+    for (auto &[k, v] : value.at("attrs").items())
+        set(n, k.c_str(), v);
+    if (value.at("text") != "")
+        n.text().set(str(value, "text").c_str());
+    for (auto &child : value.at("children"))
+        restore(n, child);
+}
+struct Children {
+    Strings order;
+    Json entries = Json::object();
+    explicit Children(const Json &arr) {
+        for (auto &child : arr) {
+            Json key = {child.at("tag")};
+            for (string k : {"id", "field", "name", "key"})
+                if (child.at("attrs").contains(k) && child.at("attrs").at(k) != "") {
+                    key.push_back(k);
+                    key.push_back(child.at("attrs").at(k));
+                    break;
+                }
+            auto id = key.dump();
+            check(!entries.contains(id));
+            entries[id] = child;
+            order.push_back(id);
+        }
+    }
+};
+Json merge(const Json &old, const Json &change, const Json &live, bool prefer) {
+    if (old == change || change == live)
+        return live;
+    if (old == live)
+        return change;
+    if (old.is_null() || change.is_null() || live.is_null()) {
+        check(prefer);
+        return change;
+    }
+    Json result = live;
+    Set keys;
+    for (auto p : {&old, &change})
+        for (auto &[k, v] : p->at("attrs").items())
+            keys.insert(k);
+    auto pick = [&](Json a, Json b, Json c) {
+        if (a == b)
+            return c;
+        check(prefer || c == a || c == b);
+        return b;
+    };
+    for (auto &k : keys) {
+        auto get = [&](const Json &n) -> Json {
+            return n.at("attrs").contains(k) ? n.at("attrs").at(k) : Json(nullptr);
+        };
+        auto v = pick(get(old), get(change), get(live));
+        if (v.is_null())
+            result["attrs"].erase(k);
+        else
+            result["attrs"][k] = v;
+    }
+    result["text"] = pick(old.at("text"), change.at("text"), live.at("text"));
+    if (old.at("children") == change.at("children"))
+        return result;
+    Children a(old.at("children")), b(change.at("children")), c(live.at("children"));
+    auto order = c.order;
+    if (a.order != b.order) {
+        check(c.order == a.order || c.order == b.order);
+        order = b.order;
+    }
+    result["children"] = Json::array();
+    Set all;
+    for (auto list : {&a, &b, &c})
+        all.insert(list->order.begin(), list->order.end());
+    Json nodes;
+    for (auto &id : all)
+        nodes[id] = merge(a.entries[id], b.entries[id], c.entries[id], prefer);
+    for (auto &id : order)
+        if (!nodes[id].is_null())
+            result["children"].push_back(nodes[id]);
+    return result;
+}
+Node parseSection(Doc &doc, const string &xml, const string &key, Node current, Node root) {
+    if (xml.empty())
+        return {};
+    require(xml.find("<!") == string::npos, "Invalid section");
+    parse(doc, xml);
+    auto n = doc.document_element();
+    require(n.name() == key, "Invalid section");
+    bool fields =
+        includes({"fieldConfiguration", "aliases", "defaults", "constraints", "constraintExpressions"}, key);
+    for (auto child = n.first_child(); child;) {
+        auto next = child.next_sibling();
+        if ((key == "properties" && includes({"Paths", "Macros"}, child.name())) ||
+            (fields && includes({"_qc_fid", "qc_rev"},
+                                child.attribute(key == "fieldConfiguration" ? "name" : "field").value())))
+            n.remove_child(child);
+        child = next;
+    }
+    visit(n, [](Node e) {
+        require(!includes({"Macros", "editforminitcode", "datasource"}, e.name()),
+                "Unsupported project content");
+    });
+    require(!std::regex_search(print(n), secret), "Embedded connection details");
+    if (key == "properties")
+        for (auto child : current.children())
+            if (includes({"Macros", "Paths"}, child.name()))
+                n.append_copy(child);
+    if (key == "relations") {
+        Files sources;
+        for (auto layer : root.child("projectlayers").children("maplayer"))
+            sources[layer.child_value("id")] = layer.child_value("datasource");
+        for (auto relation : n.children("relation")) {
+            for (auto k : {"referencingLayer", "referencedLayer"})
+                require(sources.contains(relation.attribute(k).value()), "Unknown relationship");
+            string id = relation.attribute("layerId").value();
+            if (sources.contains(id)) {
+                set(relation, "dataSource", sources.at(id));
+                set(relation, "providerKey", "postgres");
+            }
+        }
+    }
+    return n;
+}
+} // namespace
+Json publish(Transaction db, const User &user, const Project &p, const Json &body, bool prefer) {
+    permit(user.editor());
+    string mid = str(body, "layer"), key = str(body, "section"), base = str(body, "base");
+    require(includes(mid.empty() ? projectKeys : layerKeys, key), "Unsupported section");
+    auto entries = unzip(p.blob);
+    Doc doc, newDoc, oldDoc;
+    auto path = document(doc, entries);
+    auto root = doc.document_element(), target = lookup(root, mid), current = target.child(key.c_str());
+    auto replacement = parseSection(newDoc, str(body, "xml"), key, current, root);
+    require(replacement ||
+                (body.contains("before") && !includes({"properties", "projectCrs", "renderer-v2"}, key)),
+            "Required section");
+    if (hash(print(current)) != base && normalized(current) != normalized(replacement)) {
+        check(body.contains("before"));
+        auto old = parseSection(oldDoc, str(body, "before"), key, current, root);
+        auto merged = merge(normalized(old), normalized(replacement), normalized(current), prefer);
+        newDoc.reset();
+        restore(newDoc, merged);
+        replacement = newDoc.document_element();
+    }
+    if (normalized(current) == normalized(replacement))
+        return {{"base", hash(print(current))}};
+    if (current)
+        target.remove_child(current);
+    if (replacement)
+        target.append_copy(replacement);
+    entries[path] = print(root);
+    auto output = zip(entries);
+    require(output.size() <= 33554432 && entries[path].size() <= 33554432, "Project too large");
+    db("SELECT set_config('oneqgis.client',$1,true)", {user.actor});
+    db("UPDATE " + p.table +
+           " SET "
+           "content=decode($1,'hex'),metadata=metadata||jsonb_build_object('last_modified_time',now(),'last_"
+           "modified_user',$2::text) WHERE name=$3",
+       {hex(output), user.actor, p.meta.at("name")});
+    db("SELECT pg_notify('oneqgis',$1)", {p.topic});
+    return {{"base", hash(print(replacement))}};
+}
+Json design(Transaction db, const User &user, const Project &p, const Json &body) {
+    auto ptr = reinterpret_cast<uintptr_t>(db.conn);
+    const auto &bases = p.meta.at("bases");
+    if (body.size() == 1 && body.contains("known")) {
+        auto known = body.at("known");
+        require(known.is_object(), "Invalid project baseline");
+        Json changes = Json::array(), removed = Json::array();
+        Doc doc;
+        parse(doc, p.xml);
+        for (auto &[mid, values] : known.items()) {
+            require(values.is_object(), "Invalid baseline");
+            if (!bases.contains(mid))
+                removed.push_back(mid);
+        }
+        for (auto &[mid, values] : bases.items()) {
+            auto node = lookup(doc.document_element(), mid);
+            for (auto &[key, base] : values.items())
+                if (!known.contains(mid) || !known.at(mid).contains(key) || known.at(mid).at(key) != base)
+                    changes.push_back({{"layer", mid},
+                                       {"section", key},
+                                       {"base", base},
+                                       {"xml", print(node.child(key.c_str()))}});
+        }
+        return {{"changes", changes}, {"removed", removed}, {"version", p.meta.at("version")}};
+    }
+    permit(user.editor());
+    require(body.size() == 6 && uuid(str(body, "id")) && body.at("before").is_string(), "Invalid edit");
+    string id = p.meta.at("id"), mid = str(body, "layer"), key = str(body, "section");
+    require(includes(mid.empty() ? projectKeys : layerKeys, key), "Unsupported section");
+    string request = Json{{"project", id}, {"edit", body}}.dump();
+    auto [prior, held] = begin_review(ptr, user.actor, request);
+    if (!prior.empty())
+        return Json::parse(prior);
+    check(bases.contains(mid));
+    string base = bases.at(mid).at(key), before = section(p.xml, mid, key), after = before;
+    if (!held) {
+        try {
+            base = publish(db, user, p, body).at("base").get<string>();
+        } catch (const Conflict &) {
+            held = true;
+        }
+        if (!held)
+            after = section(project(db, user, id, true).xml, mid, key);
+    }
+    return Json::parse(finish_edit(ptr, user.actor, request, base, held,
+                                   !held && body.at("base") != bases.at(mid).at(key), before, after));
+}
+} // namespace qc

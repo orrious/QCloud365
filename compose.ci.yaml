@@ -1,0 +1,17 @@
+services:
+  checks:
+    build:
+      context: .
+      target: checks
+    network_mode: service:app
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: oneqgis_app
+      PGDATABASE: oneqgis
+      PGPASSWORD: ${APP_PASSWORD}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    read_only: true
+    cap_drop: [ALL]

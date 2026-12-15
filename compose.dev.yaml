@@ -1,12 +1,6 @@
 services:
   app:
     volumes:
-      - ./service.py:/app/service.py:ro
-      - ./transport.py:/app/transport.py:ro
-      - ./admin.py:/app/admin.py:ro
-      - ./access.py:/app/access.py:ro
-      - ./engine.py:/app/engine.py:ro
-      - ./journal.py:/app/journal.py:ro
       - ./layers:/app/layers:ro
       - ./integrations:/app/integrations:ro
       - ./web:/app/web:ro
@@ -14,6 +8,5 @@ services:
       - ./qgis:/app/qgis:ro
       - ./qfield:/app/qfield:ro
       - ./tests:/app/tests:ro
-      - ./package.py:/app/package.py:ro
     tmpfs:
       - /app/dist:uid=10001,gid=10001,mode=0755

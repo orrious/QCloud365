@@ -6,7 +6,7 @@
 
 ## Native server components
 
-The [C++20 HTTP listener, TLS, request dispatch, PostgreSQL connection pool and transactions, dashboard queries, project settings, access checks, layer registry, timeline queries, conflict decisions, sync engine and WebSocket event loop](native/README.md) build inside the app image. Rebuild with `docker compose up -d --build` after changing native code. Python still starts the service and provides the PostgreSQL connection factory and remaining application callbacks, including WebSocket framing, project XML merging, packaging and plugin orchestration.
+The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The app and optional GeoJSON worker images run without a Python interpreter. The QGIS plugin uses PyQGIS and QField uses QML. Client installers include those source files. The test suite and load generator run in separate containers.
 
 ## Audit logging
 
@@ -86,7 +86,7 @@ SELECT uid, base_rev, server_rev, fields, proposal FROM oneqgis.conflicts;
 - **Shared projects** use GET /v2/projects. The original demo uses GET /projects and GET /oneQGIS.zip. PostgreSQL holds a static starter package with two points at revision 1. Each client opens the local copy and catches up from history. The table oneqgis.points is authoritative for live features.
 - **Capture** uses a PostgreSQL trigger in the same transaction as every insert, update or delete, including direct SQL. An offline device retains its latest local feature values in GeoPackage. QField stores the base revision per point in Qt Quick LocalStorage (SQLite). QGIS uses a SQLite queue. Both clients store local UUIDs and server-issued IDs.
 - **Exchange** uses [incremental sync](SYNC.md) for changes, explicit deletes, server receipts and revision-based pulls. Retries of a committed command return its original IDs. Independent fields merge, and conflicts are recorded for review.
-- **Scope** includes versioned multi-layer working copies, standalone registered layers and the original two-point demo. Conflict resolution UI, WebSockets, production authorization and the planned load targets remain open.
+- **Scope** includes versioned multi-layer working copies, standalone registered layers and the original two-point demo. Production authorization and the planned load targets remain open.
 - **Next test** uses an actual mobile device and native editing gestures. Validate app suspension, incoming edits while a form is open, and recovery after force-close. Android and iOS packaging, plugin availability and device network policies remain unverified.
 
 ## Future CAD interoperability
@@ -95,7 +95,7 @@ Decision 42 keeps bidirectional CAD synchronization in scope for later. Existing
 
 The demo only supports two fixed points. Its XY coordinate array is specific to the fixture. For a drawing subset, use explicit deletions, preserve unedited attributes and unsupported geometry, and map stable drawing and entity IDs to source features. Direct SQL tracking captures committed writes. Detecting stale edits before a write requires the adapter to provide the original revision or enforce an equivalent database check.
 
-The Ubuntu replay temporarily supplies a third label to the Python sync function, tests an independent SQL change and rolls back. The HTTP demo still accepts only its two original labels. This checks the shared path, without implementing a CAD client or assuming a particular drawing format.
+The native database test temporarily supplies a third label to the C++ demo sync function, tests an independent SQL change and rolls back. The HTTP demo still accepts only its two original labels. This checks the shared path, without implementing a CAD client or assuming a particular drawing format.
 
 ## Local CI gate
 
@@ -114,14 +114,11 @@ The optional GitHub Actions workflow in `.github/workflows/qfield.yml` invokes t
 
 ## Container development
 
-Use the development override to mount source files. Restart the app after Python changes. Browser refreshes load updated HTML. Run the smoke test only on a disposable stack because it temporarily changes project settings.
+Rebuild the application after C++ changes. The development override mounts the web UI, client plugin sources and schema scripts. The following commands build the stack and export client installers configured for its public origin.
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml up --build --wait -d
-docker compose restart app
-docker compose exec app python3 -m unittest discover -s tests -v
-docker compose exec app python3 tests/admin_smoke.py
-docker compose exec app python3 package.py
+docker compose exec app /app/oneqgis-server --packages
 docker compose exec -T app tar -C /app/dist -cf - oneQGIS-QField.zip oneQGIS-QGIS.zip | tar -C dist -xf -
 docker compose down
 ```

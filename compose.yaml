@@ -37,7 +37,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     healthcheck:
-      test: ["CMD", "python3", "transport.py"]
+      test: ["CMD", "/app/oneqgis-server", "--health"]
       interval: 5s
       timeout: 3s
       retries: 12

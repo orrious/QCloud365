@@ -1,9 +1,9 @@
 import json
-from unittest.mock import patch
+import tempfile
 import unittest
 from pathlib import Path
 
-import integrations
+from native_client import unit
 
 
 class PluginTests(unittest.TestCase):
@@ -15,12 +15,14 @@ class PluginTests(unittest.TestCase):
 
     def load(self, *entries, api=1):
         spec = json.dumps(dict(api=api, id='cad', entries=entries))
-        with patch.object(Path, 'glob', return_value=[Path('cad/manifest.json')]), \
-             patch.object(Path, 'read_text', return_value=spec):
-            return integrations.load('.')
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/'cad'
+            path.mkdir()
+            (path/'manifest.json').write_text(spec)
+            return unit('plugins',root=root)
 
     def test_multiple_entries(self):
-        self.assertEqual(integrations.load('/no-installed-plugins'), {})
+        self.assertEqual(unit('plugins',root='/no-installed-plugins'), {})
         entries = self.load(self.preview, self.export)
         self.assertEqual(entries['cad/preview']['source'], entries['cad/export']['owner'])
 
