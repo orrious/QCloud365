@@ -36,10 +36,10 @@ class LoseFirstReceipt(Handler):
             return {}
         return super().on_unknown(cursor)
 
-    def transaction(self, operation):
+    def transaction(self):
         if LoseFirstReceipt.idle_requests is not None and (self.path.endswith('/sync') or self.path=='/v2/projects'):
             LoseFirstReceipt.idle_requests.append(self.path)
-        return super().transaction(operation)
+        return super().transaction()
 
     def send(self, status, data):
         if status == 200 and isinstance(data,dict) and 'ack' in data:

@@ -71,10 +71,7 @@ class Server {
             return;
         }
         app.attr("payload") = py::bytes(payload);
-        // Only names produced by the native route allowlist can select a
-        // callback. The transaction adapter commits before sending a reply.
-        string callback = match.management ? "management" : op;
-        app.attr("transaction")(app.attr(("on_"+callback).c_str()));
+        app.attr("transaction")();
     }
 
     void handle(const std::shared_ptr<Channel>& channel) {

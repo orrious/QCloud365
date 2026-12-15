@@ -89,13 +89,13 @@ class NativeListenerTest(unittest.TestCase):
 
     def test_short_upload_never_borrows_connection(self):
         self.start(Transport())
-        with patch('layers.pool.requests.borrow') as borrow:
+        with patch('layers.pool.requests') as pool:
             for resource in (b'projects',b'layers'):
                 status,data = self.request(b'POST /v2/'+resource+b'/p/sync HTTP/1.1\r\n'
                     b'Host: 127.0.0.1:8765\r\nContent-Length: 3\r\n\r\n{}')
                 self.assertEqual(status,400)
                 self.assertIn(b'Incomplete request body',data)
-            borrow.assert_not_called()
+            pool.execute.assert_not_called()
 
     def test_proxy_requires_exact_host_and_https(self):
         self.start(Transport('https://GIS.example:443/'))

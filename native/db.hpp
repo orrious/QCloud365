@@ -44,7 +44,7 @@ public:
 };
 
 // Borrow the request's exclusive libpq connection for the duration of one
-// call. The host owns BEGIN, authorization, commit, rollback and pool reset.
+// call. The caller owns BEGIN, authorization, commit, rollback and pool reset.
 struct Transaction {
     PGconn* conn;
     explicit Transaction(uintptr_t pointer) : conn(reinterpret_cast<PGconn*>(pointer)) {

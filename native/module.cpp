@@ -8,12 +8,13 @@
 namespace py = pybind11;
 namespace qc {
 void bind_server(py::module_&);
-string exchange(uintptr_t, const string&, const string&, const string&, bool);
+void bind_pool(py::module_&);
 void resolve_group(uintptr_t,const string&,const string&,const string&);
 
 PYBIND11_MODULE(_oneqgis, module) {
     bind_events(module);
     bind_server(module);
+    bind_pool(module);
     py::class_<Route>(module,"Route")
         .def_readonly("endpoint",&Route::endpoint)
         .def_readonly("ref",&Route::ref)
@@ -47,16 +48,6 @@ PYBIND11_MODULE(_oneqgis, module) {
         } catch (const DatabaseError& error) {
             PyErr_SetString(PyExc_RuntimeError,error.state.c_str());
         }
-    });
-    module.def("exchange", [](uintptr_t conn, const Strings& schemas, int64_t device,
-                              const string& layer, const string& payload,
-                              const string& actor, bool editable) {
-        string reply;
-        {
-            py::gil_scoped_release unlocked;
-            reply = exchange(conn,resolve(conn,schemas,device,layer),payload,actor,editable);
-        }
-        return py::bytes(reply);
     });
     module.def("pending",&pending,Release());
     module.def("history",&history,Release());

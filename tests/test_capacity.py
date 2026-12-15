@@ -1,11 +1,27 @@
 """Request admission and WebSocket batching without wall-clock sleeps."""
 import unittest
+from types import SimpleNamespace
+import _oneqgis
 from unittest.mock import Mock, patch
 import psycopg2
 from layers import events, pool
 
 
 class PoolTests(unittest.TestCase):
+    def test_native_and_websocket_leases_share_capacity(self):
+        app = SimpleNamespace(route=_oneqgis.route('GET','/ready',[]))
+        leases = pool.Pool(1,timeout=0)
+        with patch('layers.pool.psycopg2.connect',return_value=Mock(closed=False)) as connect:
+            with leases.borrow():
+                with self.assertRaises(pool.Busy):
+                    leases.execute(app,[],[])
+            connect.assert_called_once()
+
+    def test_invalid_size_rejected(self):
+        for size in (0,257):
+            with self.assertRaises(ValueError):
+                pool.Pool(size)
+
     @patch('layers.pool.psycopg2.connect')
     def test_limit_and_reuse_after_error(self, connect):
         db = connect.return_value

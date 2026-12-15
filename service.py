@@ -140,10 +140,6 @@ def sync(c, payload, *, actor, editable, client_labels=DEMO_CLIENTS):
     return dict(points=result, conflicts=[dict(id=i, uid=k, fields=f) for i,k,f in c.fetchall()])
 
 
-class Paused(Exception):
-    pass
-
-
 class Handler:
     """Per-request callbacks for the native listener."""
 
@@ -188,19 +184,12 @@ class Handler:
     def on_archive(self):
         self.send(200,archive(self.route.ref,self.transport.origin))
 
-    def transaction(self, operation):
+    def transaction(self):
         try:
-            with layers.pool.requests.borrow() as db, db, db.cursor() as c:
-                c.execute("SET LOCAL statement_timeout = '10s'")
-                c.execute("SET LOCAL lock_timeout = '3s'")
-                if not self.route.management and self.route.endpoint not in ('ready','download'):
-                    self.device,self.actor,self.editable = access.authenticate(c,self.headers)
-                    self.context.update(device=self.device,actor=self.actor,auth="bearer")
-                if self.route.guarded:
-                    c.execute('SELECT enabled FROM oneqgis.project FOR SHARE')
-                    if not c.fetchone()[0]:
-                        raise Paused()
-                data = operation(c)
+            data = layers.pool.requests.execute(self,layers.configured_schemas(),
+                                                self.headers.get_all('Authorization',[]))
+            if isinstance(data,bytes) and self.route.endpoint in ('ready','layer_sync','layer_tickets','demo_ticket'):
+                data = layers.sync.Response(data) if data.startswith(b'{"features":') else json.loads(data)
             audit.committed(self)
             if isinstance(data, dict) and isinstance(data.get("held"), bool):
                 self.context["held"] = data["held"]
@@ -208,9 +197,9 @@ class Handler:
                 data = data.run()
         except layers.projects.Conflict:
             return self.send(409, dict(error='The change is stale or violates a constraint. Review the latest values.'))
-        except engine.ReusedID:
+        except (engine.ReusedID,_oneqgis.Reused):
             return self.send(409, dict(error='Change ID already in use'))
-        except Paused:
+        except _oneqgis.Paused:
             return self.send(503, dict(error='Synchronization paused'))
         except access.Unauthorized as exc:
             self.context["reason"] = str(exc) if str(exc) in ("expired","revoked") else "invalid"
@@ -221,6 +210,14 @@ class Handler:
             return self.send(400, dict(error=str(e)))
         except layers.pool.Busy:
             return self.send(503, dict(error="Request capacity reached. Retry shortly."))
+        except _oneqgis.RequestError as exc:
+            state = str(exc)
+            if state=='42501':
+                return self.send(403,{})
+            if state.startswith('22'):
+                return self.send(400,dict(error='Invalid feature data'))
+            audit.emit("database.error",warning=True,sqlstate=state,**self.context)
+            return self.send(503,dict(error='Database unavailable'))
         except psycopg2.errors.InsufficientPrivilege:
             return self.send(403, {})
         except psycopg2.DataError:
@@ -229,11 +226,6 @@ class Handler:
             audit.emit("database.error", warning=True, sqlstate=exc.pgcode, **self.context)
             return self.send(503, dict(error='Database unavailable'))
         self.send(self.status,data)
-
-    def on_ready(self,c):
-        c.execute('SELECT 1 FROM oneqgis.project LIMIT 1')
-        self.status = 200 if c.fetchone() else 503
-        return {}
 
     def on_management(self,c):
         return admin.handle(self,c)
@@ -284,21 +276,11 @@ class Handler:
         spec = layers.resolve(c,self.device,self.route.ref)
         return layers.copy.generate(c,layers.copy.describe(spec,self.editable))
 
-    def on_layer_tickets(self,c):
-        spec = layers.resolve(c,self.device,self.route.ref)
-        return access.ticket(c,self.device,spec['id'])
-
-    def on_layer_sync(self,c):
-        return layers.sync.exchange(c,self.device,self.route.ref,self.payload,self.actor,self.editable)
-
     def on_demo_sync(self,c):
         return sync(c,json.loads(self.payload),actor=self.actor,editable=self.editable)
 
     def on_demo_exchange(self,c):
         return engine.exchange(c,json.loads(self.payload),self.actor,self.editable,DEMO_CLIENTS,merge)
-
-    def on_demo_ticket(self,c):
-        return access.ticket(c,self.device)
 
     def on_demo_projects(self,c):
         c.execute('SELECT name FROM oneqgis.project')
