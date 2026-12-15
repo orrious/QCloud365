@@ -1,5 +1,6 @@
 """A dock which never opens a historical package in the synchronizing project."""
 import io
+from . import offline
 import json
 from pathlib import Path
 import tempfile
@@ -10,7 +11,7 @@ from qgis.core import QgsNetworkAccessManager, QgsProject
 from qgis.gui import QgsMapCanvas
 from qgis.PyQt.QtCore import Qt, QUrl, QTimer
 from qgis.PyQt.QtNetwork import QNetworkRequest
-from qgis.PyQt.QtWidgets import (QWidget, QDockWidget, QVBoxLayout, QPushButton,
+from qgis.PyQt.QtWidgets import (QWidget, QHBoxLayout, QCheckBox, QDockWidget, QVBoxLayout, QPushButton,
     QLineEdit, QListWidget, QPlainTextEdit, QLabel, QDialog, QDialogButtonBox, QComboBox)
 
 
@@ -36,7 +37,19 @@ class Timeline(QDockWidget):
         self.plugins.activated.connect(self.invoke)
         self.more = QPushButton('Older events')
         self.latest = QPushButton('Latest events')
-        for widget in (self.status,self.at,self.view,self.plugins,self.items,self.more,self.latest,
+        self.items.itemClicked.connect(self.toggle)
+        self.items.itemActivated.connect(self.toggle)
+        self.cacheButton = QPushButton('Cache 30 days')
+        self.cacheButton.clicked.connect(self.download)
+        self.local = QPushButton('Cached history')
+        self.local.clicked.connect(self.use_local)
+        self.restyle = QCheckBox('Use latest cached project style')
+        for buttons in [(self.latest,self.more),(self.cacheButton,self.local)]:
+            row = QHBoxLayout()
+            for button in buttons:
+                row.addWidget(button)
+            layout.addLayout(row)
+        for widget in (self.status,self.items,self.at,self.restyle,self.view,self.plugins,
                        self.details,self.keep,self.accept):
             layout.addWidget(widget)
         self.items.currentRowChanged.connect(self.select)
@@ -55,6 +68,11 @@ class Timeline(QDockWidget):
         self.before = None
         self.epoch += 1
         self.timer.stop()
+        self.events = []
+        self.conflicts = []
+        self.expanded = set()
+        self.cached = None
+        self.restyle.hide()
         self.rows = []
         self.items.clear()
         self.at.clear()
@@ -65,7 +83,7 @@ class Timeline(QDockWidget):
         self.more.setEnabled(False)
 
     def refresh(self):
-        if self.isVisible() and not self.timer.isActive():
+        if not self.cached and self.isVisible() and not self.timer.isActive():
             self.timer.start(200)
 
     def post(self,action,data,done):
@@ -86,6 +104,9 @@ class Timeline(QDockWidget):
             if epoch!=self.epoch or auth!=owner.provider.credential:
                 return
             try:
+                if reply.error() and action=='timeline' and data=={'calendar':True} and not reply.attribute(QNetworkRequest.HttpStatusCodeAttribute):
+                    self.use_local()
+                    return
                 if reply.error():
                     raise ValueError('Request failed or stale. Reload latest events.')
                 done(bytes(reply.readAll()))
@@ -93,22 +114,87 @@ class Timeline(QDockWidget):
                 self.status.setText(str(error))
         reply.finished.connect(finished)
 
+    def location(self):
+        return offline.path(self.owner.cache,self.owner.design.meta['id'],self.owner.provider.credential)
+
+    def download(self):
+        self.status.setText('Downloading history…')
+        def loaded(raw):
+            offline.save(self.location(),self.owner.design.meta['id'],json.loads(raw))
+            self.use_local()
+        self.post('timeline',dict(window={}),loaded)
+
+    def use_local(self):
+        if not self.owner.design or not self.owner.provider.credential:
+            self.clear()
+            return
+        self.clear()
+        try:
+            start,end,self.events = offline.read(self.location())
+            self.cached = self.location()
+            self.restyle.show()
+            self.status.setText('Cached · '+start[:10]+' – '+end[:16].replace('T',' ')+' UTC')
+            self.redraw()
+        except Exception as error:
+            self.status.setText(str(error))
+
+    def toggle(self,item):
+        index = self.items.row(item)
+        marker = self.rows[index].get('load')
+        if marker:
+            def loaded(raw):
+                if marker not in self.events:
+                    return
+                pos = self.events.index(marker)
+                part = [e for e in json.loads(raw)['events'] if marker['from']<=e['at']<marker['before']]
+                if not part:
+                    return
+                if len(part)<marker['count']:
+                    part.append(dict(marker,at=marker['from'],before=part[-1]['at'],count=marker['count']-len(part)))
+                self.events[pos:pos+1] = part
+                self.redraw()
+            self.post('timeline',dict(before=marker['before']),loaded)
+            return
+        key = self.rows[index].get('key')
+        if key:
+            self.expanded.symmetric_difference_update([key])
+            self.redraw()
+            self.items.setCurrentRow(index)
+
+    def redraw(self):
+        if not self.owner.design:
+            return
+        scroll = self.items.verticalScrollBar()
+        pos = scroll.value()
+        self.items.clear()
+        self.rows = self.conflicts+list(offline.grouped(self.events,self.owner.design.meta['layers'],self.expanded))
+        for row in self.rows:
+            label = row.get('label') or '⚠ '+row.get('name',row.get('section',''))+' · '+row['actor']
+            self.items.addItem(label)
+            item = self.items.item(self.items.count()-1)
+            item.setToolTip(row['at'])
+            if row.get('key') or row.get('heading'):
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+        scroll.setValue(pos)
+
     def reload(self,before=None):
         self.epoch += 1
         def loaded(raw):
             data = json.loads(raw)
-            self.items.clear()
+            self.cached = None
+            self.restyle.hide()
             self.plugins.clear()
             self.plugins.addItems(["Snapshot actions…"]+data["actions"])
             self.plugins.setVisible(bool(data["actions"]))
-            self.rows = data['conflicts']+data['events']
-            for row in self.rows:
-                label = '⚠ '+row.get('name',row.get('section','')) if 'version' in row else row['kind']
-                self.items.addItem(row['at'][:19].replace('T',' ')+' UTC · '+label+' · '+row['actor'])
-            self.status.setText(str(len(data['conflicts']))+' open conflicts')
-            self.before = self.rows[-1]['at'] if self.rows else ''
-            self.more.setEnabled(len(data['events'])>=200)
-        self.post('timeline',dict(before=before) if before else {},loaded)
+            self.conflicts = data['conflicts']
+            self.events = (self.events if before else []) + data['events']
+            self.redraw()
+            self.status.setText(str(len(data['conflicts']))+' open conflicts · UTC')
+            self.before = data.get('before','')
+            self.more.setEnabled(bool(self.before))
+        self.post('timeline',dict(before=before,calendar=True) if before else dict(calendar=True),loaded)
 
     def select(self,index):
         row = self.rows[index] if 0<=index<len(self.rows) else {}
@@ -133,8 +219,11 @@ class Timeline(QDockWidget):
         stamp = self.at.text()
         def show(raw):
             with tempfile.TemporaryDirectory() as folder:
-                with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                    z.extractall(folder)
+                if raw is None:
+                    offline.materialize(self.cached,stamp,self.owner.design.path.parent,Path(folder),self.restyle.isChecked())
+                else:
+                    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                        z.extractall(folder)
                 project = QgsProject()
                 if not project.read(str(Path(folder)/'History.qgs')):
                     raise ValueError('Snapshot unavailable')
@@ -154,4 +243,13 @@ class Timeline(QDockWidget):
                 canvas.setLayers([])
                 project.clear()
                 dialog.deleteLater()
+        if self.cached:
+            try:
+                if not self.owner.provider.credential or self.location()!=self.cached:
+                    self.clear()
+                    return
+                show(None)
+            except Exception as error:
+                self.status.setText(str(error))
+            return
         self.post('timeline',dict(at=stamp,download=True),show)

@@ -123,21 +123,39 @@ function review(r){
   });
  }
 }
-let projects=[],serverActions=[];
+/* HISTORY */
+let projects=[],serverActions=[],events=[],expanded={};
+function render(){
+ const list=$('events');
+ list.replaceChildren();
+ const layers=projects.find(p=>p.id===pid)?.layers||[];
+ for(const row of rows(events,layers,expanded)){
+  if(row.load){
+   button('events',row.label,async()=>{
+    const page=await request({before:row.load.before});
+    events=expandPage(events,row.load,page.events);render();
+   });
+  }else if(row.heading){
+   const label=document.createElement('h2');label.textContent=row.label;list.append(label);
+  }else if(row.key){
+   const b=button('events',row.label,()=>{expanded[row.key]=!expanded[row.key];render()},
+    row.from.slice(11,19)+' – '+row.at.slice(11,19)+' UTC','done');
+   b.setAttribute('aria-expanded',!!expanded[row.key]);
+  }else button('events',row.label,()=>preview(row.at),row.at.slice(0,26).replace('T',' ')+' UTC');
+ }
+}
+
 async function refresh(older=false){
  const n=++sequence,session=epoch;
  try{
-  const data=await request(older?{before}:{});
+  const data=await request(older?{calendar:true,before}:{calendar:true});
   if(n!==sequence||session!==epoch)return;
   $('open').replaceChildren();$('events').replaceChildren();
   for(const r of data.conflicts)button('open','⚠ '+(r.name||r.section),()=>review(r),r.actor+' · Open conflict','issue');
-  for(const e of data.events){
-   const label=projects.find(p=>p.id===pid).layers.find(l=>'layer:'+l.id===e.topic)?.table||'Project';
-   button('events',label+' · '+e.kind,()=>preview(e.at),e.at.slice(0,19).replace('T',' ')+' · '+e.actor,
-      e.kind.startsWith('resolved')?'done':e.kind==='conflict'?'issue':'');
-  }
+  events=older?events.concat(data.events):data.events;
+  render();
   serverActions=data.actions;plugins();
-  before=data.events.at(-1)?.at;$('older').hidden=data.events.length<200;
+  before=data.before;$('older').hidden=!before;
   status(data.conflicts.length+' open conflicts');
   if(live&&!older)await preview(data.now,true);
  }catch(e){if(session===epoch)status(e.message)}
@@ -153,7 +171,7 @@ function connect(){
  };
 }
 function reset(){
- epoch++;sequence++;clearTimeout(timer);timer=null;
+ events=[];expanded={};epoch++;sequence++;clearTimeout(timer);timer=null;
  const old=socket;socket=null;old?.close();pid='';clear();live=true;
  $('open').replaceChildren();$('events').replaceChildren();$('older').hidden=true;$('title').textContent='Choose a project';
 }

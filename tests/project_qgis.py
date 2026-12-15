@@ -64,6 +64,35 @@ def verify(p):
     assert dock.items.count(),dock.status.text()
     dock.items.setCurrentRow(0)
     assert dock.at.text() and not dock.accept.isEnabled()
+    assert dock.rows[0]['key']
+    dock.toggle(dock.items.item(0))
+    assert any(row.get('heading') for row in dock.rows)
+    dock.download()
+    for _ in range(350):
+        app.processEvents()
+        if dock.cached:
+            break
+        time.sleep(.02)
+    assert dock.cached, dock.status.text()
+    from oneqgis import offline
+    from tempfile import TemporaryDirectory
+    from contextlib import closing
+    import sqlite3
+    with TemporaryDirectory() as directory:
+        end = offline.read(dock.cached)[1]
+        offline.materialize(dock.cached,end,path.parent,Path(directory))
+        copy = QgsProject()
+        assert copy.read(str(Path(directory)/'History.qgs')),copy.error()
+        assert copy.relationManager().relation('trail_stops').isValid()
+        for layer in meta['layers']:
+            historical = copy.mapLayer(layer['mapId'])
+            assert historical.isValid() and historical.readOnly()
+            assert historical.featureCount()==p.mapLayer(layer['mapId']).featureCount()
+            assert historical.renderer().symbol().color().name()=='#125689'
+            with closing(sqlite3.connect(Path(directory)/(layer['id']+'.gpkg'))) as db:
+                assert db.execute('SELECT count(*) FROM oneqgis_events').fetchone()==(0,)
+        copy.clear()
+    print('PASS: QGIS grouped history, cache and offline project reconstruction')
     dock.deleteLater()
     assert p.relationManager().relation('trail_stops').isValid()
     assert p.readEntry('Survey','/season')[0]=='summer'

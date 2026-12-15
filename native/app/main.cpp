@@ -184,7 +184,7 @@ struct RequestContext {
         }
         if (op == "timeline_page") {
             reply.type = "html";
-            reply.data = file("web/timeline.html");
+            reply.data = replace(file("web/timeline.html"), "/* HISTORY */", file("qfield/History.js"));
             return;
         }
         if (op == "archive") {

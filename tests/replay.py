@@ -83,6 +83,7 @@ def field(home, actions, expected, launch=False):
     with ZipFile(io.BytesIO(unit('archive',raw=True,name='oneQGIS-QField.zip',public_url=os.environ['PUBLIC_URL']))) as z:
         source = z.read('oneqgis/main.qml').decode().rstrip()[:-1]
         (folder/'LayerSync.qml').write_bytes(z.read('oneqgis/LayerSync.qml'))
+        (folder/"History.js").write_bytes(z.read("oneqgis/History.js"))
     source = source.replace('property string credential: ""', 'property string credential: "' + os.environ['FIELD_TOKEN'] + '"')
     # Wait for a state transition, never advance merely because time elapsed.
     source += """
@@ -280,8 +281,10 @@ def run(home):
             ('root.actions && root.actions.count>=4','welcome.clicked()'),
             ('root.shared.length===1','root.openProject(root.shared[0])'),
             ('root.workers.length===1 && root.status==="Synced"', 'historyPanel.open()'),
-            ('historyPanel.entries.length>0','stamp.text=historyPanel.entries[0].at; historyPanel.preview()'),
-            ('detail.text.startsWith("Read only")', '''
+            ('historyPanel.entries.length>0','historyPanel.choose(historyPanel.entries[0])'),
+            ('historyPanel.entries.some(e=>e.heading)','stamp.text=historyPanel.entries[0].at; historyPanel.preview()'),
+            ('detail.text.startsWith("Read only")','historyPanel.download()'),
+            ('!!historyPanel.offline && historyPanel.entries.length>0', '''
                 historyPanel.close()
                 for (const worker of [primary,root.workers[0]]) {
                     const key = worker.layerSpec.table==="trails" ? "17":"5"
@@ -297,14 +300,18 @@ def run(home):
         assert c.fetchall()==[('Field trails','Field stops')]
     field(home,[
         ('root.actions && root.shared.length===1','root.openProject(root.shared[0])'),
-        ('root.workers.length===1 && root.status.startsWith("Offline")','''
+        ('root.workers.length===1 && root.status.startsWith("Offline")','historyPanel.open(); historyPanel.local()'),
+        ('!!historyPanel.offline && historyPanel.entries.length>0','stamp.text=historyPanel.entries[0].at; historyPanel.preview()'),
+        ('historyMap.layers.length===2 && detail.text.startsWith("Read only")','''
+            console.log("CHECK offline timeline")
+            historyPanel.close()
             for (const w of [primary,root.workers[0]]) {
                 const key = w.layerSpec.table==="trails" ? "17" : "5"
                 const row = w.snapshot()[key]
                 console.log("CHECK cached",row.v.name,w.state().rev[key])
                 if (key==="5") w.apply(key,row,Object.assign({},row.v,{name:"Replayed field"}))
             }''')
-    ],['CHECK cached Field trails','CHECK cached Field stops'])
+    ],['CHECK offline timeline','CHECK cached Field trails','CHECK cached Field stops'])
     with service():
         subprocess.run([sys.executable,ROOT/'tests/project_qgis.py','upgrade'],check=True,timeout=35,
             env=dict(os.environ,TEST_PLUGIN=str(home/'qgis'),HOME=str(home),QT_QPA_PLATFORM='offscreen'))

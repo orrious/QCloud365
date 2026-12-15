@@ -1,3 +1,4 @@
+import "History.js" as History
 import QtQuick
 import QtWebSockets
 import QtQuick.Controls
@@ -381,6 +382,73 @@ Item {
         width: Math.min(410, parent ? parent.width * 0.92 : 340)
         height: parent ? parent.height : 500
         property var entries: []
+        property var events: []
+        property var conflicts: []
+        property var expanded: ({})
+        property var offline: null
+        property string availability: ""
+        function redraw() {
+            if (!root.activeProject) return
+            entries=conflicts.concat(History.rows(events,root.activeProject.layers,expanded))
+        }
+        function choose(row) {
+            historyMap.layers=[]
+            selected=null
+            stamp.text=row.at
+            if (row.load) {
+                const ticket=++serial
+                const page=events
+                root.request("/v2/projects/"+root.activeProject.id+"/timeline",{before:row.load.before},function(data){
+                    if (!data || ticket!==serial) return
+                    events=History.expandPage(page,row.load,data.events)
+                    redraw()
+                })
+                return
+            }
+            if (row.key) {
+                expanded[row.key]=!expanded[row.key]
+                detail.text=row.from+" → "+row.at
+                redraw()
+                return
+            }
+            selected=row.event || row
+            detail.text=JSON.stringify(selected,null,2)
+        }
+        function cacheKey() {
+            return "history:"+root.activeProject.id+":"+Qt.md5(root.credential)
+        }
+        function download() {
+            if (!root.activeProject || !root.credential) return
+            const key=cacheKey()
+            const ticket=++serial
+            availability="Downloading history…"
+            root.request("/v2/projects/"+root.activeProject.id+"/timeline",{window:{}},function(data) {
+                if (ticket!==serial || !root.activeProject || cacheKey()!==key) return
+                if (!data || data.project!==root.activeProject.id) {
+                    availability="Download failed · existing cache unchanged"
+                    return
+                }
+                try {
+                    root.write(key,data)
+                    useLocal(data)
+                } catch(e) { availability="Cannot store history" }
+            })
+        }
+        function useLocal(data) {
+            offline=data
+            selected=null
+            pluginActions=[]
+            before=""
+            conflicts=[]
+            events=data?History.history(data):[]
+            availability=data?"Cached · "+data.start.slice(0,10)+" – "+data.end.slice(0,16).replace("T"," ")+" UTC":"No cached history"
+            redraw()
+        }
+        function local() {
+            if (!root.activeProject || !root.credential) return
+            serial++
+            useLocal(root.read(cacheKey(),null))
+        }
         property var pluginActions: []
         property var selected: null
         property string before: ""
@@ -388,12 +456,20 @@ Item {
         function load(older) {
             if (!root.activeProject || !visible) return
             const ticket = ++serial
-            root.request("/v2/projects/"+root.activeProject.id+"/timeline",older ? {before:before} : {},function(data) {
+            root.request("/v2/projects/"+root.activeProject.id+"/timeline",older ? {calendar:true,before:before} : {calendar:true},function(data) {
                 if (ticket!==serial) return
-                if (!data) { entries=[]; detail.text="Timeline unavailable"; return }
+                if (!data) {
+                    if (root.credential) local()
+                    else { useLocal(null); detail.text="Sign in to view history" }
+                    return
+                }
+                offline=null
+                availability=""
                 pluginActions=data.actions || []
-                entries=data.conflicts.concat(data.events)
-                before=data.events.length>=200 ? data.events[data.events.length-1].at : ""
+                conflicts=data.conflicts
+                events=older ? events.concat(data.events) : data.events
+                redraw()
+                before=data.before || ""
             })
         }
         function preview(entry) {
@@ -402,12 +478,17 @@ Item {
             const ticket=++serial
             const body={at:stamp.text}
             if (entry) body.entry=entry
-            root.request("/v2/projects/"+root.activeProject.id+"/timeline",body,function(data){
+            function show(data) {
                 if (serial!==ticket) return
                 historyMap.layers=data && !entry ? data.layers : []
                 if (data && entry) { detail.text=JSON.stringify(data.data,null,2); return }
                 detail.text=data ? "Read only · "+data.at+"\n"+data.layers.map(s=>s.table+"\n"+JSON.stringify(s.features,null,2)).join("\n") : "Snapshot unavailable"
-            })
+            }
+            if (offline) {
+                if (!entry) show(History.snapshot(offline,body.at))
+                return
+            }
+            root.request("/v2/projects/"+root.activeProject.id+"/timeline",body,show)
         }
         function decide(choice) {
             if (!selected || !root.activeProject) return
@@ -425,30 +506,32 @@ Item {
             })
         }
         onOpened: load(false)
-        onClosed: { historyMap.layers=[]; pluginActions=[]; serial++; entries=[]; selected=null; detail.text=""; stamp.text=""; root.reconsiderUpdate() }
-        Timer { id: historyRefresh; interval: 300; onTriggered: historyPanel.load(false) }
+        onClosed: { offline=null; availability=""; events=[]; conflicts=[]; expanded={}; historyMap.layers=[]; pluginActions=[]; serial++; entries=[]; selected=null; detail.text=""; stamp.text=""; root.reconsiderUpdate() }
+        Timer { id: historyRefresh; interval: 300; onTriggered: { if (!historyPanel.offline) historyPanel.load(false) } }
         contentItem: Column {
             spacing: 4
-            Label { text: "oneQGIS Timeline"; font.bold: true; padding: 8 }
+            Label { text: "oneQGIS Timeline · UTC"; font.bold: true; padding: 8 }
             Row {
                 Button { text: "Latest"; onClicked: historyPanel.load(false) }
                 Button { text: "Older"; enabled: !!historyPanel.before; onClicked: historyPanel.load(true) }
                 Button { text: "Close"; onClicked: historyPanel.close() }
             }
+            Row {
+                Button { text: "Cache 30 days"; enabled: !!root.credential; onClicked: historyPanel.download() }
+                Button { text: "Cached"; enabled: !!root.credential; onClicked: historyPanel.local() }
+            }
+            Label { text: historyPanel.availability; width: parent.width; wrapMode: Text.Wrap; visible: !!text }
             ListView {
                 width: parent.width
-                height: Math.max(80,parent.height*0.29)
+                height: Math.max(80,parent.height*0.23)
                 clip: true
                 model: historyPanel.entries
                 delegate: Button {
                     width: ListView.view.width
-                    text: modelData.at.slice(0,19).replace("T"," ")+" UTC · "+(modelData.kind || "⚠ Conflict")+" · "+modelData.actor
-                    onClicked: {
-                        historyMap.layers=[]
-                        historyPanel.selected=modelData
-                        stamp.text=modelData.at
-                        detail.text=JSON.stringify(modelData,null,2)
-                    }
+                    text: modelData.label || ("⚠ Conflict · "+modelData.actor)
+                    font.bold: !!modelData.key || !!modelData.heading
+                    flat: !!modelData.event
+                    onClicked: historyPanel.choose(modelData)
                 }
             }
             TextField { id: stamp; width: parent.width; placeholderText: "YYYY-MM-DDTHH:MM:SSZ" }

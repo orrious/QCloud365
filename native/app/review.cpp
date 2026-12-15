@@ -1,6 +1,42 @@
 #include "app.hpp"
 namespace qc {
 namespace {
+// Page by seven active UTC dates. Summarize dense quarters without transferring
+// their feature IDs. The ordinary history cursor still keeps transactions intact.
+Json calendar(Transaction db, const Strings &topics, const string &before) {
+    auto result = db(R"(
+        WITH visible AS NOT MATERIALIZED (
+            SELECT stamp,kind,actor,topic,ref, (stamp AT TIME ZONE 'UTC')::date AS day
+            FROM oneqgis.timeline JOIN oneqgis.boundary USING(xid)
+            WHERE topic IN (SELECT jsonb_array_elements_text($1::jsonb))
+            AND stamp<$2 AND stamp>=(SELECT min(stamp) FROM oneqgis.timeline
+              JOIN oneqgis.boundary USING(xid) WHERE topic=$3 AND kind='project')
+        ), days AS (
+            SELECT DISTINCT day FROM visible ORDER BY day DESC LIMIT 8
+        ), page AS (
+            SELECT *,date_bin('15 minutes',stamp,'2000-01-01 00:00:00+00'::timestamptz) AS slot
+            FROM visible WHERE day IN (SELECT day FROM days ORDER BY day DESC LIMIT 7)
+        ), bins AS (
+            SELECT slot,count(*) AS n,max(stamp) AS last_at,min(stamp) AS first_at
+            FROM page GROUP BY slot
+        ), items AS (
+            SELECT stamp, json_build_object('at', to_char(stamp AT TIME ZONE 'UTC',
+                'YYYY-MM-DD"T"HH24:MI:SS.US')||'+00:00','kind',kind,'actor',actor,
+                'topic',topic,'ref',ref) AS item
+            FROM page JOIN bins USING(slot) WHERE n<=20
+            UNION ALL
+            SELECT last_at,json_build_object('count',n,
+                'at',to_char(last_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US')||'+00:00',
+                'from',to_char(first_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US')||'+00:00',
+                'before',to_char((last_at+interval '1 microsecond') AT TIME ZONE 'UTC',
+                    'YYYY-MM-DD"T"HH24:MI:SS.US')||'+00:00') FROM bins WHERE n>20
+        )
+        SELECT coalesce(json_agg(item ORDER BY stamp DESC),'[]'),
+          CASE WHEN (SELECT count(*) FROM days)>7 THEN
+            to_char((SELECT min(day) FROM page),'YYYY-MM-DD')||'T00:00:00Z' ELSE '' END
+        FROM items)", {Json(topics).dump(), before, topics.front()});
+    return {{"events", Json::parse(result.at())}, {"before", result.at(0, 1)}};
+}
 Json reviews(Transaction db, const User &u, const Project &p, const string &only = "") {
     auto ptr = reinterpret_cast<uintptr_t>(db.conn);
     Strings ids;
@@ -99,6 +135,17 @@ void timeline(Transaction db, const User &u, const Route &route, const Json &bod
         db(R"(SELECT to_char(greatest(clock_timestamp(),max(stamp)) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US')||'+00:00' FROM oneqgis.boundary)")
             .at();
     db("SELECT pg_advisory_unlock_shared(365,7)");
+    if (body.contains("window")) {
+        const auto &options = body.at("window");
+        require(options.is_object() && body.size() == 1, "Invalid history window");
+        auto end = options.contains("end") ? timestamp(db, str(options, "end")) : now;
+        auto start = options.contains("start") ? timestamp(db, str(options, "start")) :
+            timestamp(db, db(R"(SELECT to_char(($1::timestamptz AT TIME ZONE 'UTC') - interval '30 days',
+                              'YYYY-MM-DD"T"HH24:MI:SS.US')||'Z')", {end}).at());
+        require(start <= end && end <= now, "Invalid history range");
+        reply.json(offlineWindow(db, u, p, options, start, end));
+        return;
+    }
     auto actions = db("SELECT key,spec FROM oneqgis.extension WHERE installed AND enabled AND "
                       "(spec->'triggers') ? 'timeline' ORDER BY key");
     Strings keys;
@@ -112,6 +159,14 @@ void timeline(Transaction db, const User &u, const Route &route, const Json &bod
         for (auto &s : p.meta.at("layers"))
             topics.push_back("layer:" + str(s, "id"));
         auto before = body.contains("before") ? timestamp(db, str(body, "before")) : now;
+        if (body.value("calendar", false)) {
+            auto page = calendar(db, topics, before);
+            page["now"] = now;
+            page["actions"] = keys;
+            page["conflicts"] = reviews(db, u, p);
+            reply.json(page);
+            return;
+        }
         reply.json({{"now", now},
                     {"actions", keys},
                     {"events", Json::parse(history(ptr, topics, before))},

@@ -49,9 +49,9 @@ Files unzip(const string &blob) {
 }
 string archive(const string &name) {
     bool field = name == "oneQGIS-QField.zip";
-    Strings paths = field ? Strings{"main.qml", "LayerSync.qml", "metadata.txt"}
+    Strings paths = field ? Strings{"main.qml", "LayerSync.qml", "History.js", "metadata.txt"}
                           : Strings{"__init__.py",   "metadata.txt", "plugin.py",  "outbox.py",
-                                    "registered.py", "design.py",    "timeline.py"};
+                                    "registered.py", "design.py",    "timeline.py", "offline.py"};
     Files files;
     for (auto &path : paths) {
         string data = file((field ? "qfield/" : "qgis/oneqgis/") + path);

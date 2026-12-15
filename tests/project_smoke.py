@@ -206,3 +206,48 @@ with closing(psycopg2.connect('')) as db,db.cursor() as c:
     c.execute("""SELECT name FROM survey_test."Road network" ORDER BY code""")
     assert c.fetchall()==[('second',),('grouped',)]
 print('PASS: grouped review preserves order, rejects stale versions and replays once')
+
+# The same window provides baseline/current state, edits, leaves and tombstones.
+call(endpoint+'/timeline',403,{'window':{}},bearer=partial)
+for invalid in ({'bbox':[40,0,10,2]}, {'start':deleted,'end':point}):
+    call(endpoint+'/timeline',400,{'window':invalid},bearer=office)
+def road_events(data):
+    return next(layer['events'] for layer in data['layers'] if layer['id']==road['id'])
+window = timeline({'window':{'start':point,'end':deleted}})
+assert (window['start'],window['end'])==(point,deleted)
+assert all('sensitive' not in d['xml'] and 'readOnly="1"' in d['xml'] for d in window['designs'])
+events = [e for e in road_events(window) if e['uid']=='test']
+assert [e['kind'] for e in events]==['insert','delete']
+assert json.loads(events[0]['value'])['name']=='old' and events[1]['value'] is None
+with closing(psycopg2.connect('')) as db,db.cursor() as c:
+    with db:
+        c.execute("""INSERT INTO survey_test."Road network"(code,name,shape)
+            VALUES('tile','inside',ST_GeomFromText('LINESTRING(-2000 0,2000 0)',3857))""")
+    start=timeline()['events'][0]['at']
+    with db:
+        c.execute("""UPDATE survey_test."Road network" SET shape=ST_Translate(shape,50000,0),
+            name='outside' WHERE code='tile'""")
+    with db:
+        c.execute("""UPDATE survey_test."Road network" SET shape=ST_Translate(shape,-50000,0),
+            name='returned' WHERE code='tile'""")
+    with db:
+        c.execute("""DELETE FROM survey_test."Road network" WHERE code='tile'""")
+area = timeline({'window':{'start':start,'bbox':[-.01,-.01,.01,.01]}})
+events = [e for e in road_events(area) if e['uid']=='tile']
+assert [e['kind'] for e in events]==['insert','leave','update','delete'],events
+assert events[1]['value'] is None and events[3]['value'] is None
+assert json.loads(events[0]['value'])['shape']['coordinates'][0][0]==-2000
+print('PASS: authorized history windows, complete geometry, exits, reentry and deletion')
+
+# One direct SQL transaction should yield one marker, even across the API page size.
+with closing(psycopg2.connect('')) as db,db,db.cursor() as c:
+    c.execute("""INSERT INTO survey_test."Road network"(code,name)
+                 SELECT 'busy-'||i,'bulk' FROM generate_series(1,250) i""")
+calendar = timeline({'calendar':True})
+marker = calendar['events'][0]
+assert marker['count']>=250 and 'ref' not in marker
+details = timeline({'before':marker['before']})['events']
+assert len([e for e in details if e['ref'].startswith('busy-')])==250
+assert marker['at']==details[0]['at']
+call(endpoint+'/timeline',403,{'calendar':True},bearer=partial)
+print('PASS: calendar groups dense intervals and expands a complete 250-feature transaction')

@@ -152,6 +152,7 @@ std::pair<Json, string> prepare(Transaction, const User &, const string &);
 Json publish(Transaction, const User &, const Project &, const Json &, bool prefer = false);
 Json design(Transaction, const User &, const Project &, const Json &);
 string section(const string &, const string &, const string &);
+Json offlineWindow(Transaction, const User &, const Project &, const Json &, const string &, const string &);
 void timeline(Transaction, const User &, const Route &, const Json &, Reply &);
 Json demo(Transaction, const User &, const Json &, bool, const Strings &clients = {"QGIS", "QField"});
 void validateDemo(const Json &, const Strings &);
