@@ -1,6 +1,8 @@
 #include "app.hpp"
 #include "oidc.hpp"
 #include "offline.hpp"
+#include "maps.hpp"
+#include "database.hpp"
 #include <arpa/inet.h>
 #include <csignal>
 #include <curl/curl.h>
@@ -26,6 +28,7 @@ struct RequestContext {
     string event;
     User user;
     Reply reply;
+    MapRequest map;
     void management(Transaction db, const string &payload) {
         auto ptr = reinterpret_cast<uintptr_t>(db.conn);
         auto &op = route.endpoint;
@@ -104,6 +107,7 @@ struct RequestContext {
         data["plugins"] = pluginCatalog(db);
         data["connected"] = connected();
         data["oidc"] = oidcEnabled();
+        data["maps"] = !renderer.empty();
         data["catalog"] = projectInventory(db);
         data["users"] = userInventory(db);
         reply.json(data);
@@ -138,7 +142,19 @@ struct RequestContext {
             return;
         }
         auto &[device, actor, editable] = user;
-        std::tie(device, actor, editable) = authenticate(ptr, request.values("Authorization"));
+        auto auth = request.values("Authorization");
+        // Browsers may also send cached Basic credentials from the admin dashboard.
+        // Those credentials never confer map access.
+        bool browser = auth.empty() || (auth.size() == 1 && auth.front().starts_with("Basic "));
+        if (oidcEnabled() && browser && (op == "map_image" || op == "auth_logout")) {
+            if (op == "auth_logout") {
+                permit(request.values("Origin") == Strings{origin} &&
+                       request.values("X-oneQGIS") == Strings{"signin"});
+                route.sessionCookie = "; Max-Age=0";
+            }
+            auth = {"Bearer " + browserToken(request)};
+        }
+        std::tie(device, actor, editable) = authenticate(ptr, auth);
         audit.update({{"device", device}, {"auth", oidcEnabled() ? "oidc" : "bearer"}, {"actor", actor}});
         if (op == "auth_logout") {
             permit(oidcEnabled());
@@ -156,7 +172,14 @@ struct RequestContext {
         }
         if (route.guarded && db("SELECT enabled FROM oneqgis.settings FOR SHARE").at() != "t")
             throw Paused{};
-        if (op == "access") {
+        if (op == "auth_browser") {
+            permit(oidcEnabled() && !renderer.empty() && request.values("Origin") == Strings{origin} &&
+                   request.values("X-oneQGIS") == Strings{"signin"});
+            route.sessionCookie = auth.front().substr(7);
+        } else if (op == "map_wms" || op == "map_image") {
+            audit["project"] = ref;
+            map.prepare(db, user, route, request, reply);
+        } else if (op == "access") {
             permit(oidcEnabled());
             reply.json(accessStatus(db,user,Json::parse(payload)));
         } else if (op == "layer_review") {
@@ -229,6 +252,24 @@ struct RequestContext {
             return;
         }
         auto &op = route.endpoint;
+        if (databaseSetup) {
+            if (op == "home") {
+                reply.type = "html";
+                reply.data = page("web/database.html");
+            } else if (op == "database_setup") {
+                require(payload.size() == req.length, "Incomplete request body");
+                route.body_size(req.values("Content-Length"), false, req.values("Origin"),
+                                req.values("X-oneQGIS"), origin);
+                audit["auth"] = "setup";
+                finishDatabaseSetup(Json::parse(payload));
+                reply.json({{"adminSetup", needsAdminSetup()}});
+            } else if (op == "ready")
+                reply.json({{"setup","database"}});
+            else
+                error(503, "Complete PostGIS setup first.");
+            return;
+        }
+        if (op == "database_setup") throw Forbidden("Setup is closed");
         if (route.management) {
             if (op == "admin_setup") {
                 require(payload.size() == req.length, "Incomplete request body");
@@ -251,6 +292,21 @@ struct RequestContext {
             if (op == "home")
                 log("admin.authenticated", audit);
         }
+        if (op == "map_method") {
+            error(405);
+            return;
+        }
+        if (op.starts_with("map_")) {
+            if (renderer.empty() || !uuid(route.ref)) {
+                error(404);
+                return;
+            }
+            if (op == "map_page") {
+                reply.type = "html";
+                reply.data = replace(page("web/map.html"), "/* OIDC */", oidcEnabled() ? "true" : "false");
+                return;
+            }
+        }
         if (op == "signin") {
             permit(oidcEnabled());
             reply.type = "html";
@@ -260,6 +316,7 @@ struct RequestContext {
         if (op == "timeline_page") {
             reply.type = "html";
             reply.data = replace(page("web/timeline.html"), "/* HISTORY */", file("qfield/History.js"));
+            reply.data = replace(reply.data, "/* MAPS */", renderer.empty() ? "false" : "true");
             if (oidcEnabled())
                 reply.data = replace(reply.data, "id=\"oidc\" hidden", "id=\"oidc\"");
             return;
@@ -300,11 +357,13 @@ struct RequestContext {
         {
             Session session;
             // Visibility checks and all subsequent journal reads share one MVCC snapshot.
-            if (oidcEnabled() && !route.management)
+            if ((oidcEnabled() && !route.management) || op == "map_image" || op == "map_wms")
                 session.db()("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
             execute(session, req, payload);
             session.commit();
         }
+        if (op == "map_image" || op == "map_wms")
+            map.render(route.ref, reply);
         if (!event.empty()) {
             change.update(audit);
             log(event, change);
@@ -576,11 +635,13 @@ int main(int argc, char **argv) {
         }
         if (argc == 2 && string(argv[1]) == "--health")
             return health();
-        install();
-        if (argc == 2 && string(argv[1]) == "--install")
-            return 0;
-        startAdmin();
-        startEvents();
+        configureDatabase();
+        if (!databaseSetup) {
+            install();
+            if (argc == 2 && string(argv[1]) == "--install") return 0;
+            startAdmin();
+            startEvents();
+        } else if (argc == 2 && string(argv[1]) == "--install") return 1;
 #ifdef ONEQGIS_REPLAY
         Server server("127.0.0.1", proxy ? 8766 : 8765);
 #else

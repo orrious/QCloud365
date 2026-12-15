@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "oidc.hpp"
+#include "maps.hpp"
 #include <openssl/rand.h>
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -364,7 +365,11 @@ void events(Channel &channel, const Request &req, Json &audit) {
                 return;
         Clock::time_point expires;
         try {
-            expires = client.authorize(Json::parse(ws.message));
+            auto auth = Json::parse(ws.message);
+            if (oidcEnabled() && !renderer.empty() && origins == Strings{origin} &&
+                auth.is_object() && auth.size() == 1 && auth.contains("project"))
+                auth["token"] = browserToken(req);
+            expires = client.authorize(auth);
         } catch (const Unauthorized &) {
             log("auth.failed", audit, true);
             ws.deny();

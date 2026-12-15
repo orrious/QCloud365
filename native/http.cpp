@@ -1,6 +1,7 @@
 #include "http.hpp"
 #include <algorithm>
 #include <charconv>
+#include <cctype>
 
 namespace qc {
 using Body = Route::Body;
@@ -11,7 +12,7 @@ Route route(const string& method, const string& path, const Strings& plugins) {
     Route result;
     result.management = target=="/" || target.starts_with("/admin/") || target.starts_with("/plugins/");
     // Derive log labels only from constants, including on a method mismatch.
-    // Query strings have never been accepted as part of the API.
+    // Only browser callbacks and map requests have a query string.
     auto match = [&](bool allowed, const string& label, const string& endpoint,
                      const string& ref="", Body body=Body::none) {
         result.label = label;
@@ -29,11 +30,31 @@ Route route(const string& method, const string& path, const Strings& plugins) {
         if (get) result.endpoint = "signin";
         return result;
     }
-    for (const string name : {"start", "complete", "exchange", "refresh", "logout"})
+    if (target.starts_with("/maps/")) {
+        result.label = "/maps/*";
+        auto suffix = target.find('/',6);
+        auto action = suffix == string::npos ? "" : target.substr(suffix);
+        if (!get) result.endpoint = "map_method";
+        if (get && (action.empty() || action=="/image" || action=="/wms")) {
+            // A WMS query sent to the viewer URL must never get an HTML login page.
+            if (action.empty() && target!=path) {
+                auto query = path.substr(target.size()+1);
+                for (auto &c : query) c = std::toupper(static_cast<unsigned char>(c));
+                if (query.find("REQUEST=")!=string::npos || query.find("SERVICE=")!=string::npos)
+                    action = "/wms";
+            }
+            result.endpoint = action.empty() ? "map_page" : action=="/image" ? "map_image" : "map_wms";
+            result.ref = target.substr(6,suffix-6);
+            result.guarded = !action.empty();
+        }
+        return result;
+    }
+    for (const string name : {"browser", "start", "complete", "exchange", "refresh", "logout"})
         if (target=="/auth/"+name)
             return match(post, target, "auth_"+name, "", Body::project);
     if (target=="/ready") return match(get,"/ready","ready");
     if (target=="/timeline") return match(get,"/timeline","timeline_page");
+    if (target=="/admin/database") return match(post,target,"database_setup","",Body::settings);
     if (target=="/admin/setup") return match(post,target,"admin_setup","",Body::settings);
     if (target=="/admin/events") return match(get,"/admin/events","dashboard_events");
     if (target=="/v2/events") return match(get,"/v2/events","client_events");
@@ -92,13 +113,19 @@ size_t Route::body_size(const Strings& lengths, bool transfer_encoded, const Str
 
 std::vector<std::pair<string,string>> Route::headers(int status, const string& type, size_t length) const {
     std::vector<std::pair<string,string>> fields{
-        {"Content-Type",type=="html" ? "text/html; charset=utf-8" : type=="zip" ? "application/zip" : "application/json"},
+        {"Content-Type",type=="html" ? "text/html; charset=utf-8" : type=="zip" ? "application/zip" :
+                        type=="png" ? "image/png" : type=="xml" ? "application/xml" : "application/json"},
         {"X-Content-Type-Options","nosniff"},
         {"Referrer-Policy","no-referrer"},
         {"Content-Security-Policy","default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'"},
         {"Content-Length",std::to_string(length)},
         {"Cache-Control","no-store"}
     };
+    if (endpoint=="map_page")
+        for (auto &[key,value] : fields)
+            if (key=="Content-Security-Policy") value+="; img-src 'self' blob:";
+    if (status==200 && !sessionCookie.empty())
+        fields.emplace_back("Set-Cookie", "__Host-oneQGIS="+sessionCookie+"; Path=/; Secure; HttpOnly; SameSite=Lax");
     if (status==401)
         fields.emplace_back("WWW-Authenticate",management ? "Basic realm=\"oneQGIS\"" : "Bearer realm=\"oneQGIS\"");
     return fields;

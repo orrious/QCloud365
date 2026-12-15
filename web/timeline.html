@@ -34,6 +34,13 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;margin:0}
 (()=>{
 const $=id=>document.getElementById(id), status=s=>$('state').textContent=s;
 let token='',pid='',socket,epoch=0,serial=0,sequence=0,selected=null,timer,live=true,before;
+const maps=/* MAPS */;
+async function browserSession(){
+ if(!maps||$('oidc').hidden)return;
+ const r=await fetch('/auth/browser',{method:'POST',redirect:'error',
+  headers:{'X-oneQGIS':'signin','Content-Type':'application/json',Authorization:'Bearer '+token},body:'{}'});
+ if(!r.ok)throw Error('Could not start map session');
+}
 let renewal='',renewTimer;
 function setSession(session){
  clearTimeout(renewTimer);
@@ -51,7 +58,7 @@ async function renewSession(){
   if(!r.ok){setSession({});reset();status('Session expired. Sign in again.');return}
   const next=await r.json();
   if(key!==renewal)return;
-  setSession(next);
+  setSession(next);await browserSession();
   if(pid){
    const old=socket;socket=null;old?.close();connect();
   }
@@ -123,6 +130,12 @@ async function preview(at,isLive=false){
  clear();live=isLive;const n=serial;
  $('title').textContent=(live?'Live preview · ':'Read only · ')+at;
  $('at').value=at.slice(0,23).replace(/\+.*$/,'');
+ if(maps){
+  const link=document.createElement('a');
+  link.href='/maps/'+pid+(live?'':'?'+new URLSearchParams({at}));
+  link.className='button primary';link.target='_blank';link.rel='noopener';
+  link.textContent=live?'Open live map':'Open historical map';$('controls').append(link);
+ }
  button('controls','Download read-only QGIS project',async()=>{
   const blob=await request({at,download:true});
   const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download='History-'+at.replaceAll(':','-')+'.zip';link.click();
@@ -238,6 +251,7 @@ $('login').onsubmit=async e=>{
    setSession(await r.json());
   }
   projects=(await request()).projects;
+  await browserSession();
   for(const p of projects)$('project').add(new Option(p.name,p.id));
   if(projects.length)$('project').onchange();else status('No available projects');
  }catch(e){status(e.message)}

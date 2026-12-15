@@ -11,7 +11,7 @@ cd "$dir"
 sh ci/config.sh
 cat >> .env <<ENV
 COMPOSE_PROJECT_NAME=oneqgis-bench-$(date +%s)-$$
-COMPOSE_FILE=compose.yaml:benchmark.yaml
+COMPOSE_FILE=compose.yaml:compose.local-db.yaml:benchmark.yaml
 PUBLIC_URL=https://proxy
 HOST_PORT=0
 ONEQGIS_SCHEMAS=bench

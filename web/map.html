@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project map · oneQGIS</title>
+<style>
+/* THEME */
+main{max-width:1320px;margin:auto;padding:16px}
+#canvas{background:white;box-shadow:var(--shadow);overflow:auto}
+img{display:block;width:100%;max-height:calc(100dvh - 190px);object-fit:contain}
+#status{margin:8px 0}
+#login{max-width:360px}
+</style>
+<header><!-- BRAND --><strong>oneQGIS</strong> Project map
+<a href="/timeline">Timeline</a></header>
+<main>
+<div class="row"><h1 id="title"></h1><div class="actions">
+<a class="button" id="live" hidden>Live map</a>
+<button id="refresh">Refresh</button><button id="logout" hidden>Sign out</button>
+</div></div>
+<p role="status" id="status">Checking access…</p>
+<form id="login" class="card" hidden>
+<label>oneQGIS token<input type="password" autocomplete="off" required id="token"></label>
+<button class="primary">Open map</button>
+</form>
+<div id="canvas" hidden><img id="map" alt="Read-only QGIS Server map"></div>
+</main>
+<script>
+'use strict';
+const oidc=/* OIDC */, $=id=>document.getElementById(id);
+const path=location.pathname, project=path.split('/')[2], params=new URLSearchParams(location.search);
+const at=params.get('at'), valid=!params.toString() || (Array.from(params).length===1 && !!at && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(at));
+const status=text=>$('status').textContent=text;
+$('title').textContent=at?'Read only · '+at:'Live map · Read only';
+$('live').href=path;
+$('live').hidden=!at;
+let token='', socket, timer, image, current=0, pending=false, busy=false;
+function clear(){
+ $('canvas').hidden=true;
+ $('map').removeAttribute('src');
+ if(image)URL.revokeObjectURL(image);
+ image=null;
+}
+function disconnect(){
+ clearTimeout(timer);
+ const old=socket;socket=null;old?.close();
+ current++;busy=pending=false;clear();
+}
+function signIn(){
+ const target=new URLSearchParams({map:project});
+ if(at)target.set('at',at);
+ location.replace('/signin?'+target);
+}
+async function render(){
+ if(busy){pending=true;return}
+ busy=true;
+ const n=current;
+ try{
+  const response=await fetch(path+'/image'+location.search,{redirect:'error',headers:token?{Authorization:'Bearer '+token}:{}});
+  if(n!==current)return;
+  if(response.status===401){
+   disconnect();
+   if(oidc){
+    if(!sessionStorage.getItem('oneqgis.map.login'))return signIn();
+    sessionStorage.removeItem('oneqgis.map.login');
+    status('Session unavailable. Allow cookies and refresh to sign in.');
+   }else{$('login').hidden=false;status('Enter a valid oneQGIS token.')}
+   return;
+  }
+  sessionStorage.removeItem('oneqgis.map.login');
+  if(response.status===403){disconnect();status('Access denied for this project or revision.');return}
+  if(!response.ok){
+   clear();
+   status(({400:'The selected revision is unavailable.',413:'This project exceeds the renderer size limit.',
+    422:'No visible layers or unsupported map design.'})[response.status]||'Map unavailable. Try refreshing.');
+   return;
+  }
+  const blob=await response.blob();
+  if(n!==current)return;
+  clear();image=URL.createObjectURL(blob);$('map').src=image;$('canvas').hidden=false;
+  $('logout').hidden=false;
+  status(at?'Historical snapshot · UTC':'Updated '+new Date().toLocaleTimeString());
+ }catch{if(n===current){clear();status('Connection lost. Refresh to retry.')}}
+ finally{if(n===current){busy=false;if(pending){pending=false;render()}}}
+}
+function connect(){
+ disconnect();
+ let ready=false;
+ const ws=socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/v2/events');
+ ws.onopen=()=>{if(ws===socket)ws.send(JSON.stringify(token?{token,project}:{project}))};
+ ws.onmessage=event=>{
+  if(ws!==socket)return;
+  const {type}=JSON.parse(event.data);
+  if(type==='ready')ready=true;
+  if(type==='access'){clear();current++;busy=pending=false}
+  if(['ready','access','settings','projects','layer'].includes(type))render();
+ };
+ ws.onclose=event=>{
+  if(ws!==socket)return;
+  disconnect();
+  // A denied WebSocket carries no credentials or reasons. Use HTTP to
+  // distinguish sign-in from missing project permissions.
+  if(!ready||event.code===1008){render();return}
+  status('Reconnecting…');timer=setTimeout(connect,2000);
+ };
+}
+$('login').onsubmit=e=>{e.preventDefault();token=$('token').value;$('token').value='';$('login').hidden=true;connect()};
+$('refresh').onclick=()=>{if(valid)connect()};
+$('logout').onclick=async()=>{
+ disconnect();token='';$('logout').hidden=true;
+ if(oidc){
+  try{
+   const r=await fetch('/auth/logout',{method:'POST',redirect:'error',headers:{'X-oneQGIS':'signin','Content-Type':'application/json'},body:'{}'});
+   if(!r.ok&&r.status!==401)throw Error();
+  }catch{status('Could not confirm sign-out. Try again.');$('logout').hidden=false;return}
+ }else $('login').hidden=false;
+ status('Signed out.');
+};
+if(!valid)status('Invalid revision. Use a UTC timestamp.');
+else if(oidc)connect();
+else{$('login').hidden=false;status('Enter a oneQGIS token to open the map.')}
+</script></html>

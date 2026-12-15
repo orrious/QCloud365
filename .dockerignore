@@ -9,5 +9,6 @@
 !qfield/
 !native/
 !ci/config.cpp
+!ci/ddl.sql
 **/__pycache__
 native/*.md

@@ -16,6 +16,12 @@
 const get=id=>document.getElementById(id), key='oneqgis.signin';
 const query=new URLSearchParams(location.search);
 history.replaceState(null,'','/signin');
+// Only resume a local project URL. Never accept a caller-supplied redirect.
+let map=query.get('map'), at=query.get('at');
+function mapPath(id,time){
+ if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id))throw Error();
+ return '/maps/'+id+(time?'?'+new URLSearchParams({at:time}):'');
+}
 async function post(action,body){
  const response=await fetch('/auth/'+action,{method:'POST',redirect:'error',
    headers:{'Content-Type':'application/json','X-oneQGIS':'signin'},body:JSON.stringify(body)});
@@ -29,8 +35,9 @@ function failed(){
 get('start').onclick=async()=>{
  get('start').hidden=true;
  try{
+  if(map)mapPath(map,at);
   const {url,state,verifier}=await post('start',{});
-  sessionStorage.setItem(key,JSON.stringify({state,verifier}));
+  sessionStorage.setItem(key,JSON.stringify({state,verifier,map,at}));
   location.assign(url);
  }catch{failed()}
 };
@@ -41,8 +48,18 @@ async function complete(){
   const pending=JSON.parse(sessionStorage.getItem(key));
   sessionStorage.removeItem(key);
   if(query.has('error')||!pending||query.get('state')!==pending.state||!query.get('code')) throw Error();
+  ({map,at}=pending);delete pending.map;delete pending.at;
   if(query.has('iss')) pending.iss=query.get('iss');
   const result=await post('complete',{...pending,code:query.get('code')});
+  if(map){
+   const path=mapPath(map,at);
+   const {token}=await post('exchange',{code:result.code});
+   const response=await fetch('/auth/browser',{method:'POST',redirect:'error',
+    headers:{'X-oneQGIS':'signin','Content-Type':'application/json',Authorization:'Bearer '+token},body:'{}'});
+   if(!response.ok)throw Error();
+   sessionStorage.setItem('oneqgis.map.login','1');
+   location.replace(path);return;
+  }
   get('value').value=result.code;
   get('handoff').hidden=false;
   get('message').textContent='Paste this code into oneQGIS in QGIS, QField or the timeline within 90 seconds. Keep it private.';
@@ -50,5 +67,6 @@ async function complete(){
   setTimeout(()=>location.replace('/signin'),90000);
  }catch{failed()}
 }
-if(query.size) complete();
+if(map&&!query.has('code')&&!query.has('state'))get('start').click();
+else if(query.toString())complete();
 </script></body></html>

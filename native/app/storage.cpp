@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "database.hpp"
 #include <ctime>
 #include <iomanip>
 
@@ -25,6 +26,7 @@ void log(const string &event, Json fields, bool warning) {
     std::cout << fields.dump(-1, ' ', true, Json::error_handler_t::replace) << std::endl;
 }
 Connection connect() {
+    if (!databaseFile.empty()) return databaseConnection(runtimeConfig);
     Connection conn(PQconnectdb("connect_timeout=3 keepalives_idle=30 keepalives_interval=10 "
                                 "keepalives_count=3 client_encoding=UTF8"),
                     PQfinish);
@@ -101,6 +103,11 @@ void install() {
     idle.reserve(capacity());
     Session s;
     auto db = s.db();
+    installSchema(db);
+    s.commit();
+}
+
+void installSchema(Transaction db) {
     db("SELECT pg_advisory_xact_lock(365)");
     if (db("SELECT to_regclass('oneqgis.project') IS NULL").at() == "t") {
         sql(db.conn, file("schema.sql"));
@@ -116,6 +123,5 @@ void install() {
            "(name text PRIMARY KEY, metadata jsonb, content bytea NOT NULL)");
     }
     scan(db);
-    s.commit();
 }
 } // namespace qc

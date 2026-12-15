@@ -11,6 +11,8 @@ struct Route {
     bool guarded = false;
     enum class Body { none, settings, project, layer, demo } body = Body::none;
 
+    string sessionCookie;
+
     size_t body_size(const Strings& lengths, bool transfer_encoded, const Strings& origins,
                      const Strings& markers, const string& origin) const;
     std::vector<std::pair<string,string>> headers(int status, const string& type, size_t length) const;

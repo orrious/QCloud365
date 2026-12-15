@@ -6,7 +6,7 @@ Use a dedicated HTTPS hostname at the site root. Both examples use a private tes
 
 Your Nginx instance keeps its certificate, key, renewal job and TLS policy. oneQGIS needs no certificate files in this mode.
 
-1. From the repository root, run `sh ci/config.sh` once for a fresh installation. Use a fresh `oneqgis_pgdata` volume with the matching server and client release.
+1. Choose a PostGIS server reachable from the app. Review [database setup](DATABASE.md) for TLS trust and the overlay required by older bundled deployments.
 2. Add the following to `.env`, replacing the example with your external address. Include any nonstandard HTTPS port. Omit paths and query strings.
 
    ```dotenv
@@ -15,7 +15,7 @@ Your Nginx instance keeps its certificate, key, renewal job and TLS policy. oneQ
 
 3. Start or update the containers with `docker compose up --build --wait -d`. On the same host, the upstream is `http://127.0.0.1:8765`. The application requires the configured Host and a single X-Forwarded-Proto value of https. It ignores client-supplied forwarded hostnames.
 4. Include [nginx.conf](nginx.conf) in your existing TLS server block. If you already have a location for /, merge its directives. Replace the allow list with your trusted client or VPN addresses. Keep the deny rule. The snippet preserves the original host and overwrites forwarded headers. Redirect HTTP to HTTPS at your proxy. Validate with `nginx -t` and reload using your normal procedure.
-5. On first start, run `docker compose logs --no-color app | grep admin.setup_required | tail -1` on a trusted terminal. Open your configured HTTPS URL, enter the latest `setup_password` and set the permanent **admin** password. Sign in with that new password. Download the QGIS and QField ZIPs under **Client plugins**. Install those packages on the clients. An address change requires new downloads. Synchronize pending edits before switching endpoints.
+5. Complete [first-run PostGIS setup](DATABASE.md) at the site root. For a new administrator, run `docker compose logs --no-color app | grep admin.setup_required | tail -1` on a trusted terminal. Open your configured HTTPS URL, enter the latest `setup_password` and set the permanent **admin** password. Sign in with that new password. Download the QGIS and QField ZIPs under **Client plugins**. Install those packages on the clients. An address change requires new downloads. Synchronize pending edits before switching endpoints.
 
 If Nginx runs in a separate Docker container, loopback refers to that container. Attach the proxy and the app to a shared private network and change the upstream to `http://app:8765` using the app's network alias. Keep PostGIS on the internal Compose network. If the proxy runs on another host, protect the upstream hop with TLS or a private encrypted tunnel. Do not expose the HTTP listener publicly.
 

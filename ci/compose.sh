@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 unset PUBLIC_URL DB_PASSWORD APP_PASSWORD COMPOSE_ENV_FILES
 export COMPOSE_PROJECT_NAME="oneqgisci-$(date +%s)-$$-$RANDOM"
-export COMPOSE_FILE=compose.yaml:compose.plugins.yaml:compose.ci.yaml HOST_PORT=0
+export COMPOSE_FILE=compose.yaml:compose.local-db.yaml:compose.plugins.yaml:compose.ci.yaml HOST_PORT=0
 export ONEQGIS_SCHEMAS=survey_test ONEQGIS_PROJECT_SCHEMAS=survey_test
 export ONEQGIS_PROJECT_EDITORS=office,integration
 sh ci/config.sh

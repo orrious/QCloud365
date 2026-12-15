@@ -1,31 +1,22 @@
 # Local agent handoff for the private oneQGIS test instance
 
-The deployment task may still be called **Deploy private QCloud365 test instance**. The repository is [orrious/oneQGIS](https://github.com/orrious/oneQGIS). Use `main` containing application commit `7167c37` from `feature/empty-start-qgis-theme`. This update adds the QGIS Server-style catalog, native PostgreSQL project management and a Users tab. It does not require QGIS Server.
+## First-run setup and optional project maps
+
+Use the `feature/authorized-project-maps` checkout for these changes. **Leave the database and runtime login for the administrator to choose in the [PostGIS wizard](DATABASE.md).** Do not generate a new .env, run createdb or load sample data. Keep the existing private URL, nginx TLS and authentication overlays. Add [the private renderer overlay](QGIS-SERVER-PLAN.md) for maps. Never proxy its internal port. A separate QGIS Server serving /ows/ can stay independent.
+
+If this is an existing bundled installation, preserve the original Compose name, database volume and credentials. Add `-f compose.local-db.yaml` after `-f compose.yaml` for that installation. Use a separate Compose project and loopback port to test first-run setup alongside it. Do not replace a working database.
 
 ## Update the running test instance
 
 1. Identify the checkout, Compose project name, active Compose files, environment file, database volume and private URL used by the running instance. Check `git status -sb` and `git remote get-url origin`. Preserve local edits, credentials, nginx TLS, published ports and any site-specific overrides. If the checkout has diverged, report the differences before replacing anything.
-2. Fetch and verify the release. From a clean checkout tracking this repository, run the following.
-
-   ```sh
-   git fetch origin main
-   git switch main
-   git merge --ff-only origin/main
-   git merge-base --is-ancestor 7167c37 HEAD
-   git rev-parse --short HEAD
-   ```
-
+2. Verify the selected branch contains `web/database.html` and `compose.qgis-server.yaml`. Inspect local changes before updating the checkout.
 3. Back up the test database before updating. The app initializes its schema on startup. Reuse the existing database, Compose project name and admin credentials. Do not remove volumes, regenerate the existing .env, or load test fixtures. If this is an older QCloud365 database with a different schema, report that mismatch before switching the deployment.
-4. Rebuild the app using the existing Compose invocation and its original flags. For example, on a default local deployment with a healthy database, run the following.
-
-   ```sh
-   docker compose up -d --build --wait --no-deps app
-   docker compose ps
-   ```
-
-   Keep all active overlays. In particular, an [OpenID deployment](OPENID.md) needs `-f compose.yaml -f compose.oidc.yaml` plus its existing overrides. Omitting the OpenID overlay changes authentication to local device tokens. Leave the [nginx reverse proxy](README.md) in place. Check the private URL's `/ready` endpoint for HTTP 200.
+4. Rebuild with the site's original Compose project, environment file and overlays. Keep nginx TLS. Use `compose.oidc.yaml` for OpenID. Omitting it changes authentication to local device tokens. Add `compose.qgis-server.yaml` to enable maps. Check that `docker compose config --services` with those files lists the expected services before starting anything. A new external-database deployment should list only `app` and, when enabled, `qgis-server`.
+5. Check the private URL's `/ready` response. HTTP 200 with `{"setup":"database"}` means the wizard is waiting for the administrator. Share the root URL and the log event name `database.setup_required` without sharing the password. After setup, expect HTTP 200 with `{}`.
 
 ## What to verify
+
+- **Map access** Open an authorized project and an earlier revision from the timeline. Confirm that OpenID returns to that revision and reopening it reuses the browser session. Direct WMS without a bearer token should return 401. The separate QGIS Server should have no public route to oneQGIS snapshots.
 
 - **Projects** shows a green toolbar, a lime footer and **Create project**. A fresh database shows **No projects yet**. Existing native projects should remain visible. Legacy sample rows may remain in older databases, but the dashboard should no longer show the two-point demo. Use a fresh client profile to exclude old cached downloads.
 - **Project storage** defaults to `oneqgis_projects.qgis_projects`. An explicit `ONEQGIS_PROJECT_SCHEMAS` list replaces the default. If creation is unavailable, check that the list includes a writable project table without row-level security. Layer discovery uses `ONEQGIS_SCHEMAS` separately. See [project setup](../layers/PROJECTS.md).

@@ -9,6 +9,7 @@ unset PYTHONOPTIMIZE
 work=$(mktemp -d)
 export PGHOST="$work" PGDATABASE=oneqgis_test
 cleanup() {
+  if [[ -n "${renderer_pid:-}" ]]; then kill "$renderer_pid" || true; fi
   if [[ -n "${proxy_pid:-}" ]]; then kill "$proxy_pid" || true; fi
   if [[ -e "$work/db/postmaster.pid" ]]; then
     pg_ctl -D "$work/db" -m fast stop
@@ -26,7 +27,8 @@ REPLAY=1 bash native/app/build.sh
 python3 tests/check_packages.py
 python3 -m unittest discover -s tests -v
 initdb -D "$work/db" --auth-local=peer --auth-host=reject --locale=C.UTF-8 >/dev/null
-pg_ctl -D "$work/db" -l "$work/server.log" -o "-k $work -h ''" start || { cat "$work/server.log"; exit 1; }
+sed -i '1i hostssl all wizard_admin,wizard_app 127.0.0.1/32 scram-sha-256' "$work/db/pg_hba.conf"
+pg_ctl -D "$work/db" -l "$work/server.log" -o "-k $work -h 127.0.0.1 -c ssl=on -c ssl_cert_file=/tmp/test-tls/server.crt -c ssl_key_file=/tmp/test-tls/server.key" start || { cat "$work/server.log"; exit 1; }
 run_replay() {
 createdb "$PGDATABASE"
 psql -X -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis' -c 'SELECT version(), postgis_lib_version()'
@@ -35,10 +37,24 @@ timeout 300 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/r
 
 export PUBLIC_URL=https://127.0.0.1:8765
 export TLS_CERT=/tmp/test-tls/server.crt TLS_KEY=/tmp/test-tls/server.key
+PGDATABASE=postgres REPLAY_DIR="$work" timeout 60 python3 tests/database_setup.py
+export ONEQGIS_RENDERER_URL=http://127.0.0.1:8767
+QT_QPA_PLATFORM=offscreen QGIS_SERVER_LOG_LEVEL=2 gunicorn --chdir extensions/qgis-server \
+  --bind=127.0.0.1:8767 --workers=2 --no-control-socket --worker-class=sync gateway:application &
+renderer_pid=$!
+curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$ONEQGIS_RENDERER_URL/ready"
+export PGDATABASE=oneqgis_maps_test
+createdb "$PGDATABASE"
+psql -X -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis"
+ONEQGIS_SCHEMAS=survey_test ONEQGIS_PROJECT_SCHEMAS=survey_test REPLAY_DIR="$work" \
+  timeout 120 python3 tests/maps_replay.py
+
 export PGDATABASE=oneqgis_identity_test
 createdb "$PGDATABASE"
 psql -X -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis"
-timeout 120 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/oidc_smoke.py
+ONEQGIS_TEST_BROWSER=1 timeout 150 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/oidc_smoke.py
+kill "$renderer_pid"
+unset renderer_pid ONEQGIS_RENDERER_URL
 timeout 90 python3 tests/dex_smoke.py
 export PGDATABASE=oneqgis_test
 echo "Testing direct HTTPS"

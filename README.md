@@ -22,7 +22,7 @@ The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The configur
 
 ## Multi-layer projects
 
-[Optional QGIS Server integration plan](deploy/QGIS-SERVER-PLAN.md) records the deferred rendering proof of concept.
+[Optional QGIS Server maps](deploy/QGIS-SERVER-PLAN.md) render authorized live projects and read-only timeline revisions.
 
 [Project timeline and conflict resolution](layers/TIMELINE.md) covers the left sidebar, read-only snapshots, review permissions and server plugin actions.
 
@@ -49,16 +49,14 @@ Use the plugin ZIPs from the authenticated management dashboard for HTTPS. The f
 
 ## Run locally
 
-Use Docker with Compose v2 on Linux. Start in the repository root. No host Python or database installation is needed.
+Use Docker Compose v2 and a reachable PostgreSQL server with PostGIS available. The [database wizard](deploy/DATABASE.md) configures the connection. For an existing bundled deployment, keep the `compose.local-db.yaml` overlay and the original volume.
 
 ```bash
-sh ci/config.sh
 docker compose up --build --wait -d
+docker compose logs --no-color app | grep database.setup_required | tail -1
 ```
 
-Run the configuration script once. It builds a small C++ container to generate separate PostgreSQL passwords for the database owner and application role. The script creates a local, Git-ignored `.env` file with owner-only permissions and refuses to overwrite it. Keep this file with your deployment.
-
-The database initializes its roles only on the first start. The default Compose project is `oneqgis`. PostgreSQL uses database `oneqgis`, schema `oneqgis`, and application role `oneqgis_app`. Data persists in `oneqgis_pgdata` with no published database port. The configuration variables use the `ONEQGIS_` prefix.
+Open [oneQGIS setup](http://127.0.0.1:8765/). Enter the temporary database setup password, server address, database name and runtime credentials. Enable the separate setup account only when provisioning is needed. After initialization, continue to administrator setup.
 
 On first start, retrieve the temporary setup password from Docker logs on a trusted terminal.
 

@@ -26,8 +26,10 @@ FROM ubuntu:26.04 AS runtime
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends libpq5 libsqlite3-0 libzip5 libpugixml1v5 libcurl4t64 libwslay1 ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,target=/source --mount=from=compiler,source=/src,target=/build \
-    cp /build/oneqgis-server /source/schema.sql . && \
+    install -d -m 0700 -o 10001 -g 10001 /var/lib/oneqgis && \
+    cp /build/oneqgis-server /source/schema.sql /source/ci/ddl.sql . && \
     cp -r /source/layers /source/integrations /source/web /source/seed /source/qgis /source/qfield . && \
-    chmod -R a+rX schema.sql layers integrations web seed qgis qfield
+    chmod -R a+rX schema.sql ddl.sql layers integrations web seed qgis qfield
+ENV ONEQGIS_DATABASE_FILE=/var/lib/oneqgis/connection.json PGSSLROOTCERT=system
 USER 10001:10001
 CMD ["/app/oneqgis-server"]

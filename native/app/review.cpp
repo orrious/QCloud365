@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "maps.hpp"
 #include "../visibility.hpp"
 #include "offline.hpp"
 namespace qc {
@@ -134,6 +135,13 @@ string timestamp(Transaction db, const string &value) {
         .at();
 }
 } // namespace
+string readOnlySnapshot(Transaction db, const Json &layers, const string &xml, const string &at) {
+    Files files = {{"History.qgs", xml}};
+    for (auto &s : layers)
+        files[str(s, "id") + ".gpkg"] = generate(db, describe(s, false), true, at);
+    return zip(files);
+}
+
 void timeline(Transaction db, const User &u, const Route &route, const Json &body, Reply &reply) {
     auto ptr = reinterpret_cast<uintptr_t>(db.conn);
     bool deciding = route.endpoint == "project_resolve";
@@ -203,10 +211,7 @@ void timeline(Transaction db, const User &u, const Route &route, const Json &bod
     require(row.size() && !row.is_null(0, 0), "No project snapshot at this time");
     auto [layers, xml] = prepare(db, {u.device, u.actor, false}, unhex(row.at()));
     if (!body.contains("entry") && body.value("download", false)) {
-        Files files = {{"History.qgs", xml}};
-        for (auto &s : layers)
-            files[str(s, "id") + ".gpkg"] = generate(db, describe(s, false), true, at);
-        reply.binary(zip(files));
+        reply.binary(readOnlySnapshot(db, layers, xml, at));
         return;
     }
     for (auto &s : layers)

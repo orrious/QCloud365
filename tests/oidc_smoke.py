@@ -15,7 +15,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from uuid import uuid4
@@ -33,6 +33,7 @@ public = key.public_key().public_numbers()
 codes = {}
 grants = {}
 next_claims = {}
+browser_logins = []
 
 
 def b64(raw):
@@ -56,7 +57,18 @@ class Provider(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self):
-        if self.path == '/tenant/.well-known/openid-configuration':
+        if self.path.startswith('/tenant/authorize?'):
+            query=parse_qs(urlsplit(self.path).query)
+            assert query['redirect_uri']==[origin+'/signin']
+            code=secrets.token_urlsafe()
+            now=int(time.time())
+            browser_logins.append(True)
+            codes[code]=(query['code_challenge'][0],dict(iss=issuer,aud='desktop',iat=now,
+                exp=now+300,sub='person',nonce=query['nonce'][0],groups=['writers']),False)
+            self.send_response(302)
+            self.send_header('Location',origin+'/signin?'+urlencode(dict(code=code,state=query['state'][0])))
+            self.end_headers()
+        elif self.path == '/tenant/.well-known/openid-configuration':
             self.send(dict(issuer=issuer, authorization_endpoint=issuer+'/authorize',
                            token_endpoint=issuer+'/token', jwks_uri=issuer+'/keys'))
         else:
@@ -169,6 +181,16 @@ def clients(db):
             c.execute('GRANT SELECT ON survey.stops TO oq_reader; ALTER TABLE survey.stops DISABLE ROW LEVEL SECURITY')
 
 
+def browser(token):
+    headers = {'Origin':origin, 'X-oneQGIS':'signin', 'Authorization':'Bearer '+token}
+    req = Request(origin+'/auth/browser',data=b'{}',headers=headers)
+    with urlopen(req) as res:
+        cookie = res.headers['Set-Cookie']
+        assert cookie.startswith('__Host-oneQGIS=')
+        assert all(v in cookie for v in ('Secure','HttpOnly','SameSite=Lax','Path=/'))
+        return cookie.split(';')[0]
+
+
 def policies(db, token, other, layer):
     import sqlite3
     lid = layer['id']
@@ -202,6 +224,38 @@ def policies(db, token, other, layer):
     calendar = call(timeline,dict(calendar=True),token)
     assert all(e.get('ref')!='2' for e in calendar['events'])
     at=calendar['now']
+    if os.getenv('ONEQGIS_RENDERER_URL'):
+        page = '/maps/'+meta['id']
+        query = dict(REQUEST='GetMap',LAYERS='stops',CRS='EPSG:3857',WIDTH=256,HEIGHT=256,BBOX='0,0,25,25')
+        cookie = browser(token)
+        def image(url, status=200, auth=None):
+            try:
+                response = urlopen(Request(origin+page+url,headers=auth or {'Cookie':cookie}),timeout=20)
+            except HTTPError as e:
+                response = e
+            with response:
+                assert response.status == status, (url,status,response.status)
+                if status == 401:
+                    assert response.headers['WWW-Authenticate'].startswith('Bearer')
+                if status == 200:
+                    assert response.headers['Content-Type']=='image/png'
+                return response.read()
+        def wms(status=200):
+            return [image('/wms?'+urlencode(params),status,{'Authorization':'Bearer '+token})
+                    for params in (query,dict(query,AT=at))]
+        image('/wms?'+urlencode(query),401)  # Browser cookies never authorize direct WMS.
+        image('/image',401,{'Cookie':'unrelated=x'})
+        image('/image',auth={'Cookie':cookie,'Authorization':'Basic YWRtaW46ZmFrZQ=='})
+        image('/image?'+urlencode({'at':at}))
+        image('/image')
+        if os.getenv('ONEQGIS_TEST_BROWSER'):
+            subprocess.run([sys.executable,'tests/browser_smoke.py',origin+page+'?'+urlencode(dict(at=at))],
+                           env=dict(os.environ,QTWEBENGINE_DISABLE_SANDBOX='1'),check=True,timeout=25)
+            assert len(browser_logins)==1
+            print('PASS: historical URL resumes after browser PKCE, reload reuses the active session')
+        first = wms()
+        assert first[0]==first[1]
+        admin('/auth/browser',403,{},origin='https://other.invalid',bearer=token)
     snapshot=call(timeline,dict(at=at),token)
     assert set(snapshot['layers'][0]['features'])=={'1'}
     assert {e['uid'] for e in call(timeline,dict(window={}),token)['layers'][0]['events']}=={'1'}
@@ -217,12 +271,17 @@ def policies(db, token, other, layer):
     call(route+'/sync',command(edit),token,403)
     call(route+'/sync',command(dict(edit,uid='2',rev=1)),token,403)
     sql('ALTER POLICY by_role ON survey.stops USING (id=2)')
+    if os.getenv('ONEQGIS_RENDERER_URL'):
+        second = wms()
+        assert second[0]==second[1] and first[0]!=second[0]
     assert inventory()['remove']==['1']
     delta=call(route+'/sync',dict(pull,known={'1':2}),token)
     assert delta['features']['1']==dict(v=None,rev=0,evict=True)
     assert delta['features']['2']['v']['name']=='Hidden'
     assert set(call(timeline,dict(at=at),token)['layers'][0]['features'])=={'2'}
     sql('REVOKE SELECT ON survey.stops FROM oq_reader')
+    if os.getenv('ONEQGIS_RENDERER_URL'):
+        wms(403)
     assert inventory()==dict(state='revoked')
     call(route+'/sync',pull,token,403)
     masked, = call('/v2/projects',token=token)['projects']
@@ -255,10 +314,20 @@ def policies(db, token, other, layer):
     assert len([e for e in call(timeline,dict(calendar=True),token)['events'] if e.get('ref')=='1'])==1
     sql("ALTER TABLE survey.stops DISABLE ROW LEVEL SECURITY")
     sql("ALTER TABLE survey.qgis_projects ENABLE ROW LEVEL SECURITY")
+    if os.getenv('ONEQGIS_RENDERER_URL'):
+        wms(403)
+        image('/image',403)
     assert call('/v2/projects',token=token)['projects']==[]
     call(timeline,dict(at=at),token,403)
     sql("CREATE POLICY view_plan ON survey.qgis_projects USING (name='Plan')")
     assert len(call('/v2/projects',token=token)['projects'])==1
+    if os.getenv('ONEQGIS_RENDERER_URL'):
+        logout = browser(login()['token'])
+        req=Request(origin+'/auth/logout',data=b'{}',headers={'Cookie':logout,'X-oneQGIS':'signin','Origin':origin})
+        with urlopen(req) as res:
+            assert 'Max-Age=0' in res.headers['Set-Cookie']
+        image('/image',401,{'Cookie':logout})
+        print('PASS: cookie session, direct WMS challenge, live and historical RLS and revocation')
     print('PASS: current role RLS, external policy and ACL changes, sync, cache, snapshots and review')
 
 

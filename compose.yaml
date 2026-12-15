@@ -1,25 +1,7 @@
 name: oneqgis
 services:
-  db:
-    image: postgis/postgis:17-3.5
-    environment:
-      POSTGRES_DB: oneqgis
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Generate .env first}
-      APP_PASSWORD: ${APP_PASSWORD:?Generate .env first}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./ci/init-db.sh:/docker-entrypoint-initdb.d/30-app.sh:ro
-      - ./ci/ddl.sql:/docker-entrypoint-initdb.d/31-events.sql:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d oneqgis"]
-      interval: 3s
-      timeout: 3s
-      retries: 30
   app:
     build: .
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
       PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8765}
       ONEQGIS_SCHEMAS: ${ONEQGIS_SCHEMAS:-}
@@ -27,10 +9,10 @@ services:
       ONEQGIS_PROJECT_SCHEMAS: ${ONEQGIS_PROJECT_SCHEMAS:-}
       ONEQGIS_PROJECT_HOSTS: ${ONEQGIS_PROJECT_HOSTS:-}
       ONEQGIS_PROJECT_EDITORS: ${ONEQGIS_PROJECT_EDITORS:-}
-      PGHOST: db
-      PGUSER: oneqgis_app
-      PGDATABASE: oneqgis
-      PGPASSWORD: ${APP_PASSWORD:?Generate .env first}
+      ONEQGIS_DATABASE_FILE: /var/lib/oneqgis/connection.json
+      PGSSLROOTCERT: ${PGSSLROOTCERT:-system}
+    volumes:
+      - configuration:/var/lib/oneqgis
     ports:
       - "127.0.0.1:${HOST_PORT:-8765}:8765"
     read_only: true
@@ -41,4 +23,4 @@ services:
       timeout: 3s
       retries: 12
 volumes:
-  pgdata:
+  configuration:

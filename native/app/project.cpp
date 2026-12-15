@@ -285,6 +285,7 @@ void attachLayers(Transaction db, Node root, const Strings &ids) {
 } // namespace
 
 Json projectInventory(Transaction db) {
+    auto database=db("SELECT current_database()").at();
     Json items=Json::array(), targets=Json::array();
     for (const auto &schema:projectSchemas) {
         auto table=storageTable(db,schema);
@@ -297,6 +298,7 @@ Json projectInventory(Transaction db) {
             Json item={{"schema",schema},{"name",rows.at(i)},{"revision",rows.at(i,1)},
                        {"title",rows.is_null(i,3)?rows.at(i):rows.at(i,3)},
                        {"description",rows.is_null(i,4)?"":rows.at(i,4)},{"permissions",caps}};
+            item["id"]=pid(database,schema,rows.at(i));
             if (!rows.is_null(i,2)) item["modified"]=rows.at(i,2);
             if (!rows.is_null(i,5)) item["layers"]=Json::parse(rows.at(i,5));
             items.push_back(item);

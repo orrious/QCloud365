@@ -223,6 +223,10 @@ function showProjects(){
   if(p.description)card.append(node('p',p.description))
   if(Array.isArray(p.layers))card.append(node('small',p.layers.length+' layer'+(p.layers.length===1?'':'s')))
   if(p.modified)card.append(node('small','Modified '+new Date(p.modified).toLocaleString()))
+  if(data.maps){
+   const link=node('a','Open map','button')
+   link.href='/maps/'+p.id;buttons.append(link)
+  }
   if(p.permissions.edit)action(buttons,'Edit',()=>editProject(p),'edit')
   if(p.permissions.remove)action(buttons,'Delete',()=>removeItem('projects',p),'danger')
   if(!buttons.childElementCount)buttons.append(node('small','Read-only'))
