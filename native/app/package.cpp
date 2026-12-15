@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "oidc.hpp"
 #include "templates.hpp"
 #include <sqlite3.h>
 #include <zip.h>
@@ -60,6 +61,11 @@ string archive(const string &name) {
                     "Invalid client endpoint");
             data = replace(data, local, origin);
             string cache = field ? "oneQGIS_demo" : "oneqgis-demo";
+            if (oidcEnabled()) {
+                data = field ? replace(data, "bool oidc: false", "bool oidc: true")
+                             : replace(data, "OIDC = False", "OIDC = True");
+                data = replace(data, cache, cache + "-oidc");
+            }
             if (origin != local)
                 data = replace(data, cache, cache + "-" + hash(origin).substr(0, 16));
         }
@@ -163,7 +169,7 @@ string augment(const string &input) {
     return zip(entries);
 }
 Json describe(Json spec, bool editable) {
-    spec["editable"] = editable;
+    spec["editable"] = editable && spec.value("editable", true);
     spec["fields"] = Json::array();
     static const Files types = {{"smallint", "INTEGER"},
                                 {"integer", "INTEGER"},

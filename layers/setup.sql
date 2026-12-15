@@ -36,3 +36,20 @@ CREATE TABLE IF NOT EXISTS oneqgis.admin_password (
     verifier bytea NOT NULL CHECK (octet_length(verifier)=32),
     changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+
+-- No provider access tokens, refresh tokens or plaintext client credentials.
+CREATE TABLE IF NOT EXISTS oneqgis.signin (
+    state_hash text PRIMARY KEY,
+    challenge text NOT NULL,
+    nonce text NOT NULL,
+    config_hash text NOT NULL,
+    expires_at timestamptz NOT NULL DEFAULT now() + interval '5 minutes'
+);
+CREATE TABLE IF NOT EXISTS oneqgis.identity_session (
+    session_id bigint PRIMARY KEY REFERENCES oneqgis.device ON DELETE CASCADE,
+    config_hash text NOT NULL,
+    role_name text NOT NULL,
+    role_id oid NOT NULL,
+    membership jsonb NOT NULL,
+    pending_until timestamptz
+);

@@ -76,9 +76,17 @@ string table(const Transaction& db, const Json& spec) {
 // triggers after acquiring the table lock, before accessing feature history.
 Json available(const Transaction& db, const Strings& schemas, std::optional<int64_t> device,
                const OptionalText& wanted = {}) {
-    auto rows = db(R"(SELECT l.id,l.relation,l.definition FROM oneqgis.layer l
-        WHERE ($1='' OR EXISTS (SELECT FROM oneqgis.layer_access a
+    auto rows = db(R"(SELECT l.id,l.relation,l.definition,
+            CASE WHEN i.role_id IS NOT NULL THEN has_table_privilege(i.role_id,l.relation,'INSERT,UPDATE,DELETE') END
+        FROM oneqgis.layer l
+        LEFT JOIN oneqgis.identity_session i ON i.session_id=nullif($1,'')::bigint
+        JOIN pg_class c ON c.oid=l.relation
+        WHERE ($1='' OR (i.session_id IS NULL AND EXISTS (SELECT FROM oneqgis.layer_access a
             WHERE a.layer=l.id AND a.device=nullif($1,'')::bigint))
+            OR (i.role_name=current_setting('oneqgis.mapped_role',true)
+                AND has_schema_privilege(i.role_id,c.relnamespace,'USAGE')
+                AND has_table_privilege(i.role_id,l.relation,'SELECT')
+                AND NOT pg_has_role(i.role_id,c.relowner,'USAGE')))
         AND ($2='' OR l.id=nullif($2,'')::uuid)
         AND (SELECT count(*) FROM pg_trigger WHERE tgrelid=l.relation AND tgenabled IN ('O','A')
             AND tgname IN ('oneqgis_row','oneqgis_truncate')
@@ -92,6 +100,7 @@ Json available(const Transaction& db, const Strings& schemas, std::optional<int6
         if (it==live.end() || it->second!=Json::parse(rows.at(i,2))) continue;
         auto spec = it->second;
         spec["id"] = rows.at(i);
+        if (!rows.is_null(i,3)) spec["editable"] = rows.at(i,3)=="t";
         result.push_back(std::move(spec));
     }
     return result;

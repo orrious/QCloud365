@@ -1,4 +1,5 @@
 #include "receipt.hpp"
+#include "role.hpp"
 #include "db.hpp"
 #include <algorithm>
 #include <map>
@@ -80,6 +81,12 @@ struct Layer {
         revision(edit.at("rev"));
         require((kind=="insert" || kind=="update" || kind=="delete") &&
                 (kind=="insert")== (edit.at("rev")==0), "Invalid operation or revision");
+        if (oidcEnabled()) {
+            auto privilege = kind=="insert" ? "INSERT" : kind=="delete" ? "DELETE" : "UPDATE";
+            if (db("SELECT has_table_privilege(current_setting('oneqgis.mapped_role')::name,"
+                   "$1::regclass,$2)", {table,privilege}).at() != "t")
+                throw Forbidden("Operation denied");
+        }
         auto& patch = edit.at("changes");
         require(patch.is_object() && !(kind=="delete" && !patch.empty()) &&
                 !(kind=="update" && patch.empty()), "Invalid fields");
@@ -168,7 +175,7 @@ struct Layer {
                 sql = "UPDATE "+table+" SET "+join(clauses)+" WHERE "+pk+"="+bind(uid);
             }
         }
-        auto changed = db(sql+" RETURNING "+pk+"::text",args);
+        auto changed = sourceWrite(db,sql+" RETURNING "+pk+"::text",args);
         require(changed.size()==1, "Feature unavailable");
         auto row = db(R"(SELECT rev,ephemeral_id FROM oneqgis.feature_history
             WHERE layer=$1 AND uid=$2 AND transaction_id=pg_current_xact_id()
@@ -268,7 +275,7 @@ string exchange(uintptr_t conn, const string& metadata, const string& payload,
     if (body.size()==3 && body.contains("known") && body.contains("conflict"))
         return layer.pull(body);
     require(body.size()==2 && body.contains("edits"), "Invalid exchange");
-    if (!editable) throw Forbidden("Read only");
+    if (!editable || !layer.spec.value("editable", true)) throw Forbidden("Read only");
     return layer.push(std::move(body),actor);
 }
 

@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "../role.hpp"
 #include <pugixml.hpp>
 namespace qc {
 namespace {
@@ -199,7 +200,12 @@ std::vector<Project> projects(Transaction db, const User &user, const string &wa
     string database = db("SELECT current_database()").at();
     for (auto &schema : projectSchemas) {
         string table = db.quote(schema) + ".qgis_projects";
-        if (db("SELECT to_regclass($1) IS NULL", {table}).at() == "t")
+        if (db(R"(SELECT NOT EXISTS (SELECT FROM pg_class c WHERE c.oid=to_regclass($1)
+            AND (nullif(current_setting('oneqgis.mapped_role',true),'') IS NULL OR
+                (NOT c.relrowsecurity AND has_schema_privilege(nullif(current_setting('oneqgis.mapped_role',true),'')::name,c.relnamespace,'USAGE')
+                AND has_table_privilege(nullif(current_setting('oneqgis.mapped_role',true),'')::name,c.oid,'SELECT')
+                AND NOT pg_has_role(nullif(current_setting('oneqgis.mapped_role',true),'')::name,c.relowner,'USAGE')))))",
+            {table}).at() == "t")
             continue;
         auto rows = db("SELECT name FROM " + table + " WHERE octet_length(content)<=33554432 ORDER BY name");
         for (int i = 0; i < rows.size(); i++) {
@@ -424,7 +430,7 @@ Json publish(Transaction db, const User &user, const Project &p, const Json &bod
     auto output = zip(entries);
     require(output.size() <= 33554432 && entries[path].size() <= 33554432, "Project too large");
     db("SELECT set_config('oneqgis.client',$1,true)", {user.actor});
-    db("UPDATE " + p.table +
+    sourceWrite(db, "UPDATE " + p.table +
            " SET "
            "content=decode($1,'hex'),metadata=metadata||jsonb_build_object('last_modified_time',now(),'last_"
            "modified_user',$2::text) WHERE name=$3",

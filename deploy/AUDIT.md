@@ -9,9 +9,9 @@ docker compose logs --no-log-prefix --no-color --follow app
 
 Each record includes a UTC timestamp in `time`, `level`, `service` and `event`.
 Use `request_id` to join HTTP, administration and WebSocket events. A
-WebSocket retains its request ID until it closes. The current compatibility
-API records a credential's assigned actor and device ID. The actor label is
-not an independently verified human identity.
+WebSocket retains its request ID until it closes. OIDC sessions use a stable
+issuer and subject hash as the actor. The demo uses an administrator-assigned
+actor label and device ID.
 
 | Event | Meaning |
 | --- | --- |
@@ -21,6 +21,8 @@ not an independently verified human identity.
 | `http.request` | The server selected a response status. Includes a route template and method. The optional `held` flag identifies held commands. |
 | `admin.authenticated` | The administrator authenticated to the dashboard. Each Basic request is independently verified. |
 | `auth.failed`, `access.denied` | Authentication or authorization failed. An expired or revoked bearer credential is identified when presented. |
+| `oidc.authenticated` | A verified identity received a one-time sign-in code. Includes actor, approved database role and session ID. |
+| `session.issued`, `session.revoked` | A client exchanged a code or signed out of its session. |
 | `session.opened`, `session.closed` | A scoped WebSocket session opened or ended. Expiry is recorded on close. |
 | `credential.issued`, `credential.revoked` | The administration transaction committed. Issuance includes the approved layer IDs and write flag. |
 | `plugin.enable`, `plugin.disable`, `plugin.run`, `settings.updated`, `layers.scanned` | An administrative change or request committed. A queued plugin run may still fail. |

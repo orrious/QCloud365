@@ -1,0 +1,83 @@
+# User sign-in with OpenID Connect
+
+Use the [OIDC overlay](../compose.oidc.yaml) to sign in to oneQGIS through your organization's browser login. This switches the data API, timeline, downloads and WebSockets to user sessions. Legacy device credentials and the shared two-point demo are disabled in this mode. The local admin account still controls setup and management.
+
+## Register a client
+
+1. Set the public HTTPS origin, for example `https://gis.example.org`. Configure [nginx or direct TLS](README.md) first. Keep credentials, callback query strings and single-use download URLs out of access logs.
+2. Register an Authorization Code client with the exact redirect URI `https://gis.example.org/signin`. Enable PKCE S256, query response mode and RS256 ID tokens. Use a public client or a confidential client with `client_secret_basic`. The client belongs to the oneQGIS service. Both native clients use the system browser.
+3. Use the exact HTTPS issuer from discovery. The issuer must publish its authorization endpoint, token endpoint and JWKS URI at its OpenID configuration URL. Use the provider's subjects for this client. If groups will grant permissions, configure the provider to include a string array in the signed ID token. Configure any required scope. No permissions come from an email address, an unsigned header, or a client-supplied role.
+4. Create a private configuration directory outside the checkout, readable by container UID 10001. Create `roles.json` there. For a confidential client also create a file called `client-secret` with only the client secret.
+
+Example environment for the nginx deployment
+
+```dotenv
+PUBLIC_URL=https://gis.example.org
+ONEQGIS_OIDC_ISSUER=https://login.example.org/realms/gis
+ONEQGIS_OIDC_CLIENT_ID=oneqgis
+ONEQGIS_OIDC_SCOPE="openid groups"
+ONEQGIS_OIDC_GROUPS_CLAIM=groups
+ONEQGIS_OIDC_CONFIG_DIR=/srv/oneqgis/identity
+ONEQGIS_SCHEMAS=survey
+ONEQGIS_PROJECT_SCHEMAS=routes_project
+```
+
+For confidential clients, add `ONEQGIS_OIDC_SECRET_FILE=/run/oneqgis/client-secret`. For a private issuer CA, mount its PEM bundle in the same directory and set `ONEQGIS_OIDC_CA_FILE=/run/oneqgis/ca.pem`. TLS certificate and hostname validation remain enabled. The default scope is `openid`.
+
+## Map approved PostgreSQL roles
+
+This example gives one subject read access and grants editing through membership in a provider group. The group also works independently. A DBA provisions the roles and memberships once on the database used by the service.
+
+```json
+{
+  "users": {"provider-subject-123": "gis_reader"},
+  "groups": {"field-team": "gis_editor"},
+  "combined": [
+    {"members": ["gis_reader", "gis_editor"], "role": "gis_reader_editor"}
+  ]
+}
+```
+
+Example for new roles on PostgreSQL 17, assuming the source tables have already been [registered](../layers/README.md)
+
+```sql
+CREATE ROLE gis_reader NOLOGIN;
+CREATE ROLE gis_editor NOLOGIN;
+CREATE ROLE gis_reader_editor NOLOGIN;
+GRANT USAGE ON SCHEMA survey, routes_project TO gis_reader, gis_editor;
+GRANT SELECT ON survey.stops, routes_project.qgis_projects TO gis_reader, gis_editor;
+GRANT INSERT, UPDATE, DELETE ON survey.stops TO gis_editor;
+GRANT gis_reader, gis_editor TO gis_reader_editor;
+GRANT gis_reader, gis_editor, gis_reader_editor TO oneqgis_app
+  WITH INHERIT FALSE, SET TRUE;
+```
+
+Grant sequence usage separately if the table needs it. For an existing approved role, omit its creation and review its existing privileges first. The service does not change PostgreSQL passwords, LOGIN or role memberships. Grant the application only the ability to assume the intended roles. Use a restricted application login with no administrative or bypass privileges.
+
+A single match selects its mapped role. Multiple matches require one exact `combined` entry with a DBA-approved role inheriting every matched role. No match, a missing combination, a privileged role path, access to the private oneQGIS schema, or loss of the required membership denies access. Review all effective privileges of aggregate roles, including grants made independently of oneQGIS. A database role can be shared. The author of edits and owner of retry receipts is always the stable `oidc:` hash of the issuer and subject. To grant project design edits, include this actor in `ONEQGIS_PROJECT_EDITORS` and grant update on the project table's content and metadata columns.
+
+The service checks schema and table grants before exposing the registered layers and their history. A project requires read access to its project table and every referenced layer. The application keeps the internal journal private, switching PostgreSQL roles with `SET LOCAL ROLE` for source writes. Tables owned by the selected role and tables protected by row-level security are withheld. This release supports one configured database and issuer per deployment.
+
+## Start and sign in
+
+```sh
+docker compose -f compose.yaml -f compose.oidc.yaml up --build --wait -d
+```
+
+Use the same overlay on every deployment. Removing it re-enables the local demo and any still-valid device credentials. Recreate the app after changing mappings. Changes to the issuer, client or mappings invalidate existing OIDC sessions. A removed PostgreSQL grant takes effect on the next access. Changes to identity-provider groups are picked up at the next sign-in. Revoke active sessions in the dashboard for immediate offboarding.
+
+Download fresh client ZIPs from the administrator dashboard. The ZIPs in `dist/` are for the local demo.
+
+- In QGIS, select **Plugins → oneQGIS → Sign in**.
+- In QField, open **oneQGIS projects → Open sign-in page**.
+- In the web timeline, follow **Sign in**.
+
+Sign in through the browser. Paste the single-use code into the requesting client within 90 seconds. Never send it to someone else. The client exchanges it for an in-memory bearer credential. Sign in separately on each client. Each native profile binds its working copies to the first OIDC account and refuses another account's sign-in. Use separate application or OS profiles for different users. Logging out leaves local copies and unsent edits on disk.
+
+## Protocol and limits
+
+The browser stores the state and PKCE verifier in session storage for the callback. The service records a five-minute, single-use challenge. It validates the ID token signature against the issuer's public keys, checks issuer, audience, authorized party, nonce and time bounds, then issues a single-use handoff code. The service stores only digests of handoff codes and oneQGIS bearer credentials. Provider tokens are never sent to the GIS clients.
+
+An integration exchanges the browser code with `POST /auth/exchange` and JSON `{"code":"oq1.…"}`. Use the returned `token` as a bearer credential. `actor` identifies the author and `expires` gives the session deadline. Use authenticated `POST /auth/logout` with an empty JSON object to revoke that session. Sessions expire at the earlier of ID token expiry and one hour. Sign in again to resume. There is no silent refresh or provider-wide logout. Sign-out cannot recall offline copies.
+
+The Ubuntu test runs [an isolated HTTPS issuer and PostGIS fixture](../tests/oidc_smoke.py). Confirm your provider's claims, redirect registration and grants in staging before deploying real data.

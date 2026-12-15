@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "oidc.hpp"
 #include <openssl/rand.h>
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -49,6 +50,23 @@ struct Client {
         for (auto &s : p.meta.at("layers"))
             topics.insert("layer:" + str(s, "id"));
     }
+    void recheck() {
+        if (!oidcEnabled() || admin)
+            return;
+        Session s;
+        auto db = s.db();
+        auto id = to_string(user.device);
+        permit(db("SELECT 1 FROM oneqgis.device WHERE id=$1 AND NOT revoked "
+                  "AND expires_at>clock_timestamp()", {id}).size());
+        checkIdentity(db, user.device);
+        if (!projectId.empty())
+            project(db, user, projectId);
+        else
+            for (auto &topic : topics)
+                if (topic.starts_with("layer:"))
+                    resolve(s.ptr, schemas, user.device, topic.substr(6));
+        s.commit();
+    }
     Clock::time_point authorize(const Json &auth) {
         Session session;
         auto db = session.db();
@@ -56,6 +74,7 @@ struct Client {
                auth.at("token").is_string());
         std::tie(user.device, user.actor, user.editable) =
             authenticate(session.ptr, {"Bearer " + str(auth, "token")});
+        checkIdentity(db, user.device);
         auto now = Clock::now();
         auto lifetime =
             std::stoll(db("SELECT floor(1000*extract(epoch from expires_at-clock_timestamp()))::bigint FROM "
@@ -71,7 +90,7 @@ struct Client {
             name = str(s, "schema") + "." + str(s, "table");
             topics.insert("layer:" + str(s, "id"));
         } else {
-            permit(auth.contains("demo") && auth.at("demo") == true);
+            permit(!oidcEnabled() && auth.contains("demo") && auth.at("demo") == true);
             name = "oneQGIS demo";
             topics.insert("demo");
         }
@@ -236,10 +255,13 @@ void stream(Frames &ws, Client &s, Clock::time_point expires) {
             if (!s.projectId.empty() && (topics.contains("catalog") || topics.contains(s.projectTopic))) {
                 auto before = s.version;
                 Session session;
+                checkIdentity(session.db(), s.user.device);
                 s.refresh(session.db());
                 session.commit();
                 changed |= s.version != before;
             }
+            if (changed)
+                s.recheck();
             if (changed)
                 ws.frame(Json{{"type", "projects"}, {"project", s.projectId}}.dump());
             for (auto &t : topics) {
@@ -253,6 +275,7 @@ void stream(Frames &ws, Client &s, Clock::time_point expires) {
             }
         }
         if (Clock::now() >= flush) {
+            s.recheck();
             for (auto &topic : delayed)
                 if (s.topics.contains(topic))
                     ws.frame(Json{{"type", "layer"}, {"layer", topic.substr(6)}}.dump());

@@ -24,6 +24,14 @@ Route route(const string& method, const string& path, const Strings& plugins) {
         return result;
     };
     if (target=="/") return match(get,"/","home");
+    if (target=="/signin") {
+        result.label = "/signin";
+        if (get) result.endpoint = "signin";
+        return result;
+    }
+    for (const string name : {"start", "complete", "exchange", "logout"})
+        if (target=="/auth/"+name)
+            return match(post, target, "auth_"+name, "", Body::project);
     if (target=="/ready") return match(get,"/ready","ready");
     if (target=="/timeline") return match(get,"/timeline","timeline_page");
     if (target=="/admin/setup") return match(post,target,"admin_setup","",Body::settings);
@@ -85,6 +93,7 @@ std::vector<std::pair<string,string>> Route::headers(int status, const string& t
     std::vector<std::pair<string,string>> fields{
         {"Content-Type",type=="html" ? "text/html; charset=utf-8" : type=="zip" ? "application/zip" : "application/json"},
         {"X-Content-Type-Options","nosniff"},
+        {"Referrer-Policy","no-referrer"},
         {"Content-Security-Policy","default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'"},
         {"Content-Length",std::to_string(length)},
         {"Cache-Control","no-store"}

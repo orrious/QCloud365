@@ -39,8 +39,9 @@ Requests check the live layer definition, triggers and grants before
 and after locking a table. All edits in one command commit together.
 Feature edits, project changes and review decisions share UUID locks and
 actor-bound receipts. Responses and administrative audit records follow
-commit. The service retains the existing device-token access model and
-excludes RLS-enabled tables. OIDC and delegated PostgreSQL roles remain open.
+commit. The [OpenID Connect overlay](../deploy/OPENID.md) authenticates people and
+maps users and groups to PostgreSQL roles. The base demo uses device tokens.
+Both configurations exclude RLS-enabled tables.
 
 ## Working copies and history
 

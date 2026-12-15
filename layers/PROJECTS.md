@@ -15,7 +15,7 @@ Use a trusted QGIS author and a disposable database for this prototype. QGIS sav
 | ONEQGIS_PROJECT_HOSTS | db,db.example.org | Host aliases used by the source layers for this same database |
 | ONEQGIS_PROJECT_EDITORS | office | Trusted device actor names permitted to change the shared design |
 
-4. Issue a device token with grants for **every** referenced layer. Grant edit access to field and office editors. Anyone with all the layer grants can read the project. The editor list controls design editing separately. Treat devices with an allowlisted actor name as trusted authors.
+4. In [OIDC mode](../deploy/OPENID.md), grant the mapped role access to the project table and **every** referenced layer. For the local demo, issue a device token with grants for **every** referenced layer. Grant edit access to field and office editors. Anyone with all the layer grants can read the project. The editor list controls design editing separately. Treat devices with an allowlisted actor name as trusted authors.
 5. Install the updated plugins from the management UI for your HTTPS origin.
 
 ## Work with a project

@@ -68,7 +68,7 @@ Json reviews(Transaction db, const User &u, const Project &p, const string &only
                           {"name", spec.at("table")},
                           {"version", version},
                           {"rows", rows},
-                          {"editable", u.editable}});
+                          {"editable", u.editable && spec.value("editable", false)}});
         }
         issues.push_back(issue);
     }

@@ -10,6 +10,8 @@ import org.qgis
 Item {
     id: root
     readonly property string endpoint: "http://127.0.0.1:8765"
+    readonly property bool oidc: false
+    property bool signingIn: false
     property string credential: ""
     property var actions
     property var db
@@ -316,9 +318,53 @@ Item {
         } else xhr.send()
         return xhr
     }
+    function signIn(value) {
+        if (!oidc) {
+            credential=value
+            browse()
+            return
+        }
+        signingIn=true
+        const xhr=new XMLHttpRequest()
+        xhr.onreadystatechange=function() {
+            if (xhr.readyState!==XMLHttpRequest.DONE) return
+            root.signingIn=false
+            try {
+                if (xhr.status===200) {
+                    const result=JSON.parse(xhr.responseText)
+                    const owner=root.read("owner","")
+                    if (owner && owner!==result.actor) {
+                        root.signOut(result.token)
+                        root.report("Use a separate QField profile for this account to protect pending edits.")
+                        return
+                    }
+                    root.write("owner",result.actor)
+                    root.credential=result.token
+                    root.browse()
+                    return
+                }
+            } catch(e) {}
+            root.report("Sign-in failed. Request a new sign-in code.")
+        }
+        xhr.open("POST",endpoint+"/auth/exchange")
+        xhr.setRequestHeader("Content-Type","application/json")
+        xhr.send(JSON.stringify({code:value}))
+    }
+    function signOut(token) {
+        credential=""
+        const xhr=new XMLHttpRequest()
+        xhr.open("POST",endpoint+"/auth/logout")
+        xhr.setRequestHeader("Authorization","Bearer "+token)
+        xhr.setRequestHeader("Content-Type","application/json")
+        xhr.onreadystatechange=function() {
+            if (xhr.readyState===XMLHttpRequest.DONE && xhr.status!==200)
+                root.report("Signed out locally. Server revocation could not be confirmed.")
+        }
+        xhr.send("{}")
+    }
     function browse() {
         picker.open()
-        if (!credential) { report("Enter your device token to sync"); return }
+        if (!credential) { report(oidc ? "Sign in with your organization" : "Enter your device token to sync"); return }
         checkProjects()
         request("/v2/layers",null,function(reply) {
             if (reply) listLayers(reply.layers)
@@ -415,7 +461,7 @@ Item {
             detail.text=JSON.stringify(selected,null,2)
         }
         function cacheKey() {
-            return "history:"+root.activeProject.id+":"+Qt.md5(root.credential)
+            return "history:"+root.activeProject.id+":"+Qt.md5(root.oidc ? root.read("owner","") : root.credential)
         }
         function download() {
             if (!root.activeProject || !root.credential) return
@@ -638,21 +684,28 @@ Item {
             }
             Label { color: QfTheme.mainTextColor; text: root.status; width: parent.width; wrapMode: Text.Wrap }
             Label { color: QfTheme.mainTextColor; text: root.issues; visible: !!text; width: parent.width; wrapMode: Text.Wrap }
+            Button {
+                visible: root.oidc
+                text: root.credential ? "Sign out" : "Open sign-in page"
+                onClicked: {
+                    if (root.credential) root.signOut(root.credential)
+                    else Qt.openUrlExternally(root.endpoint+"/signin")
+                }
+            }
             TextField {
                 id: secret
                 width: parent.width
-                placeholderText: "Device token"
+                placeholderText: root.oidc ? "Paste single-use sign-in code" : "Device token"
                 echoMode: TextInput.Password
                 visible: !root.credential
             }
             Button {
                 visible: !root.credential
                 text: "Sign in"
-                enabled: !!secret.text.trim()
+                enabled: !root.signingIn && !!secret.text.trim()
                 onClicked: {
-                    root.credential = secret.text.trim()
+                    root.signIn(secret.text.trim())
                     secret.clear()
-                    root.browse()
                 }
             }
             ListView {
@@ -673,6 +726,7 @@ Item {
             }
             Button {
                 id: openButton
+                visible: !root.oidc
                 text: root.cached ? "Open oneQGIS demo · cached" : (root.projects.length ? root.projects[0].name : "Waiting for service")
                 enabled: !!root.cached || root.projects.length > 0
                 width: parent.width

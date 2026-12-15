@@ -35,6 +35,11 @@ timeout 300 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/r
 
 export PUBLIC_URL=https://127.0.0.1:8765
 export TLS_CERT=/tmp/test-tls/server.crt TLS_KEY=/tmp/test-tls/server.key
+export PGDATABASE=oneqgis_identity_test
+createdb "$PGDATABASE"
+psql -X -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis"
+timeout 120 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/oidc_smoke.py
+export PGDATABASE=oneqgis_test
 echo "Testing direct HTTPS"
 run_replay
 

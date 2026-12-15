@@ -43,15 +43,16 @@ td,th{padding:12px 5px;text-align:left;border-bottom:1px solid #edf1f3;overflow-
 <div class="row"><a href="/plugins/oneQGIS-QGIS.zip" download>QGIS ZIP</a><a href="/plugins/oneQGIS-QField.zip" download>QField ZIP</a></div></section>
 <section><h2>Recent conflicts</h2><div id="issues"></div></section></aside>
 </div>
-<section><h2>Device access</h2>
-<p>Each token grants access to this entire demo dataset for 30 days. Use one per person and device.</p>
+<section><h2 id="accessTitle">Device access</h2>
+<p id="loginInfo" hidden>Users sign in at <a href="/signin" target="_blank" rel="noopener">/signin</a>. PostgreSQL grants control layer access. Revoking a session leaves the database login unchanged.</p>
+<p id="deviceInfo">Each token grants access to this entire demo dataset for 30 days. Use one per person and device.</p>
 <div class="row"><h2>PostGIS layers</h2><button id="rescan">Scan approved schemas</button></div>
-<p>Choose additional layers for the new token. Each selection grants access to the entire layer.</p>
+<div id="grantControls"><p>Choose additional layers for the new token. Each selection grants access to the entire layer.</p>
 <div id="layers"></div>
 <form id="issue" class="row">
 <label>Editor or reader ID<input id="actor" required maxlength="80" pattern="[a-zA-Z0-9_@.\-]+"></label>
 <label><input id="editable" type="checkbox"> Allow edits</label>
-<button>Issue token</button></form>
+<button>Issue token</button></form></div>
 <div id="issued" hidden><p>Copy this token now. It cannot be retrieved later.</p>
 <input id="secret" readonly aria-label="New device token"><button id="hide">Clear</button></div>
 <p id="accessMsg" role="status"></p><div id="devices"></div></section>
@@ -69,7 +70,7 @@ async function manage(body){
   const result=await res.json()
   el('secret').value=result.token||''
   el('issued').hidden=!result.token
-  el('accessMsg').textContent=result.token?'Issued device #'+result.id:'Revoked device #'+body.id
+  el('accessMsg').textContent=result.token?'Issued device #'+result.id:'Revoked session #'+body.id
   load()
  }catch(e){el('accessMsg').textContent=e.message}
 }
@@ -117,14 +118,16 @@ function showDevices(devices,connected){
  for(const d of devices){
   const row=document.createElement('p')
   row.className='row'
-  row.textContent='#'+d.id+' · '+d.actor+' · '+(d.editable?'Editor':'Reader')+' · expires '+new Date(d.expires).toLocaleDateString()
+  const identity=d.role ? d.role+' · PostGIS login '+(d.pg_login==null?'unknown':d.pg_login?'enabled':'disabled') : (d.editable?'Editor':'Reader')
+  row.textContent='#'+d.id+' · '+identity+' · '+d.actor+' · expires '+new Date(d.expires).toLocaleString()
+  row.style.overflowWrap='anywhere'
   for(const session of connected.filter(s=>s.device===d.id)){
    row.append(' · Online · '+session.name)
   }
   if(d.layers.length)row.append(' · '+d.layers.length+' additional layer(s)')
   const btn=document.createElement('button')
   btn.textContent='Revoke'
-  btn.onclick=()=>{if(confirm('Revoke device #'+d.id+' for '+d.actor+'?'))manage({action:'revoke',id:d.id})}
+  btn.onclick=()=>{if(confirm('Revoke session #'+d.id+' for '+d.actor+'?'))manage({action:'revoke',id:d.id})}
   row.append(btn)
   el('devices').append(row)
  }
@@ -204,6 +207,9 @@ async function load(save=false){
   el('issues').append(div)
  }
  showLayers(data.layers)
+ el('accessTitle').textContent=data.oidc?'OpenID Connect sessions':'Device access'
+ el('loginInfo').hidden=!data.oidc
+ el('deviceInfo').hidden=el('grantControls').hidden=!!data.oidc
  showDevices(data.devices,data.connected)
  showPlugins(data.plugins)
  el('updated').textContent='Updated '+new Date().toLocaleTimeString()

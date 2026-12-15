@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "oidc.hpp"
 #include <arpa/inet.h>
 #include <csignal>
 #include <curl/curl.h>
@@ -39,6 +40,7 @@ struct RequestContext {
         if (!payload.empty()) {
             auto body = Json::parse(payload);
             if (op == "admin_devices") {
+                permit(!oidcEnabled() || body.at("action") == "revoke");
                 auto result = Json::parse(manage(ptr, payload));
                 if (result.contains("token")) {
                     auto ids = body.value("layers", Strings{});
@@ -80,6 +82,7 @@ struct RequestContext {
         auto data = Json::parse(dashboard(ptr, schemas));
         data["plugins"] = pluginCatalog(db);
         data["connected"] = connected();
+        data["oidc"] = oidcEnabled();
         reply.json(data);
     }
     void execute(Session &session, const Request &request, const string &payload) {
@@ -99,6 +102,8 @@ struct RequestContext {
         if (op == "download") {
             auto [device, layer, id, editable] = redeem(ptr, ref);
             audit.update({{"device", device}, {"auth", "ticket"}});
+            checkIdentity(db, device);
+            permit(!oidcEnabled() || id || layer);
             if (id)
                 reply.binary(projectCopy(db, {device, "", editable}, *id, false));
             else if (layer)
@@ -110,7 +115,21 @@ struct RequestContext {
         }
         auto &[device, actor, editable] = user;
         std::tie(device, actor, editable) = authenticate(ptr, request.values("Authorization"));
-        audit.update({{"device", device}, {"auth", "bearer"}, {"actor", actor}});
+        audit.update({{"device", device}, {"auth", oidcEnabled() ? "oidc" : "bearer"}, {"actor", actor}});
+        if (op == "auth_logout") {
+            permit(oidcEnabled());
+            db("UPDATE oneqgis.device SET revoked=true WHERE id=$1", {to_string(device)});
+            event = "session.revoked";
+            return;
+        }
+        checkIdentity(db, device);
+        if (oidcEnabled() && op.starts_with("demo_")) {
+            if (op == "demo_projects") {
+                reply.json(Json::array());
+                return;
+            }
+            throw Forbidden("Demo disabled");
+        }
         if (route.guarded && db("SELECT enabled FROM oneqgis.project FOR SHARE").at() != "t")
             throw Paused{};
         if (op == "projects") {
@@ -196,9 +215,17 @@ struct RequestContext {
             if (op == "home")
                 log("admin.authenticated", audit);
         }
+        if (op == "signin") {
+            permit(oidcEnabled());
+            reply.type = "html";
+            reply.data = file("web/signin.html");
+            return;
+        }
         if (op == "timeline_page") {
             reply.type = "html";
             reply.data = replace(file("web/timeline.html"), "/* HISTORY */", file("qfield/History.js"));
+            if (oidcEnabled())
+                reply.data = replace(reply.data, "id=\"oidc\" hidden", "id=\"oidc\"");
             return;
         }
         if (op == "archive") {
@@ -208,6 +235,17 @@ struct RequestContext {
         require(payload.size() == req.length, "Incomplete request body");
         route.body_size(req.values("Content-Length"), false, req.values("Origin"), req.values("X-oneQGIS"),
                         origin);
+        if (op == "auth_start" || op == "auth_complete" || op == "auth_exchange") {
+            audit["auth"] = "oidc";
+            if (op == "auth_exchange")
+                reply.json(exchangeSignIn(str(Json::parse(payload), "code")));
+            else {
+                permit(req.values("Origin") == Strings{origin} &&
+                       req.values("X-oneQGIS") == Strings{"signin"});
+                reply.json(op == "auth_start" ? beginSignIn() : completeSignIn(Json::parse(payload)));
+            }
+            return;
+        }
         if (op == "client_events") {
             events(channel, req, audit);
             reply.status = 0;
@@ -470,6 +508,7 @@ int main(int argc, char **argv) {
     try {
         curl_global_init(CURL_GLOBAL_DEFAULT);
         config();
+        configureIdentity();
 #ifdef ONEQGIS_REPLAY
         if (argc == 2 && string(argv[1]) == "--unit")
             return unit();

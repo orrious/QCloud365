@@ -1,0 +1,335 @@
+#include "oidc.hpp"
+#include <curl/curl.h>
+#include <openssl/core_names.h>
+#include <openssl/param_build.h>
+#include <openssl/rand.h>
+#include <ctime>
+
+namespace qc {
+namespace {
+const string issuer = env("ONEQGIS_OIDC_ISSUER"), client = env("ONEQGIS_OIDC_CLIENT_ID"),
+             rolesFile = env("ONEQGIS_OIDC_ROLES_FILE"), secretFile = env("ONEQGIS_OIDC_SECRET_FILE");
+const string scope = env("ONEQGIS_OIDC_SCOPE", "openid");
+const string groupsClaim = env("ONEQGIS_OIDC_GROUPS_CLAIM", "groups");
+
+void verify(bool ok) {
+    if (!ok)
+        throw Unauthorized("Invalid sign-in");
+}
+string encode64(const string &value, bool url = true) {
+    string result(4 * ((value.size() + 2) / 3) + 1, '\0');
+    auto n = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(result.data()),
+                             reinterpret_cast<const unsigned char *>(value.data()), value.size());
+    verify(n > 0);
+    result.resize(n);
+    if (!url)
+        return result;
+    while (result.ends_with('='))
+        result.pop_back();
+    return replace(replace(result, "+", "-"), "/", "_");
+}
+string decode64(string value) {
+    verify(!value.empty() && value.size() % 4 != 1 &&
+           value.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == string::npos);
+    value = replace(replace(value, "-", "+"), "_", "/");
+    int pad = (4 - value.size() % 4) % 4;
+    value.append(pad, '=');
+    string result(value.size(), '\0');
+    auto n = EVP_DecodeBlock(reinterpret_cast<unsigned char *>(result.data()),
+                             reinterpret_cast<const unsigned char *>(value.data()), value.size());
+    verify(n > pad);
+    result.resize(n - pad);
+    return result;
+}
+string randomValue() {
+    string bytes(32, '\0');
+    require(RAND_bytes(reinterpret_cast<unsigned char *>(bytes.data()), bytes.size()) == 1,
+            "Random source unavailable");
+    return encode64(bytes);
+}
+string escape(const string &value) {
+    std::unique_ptr<char, decltype(&curl_free)> escaped(
+        curl_easy_escape(nullptr, value.data(), static_cast<int>(value.size())), curl_free);
+    if (!escaped)
+        throw Busy{};
+    return escaped.get();
+}
+void https(const string &url) {
+    require(url.starts_with("https://") && url.size() < 2048 &&
+                url.find_first_of("#@\\ \r\n\t") == string::npos && url.find('\0') == string::npos,
+            "Invalid provider endpoint");
+}
+size_t collect(char *data, size_t len, size_t count, void *dest) {
+    auto &body = *static_cast<string *>(dest);
+    if (body.size() + len * count > 512 * 1024)
+        return 0;
+    body.append(data, len * count);
+    return len * count;
+}
+Json provider(const string &url, const string &post = "", const string &basic = "") {
+    https(url);
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
+    auto c = handle.get();
+    if (!c)
+        throw Busy{};
+    string body;
+    curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https");
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 2000L);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 5000L);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, collect);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &body);
+    auto ca = env("ONEQGIS_OIDC_CA_FILE");
+    if (!ca.empty())
+        curl_easy_setopt(c, CURLOPT_CAINFO, ca.c_str());
+    if (!post.empty())
+        curl_easy_setopt(c, CURLOPT_POSTFIELDS, post.c_str());
+    if (!basic.empty()) {
+        curl_easy_setopt(c, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
+        curl_easy_setopt(c, CURLOPT_USERPWD, basic.c_str());
+    }
+    long status = 0;
+    if (curl_easy_perform(c) != CURLE_OK || curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK)
+        throw Busy{};
+    if (status >= 500)
+        throw Busy{};
+    verify(status == 200);
+    return Json::parse(body);
+}
+Json discovery() {
+    auto doc = provider(issuer + (issuer.ends_with('/') ? "" : "/") + ".well-known/openid-configuration");
+    verify(doc.at("issuer") == issuer);
+    for (auto key : {"authorization_endpoint", "token_endpoint", "jwks_uri"})
+        https(str(doc, key));
+    return doc;
+}
+
+// OIDC Core requires support for RS256. Only keys from the configured issuer's
+// discovery document are trusted. Never follow a URL from the token itself.
+void verifySignature(const Json &jwk, const string &message, const string &signature) {
+    auto bn = [](const string &v) {
+        auto raw = decode64(v);
+        verify(raw.size() <= 1024);
+        return std::unique_ptr<BIGNUM, decltype(&BN_free)>(
+            BN_bin2bn(reinterpret_cast<const unsigned char *>(raw.data()), raw.size(), nullptr), BN_free);
+    };
+    auto n = bn(str(jwk, "n")), e = bn(str(jwk, "e"));
+    std::unique_ptr<OSSL_PARAM_BLD, decltype(&OSSL_PARAM_BLD_free)> builder(
+        OSSL_PARAM_BLD_new(), OSSL_PARAM_BLD_free);
+    verify(n && e && BN_num_bits(n.get()) >= 2048 && builder &&
+           OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_N, n.get()) &&
+           OSSL_PARAM_BLD_push_BN(builder.get(), OSSL_PKEY_PARAM_RSA_E, e.get()));
+    std::unique_ptr<OSSL_PARAM, decltype(&OSSL_PARAM_free)> params(
+        OSSL_PARAM_BLD_to_param(builder.get()), OSSL_PARAM_free);
+    std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> ctx(
+        EVP_PKEY_CTX_new_from_name(nullptr, "RSA", nullptr), EVP_PKEY_CTX_free);
+    EVP_PKEY *raw = nullptr;
+    verify(params && ctx && EVP_PKEY_fromdata_init(ctx.get()) == 1 &&
+           EVP_PKEY_fromdata(ctx.get(), &raw, EVP_PKEY_PUBLIC_KEY, params.get()) == 1);
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(raw, EVP_PKEY_free);
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> md(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    verify(md && EVP_DigestVerifyInit(md.get(), nullptr, EVP_sha256(), nullptr, key.get()) == 1 &&
+           EVP_DigestVerify(md.get(), reinterpret_cast<const unsigned char *>(signature.data()), signature.size(),
+                            reinterpret_cast<const unsigned char *>(message.data()), message.size()) == 1);
+}
+Json claims(const Json &doc, const string &jwt, const string &nonce) {
+    auto first = jwt.find('.'), last = jwt.rfind('.');
+    verify(first < last && jwt.size() < 65536);
+    auto header = Json::parse(decode64(jwt.substr(0, first)));
+    verify(header.at("alg") == "RS256" && !header.contains("crit"));
+    Json key;
+    auto jwks = provider(str(doc, "jwks_uri"));
+    for (auto &jwk : jwks.at("keys")) {
+        if (jwk.value("use", "sig") != "sig" || jwk.value("alg", "RS256") != "RS256" ||
+            jwk.value("kty", "") != "RSA" ||
+            (header.contains("kid") && str(header, "kid") != jwk.value("kid", "")))
+            continue;
+        verify(key.is_null());
+        key = jwk;
+    }
+    verify(!key.is_null());
+    verifySignature(key, jwt.substr(0, last), decode64(jwt.substr(last + 1)));
+    auto c = Json::parse(decode64(jwt.substr(first + 1, last - first - 1)));
+    auto aud = c.at("aud");
+    auto now = std::time(nullptr);
+    verify(c.at("iss") == issuer && c.at("nonce") == nonce && !str(c, "sub").empty() &&
+           str(c, "sub").size() <= 255 && c.at("exp").is_number_integer() &&
+           c.at("exp") > now && c.at("iat").is_number_integer() && c.at("iat") <= now + 60 &&
+           c.at("iat") >= now - 600 && (!c.contains("nbf") ||
+           (c.at("nbf").is_number_integer() && c.at("nbf") <= now)) &&
+           (aud == client || (aud.is_array() && includes(aud.get<Strings>(), client) &&
+                             (aud.size() == 1 || c.contains("azp")))) &&
+           c.value("azp", client) == client);
+    return c;
+}
+
+Json mappings;
+string configHash;
+struct Role {
+    string name, oid;
+    Json members;
+};
+
+// Only a DBA-provisioned role can combine multiple grants. The service
+// neither creates a role nor changes LOGIN, passwords or memberships.
+string checkRole(Transaction db, const string &name, const Json &members) {
+    auto row = db(R"(SELECT r.oid FROM pg_roles r WHERE r.rolname=$1
+        AND r.rolname <> session_user AND pg_has_role(session_user,r.oid,'SET')
+        AND NOT EXISTS (SELECT FROM pg_roles p WHERE
+          (p.rolsuper OR p.rolbypassrls OR p.rolcreaterole OR p.rolcreatedb OR p.rolreplication
+            OR p.rolname ~ '^pg_' OR p.rolname=session_user)
+          AND pg_has_role(r.oid,p.oid,'MEMBER'))
+        AND NOT EXISTS (SELECT FROM jsonb_array_elements_text($2::jsonb) m(name)
+          LEFT JOIN pg_roles p ON p.rolname=m.name
+          WHERE p.oid IS NULL OR NOT pg_has_role(r.oid,p.oid,'USAGE'))
+        AND NOT has_schema_privilege(r.oid,'oneqgis','USAGE'))", {name, members.dump()});
+    permit(row.size() == 1);
+    return row.at();
+}
+
+Role mappedRole(Transaction db, const Json &identity) {
+    Set selected;
+    const auto &users = mappings.at("users"), &groups = mappings.at("groups");
+    string subject = str(identity, "sub");
+    if (users.contains(subject))
+        selected.insert(users.at(subject).get<string>());
+    if (!groups.empty() && identity.contains(groupsClaim))
+        for (auto &group : identity.at(groupsClaim).get<Strings>())
+            if (groups.contains(group))
+                selected.insert(groups.at(group).get<string>());
+    permit(!selected.empty());
+    string role;
+    if (selected.size() == 1)
+        role = *selected.begin();
+    else {
+        for (const auto &entry : mappings.at("combined"))
+            if (entry.at("members").get<Set>() == selected)
+                role = str(entry, "role");
+        permit(!role.empty());
+    }
+    return {role, checkRole(db, role, selected), selected};
+}
+} // namespace
+
+bool oidcEnabled() { return !issuer.empty(); }
+
+void configureIdentity() {
+    if (issuer.empty() && client.empty() && rolesFile.empty() && secretFile.empty())
+        return;
+    https(issuer);
+    require(!client.empty() && !rolesFile.empty() && issuer.find('?') == string::npos &&
+            (" " + scope + " ").find(" openid ") != string::npos, "Incomplete OIDC configuration");
+    if (!secretFile.empty())
+        require(!trim(file(secretFile)).empty(), "Empty OIDC client secret");
+    mappings = Json::parse(file(rolesFile));
+    require(mappings.is_object(), "Invalid identity mapping");
+    for (auto key : {"users", "groups"}) {
+        if (!mappings.contains(key))
+            mappings[key] = Json::object();
+        require(mappings.at(key).is_object(), "Invalid role map");
+        for (auto &value : mappings.at(key))
+            require(value.is_string() && !value.get<string>().empty(), "Invalid mapped role");
+    }
+    if (!mappings.contains("combined"))
+        mappings["combined"] = Json::array();
+    require(mappings.at("combined").is_array(), "Invalid combined roles");
+    std::set<Set> seen;
+    for (auto &entry : mappings.at("combined"))
+        require(!str(entry, "role").empty() && seen.insert(entry.at("members").get<Set>()).second,
+                "Invalid or duplicate combined role");
+    configHash = hash(Json::array({issuer, client, scope, groupsClaim, mappings, origin}).dump());
+}
+
+void checkIdentity(Transaction db, int64_t session) {
+    auto row = db(R"(SELECT config_hash,role_name,role_id,membership,pending_until IS NULL
+        FROM oneqgis.identity_session WHERE session_id=$1)", {to_string(session)});
+    if (!oidcEnabled()) {
+        verify(!row.size());
+        return;
+    }
+    verify(row.size() && row.at() == configHash && row.at(0,4) == "t");
+    auto role = row.at(0,1);
+    permit(checkRole(db, role, Json::parse(row.at(0,3))) == row.at(0,2));
+    db("SELECT set_config('oneqgis.mapped_role',$1,true)", {role});
+}
+
+Json beginSignIn() {
+    permit(oidcEnabled());
+    auto doc = discovery();
+    auto state = randomValue(), verifier = randomValue(), nonce = randomValue();
+    string challenge = encode64(unhex(hash(verifier)));
+    auto url = str(doc, "authorization_endpoint");
+    url += (url.find('?') != string::npos ? "&" : "?") + string("response_type=code&client_id=") + escape(client) +
+           "&redirect_uri=" + escape(origin + "/signin") + "&scope=" + escape(scope) +
+           "&state=" + state + "&nonce=" + nonce + "&code_challenge_method=S256&code_challenge=" + challenge;
+    Session session;
+    auto db = session.db();
+    db("DELETE FROM oneqgis.signin WHERE expires_at<=now()");
+    db("INSERT INTO oneqgis.signin(state_hash,challenge,nonce,config_hash) VALUES($1,$2,$3,$4)",
+       {hash(state), challenge, nonce, configHash});
+    session.commit();
+    return {{"url", url}, {"state", state}, {"verifier", verifier}};
+}
+
+Json completeSignIn(const Json &body) {
+    permit(oidcEnabled());
+    string state = str(body,"state"), verifier = str(body,"verifier"), code = str(body,"code");
+    verify(state.size()==43 && verifier.size()==43 && !code.empty() && code.size()<=4096 &&
+           body.value("iss", issuer) == issuer);
+    string nonce;
+    {
+        Session s;
+        auto row = s.db()(R"(DELETE FROM oneqgis.signin WHERE state_hash=$1 AND challenge=$2
+            AND config_hash=$3 AND expires_at>clock_timestamp() RETURNING nonce)",
+            {hash(state), encode64(unhex(hash(verifier))), configHash});
+        verify(row.size() == 1);
+        nonce = row.at();
+        s.commit(); // Consume before network I/O. Concurrent callbacks cannot both succeed.
+    }
+    auto doc = discovery();
+    auto form = "grant_type=authorization_code&redirect_uri=" + escape(origin + "/signin") +
+                "&code=" + escape(code) + "&code_verifier=" + escape(verifier);
+    string basic;
+    if (secretFile.empty())
+        form += "&client_id=" + escape(client);
+    else
+        basic = escape(client) + ":" + escape(trim(file(secretFile)));
+    auto tokens = provider(str(doc, "token_endpoint"), form, basic);
+    auto identity = claims(doc, str(tokens,"id_token"), nonce);
+    auto actor = "oidc:" + hash(Json::array({issuer, str(identity, "sub")}).dump());
+    auto handoff = randomValue();
+    Session s;
+    auto db = s.db();
+    auto role = mappedRole(db, identity);
+    db("DELETE FROM oneqgis.device WHERE id IN (SELECT session_id FROM oneqgis.identity_session "
+       "WHERE pending_until<=now())");
+    auto id = db(R"(INSERT INTO oneqgis.device(digest,actor,editable,expires_at)
+        VALUES(decode($1,'hex'),$2,true,least(now()+interval '1 hour',to_timestamp($3::double precision)))
+        RETURNING id)", {hash(handoff), actor, identity.at("exp").dump()}).at();
+    db(R"(INSERT INTO oneqgis.identity_session(session_id,config_hash,role_name,role_id,membership,pending_until)
+          VALUES ($1,$2,$3,$4,$5,now()+interval '90 seconds'))",
+        {id, configHash, role.name, role.oid, role.members.dump()});
+    s.commit();
+    log("oidc.authenticated", {{"actor",actor},{"role",role.name},{"session",id}});
+    return {{"code", "oq1." + handoff}, {"actor",actor}};
+}
+
+Json exchangeSignIn(const string &code) {
+    permit(oidcEnabled());
+    verify(code.starts_with("oq1.") && code.size()==47);
+    auto token = randomValue();
+    Session s;
+    auto db = s.db();
+    auto row = db(R"(UPDATE oneqgis.device d SET digest=decode($2,'hex')
+        FROM oneqgis.identity_session i WHERE d.id=i.session_id AND d.digest=decode($1,'hex')
+        AND NOT d.revoked AND d.expires_at>clock_timestamp() AND i.pending_until>clock_timestamp()
+        RETURNING d.id,d.actor,d.expires_at)", {hash(code.substr(4)), hash(token)});
+    verify(row.size()==1);
+    db("UPDATE oneqgis.identity_session SET pending_until=NULL WHERE session_id=$1", {row.at()});
+    checkIdentity(db, std::stoll(row.at()));
+    s.commit();
+    log("session.issued", {{"actor",row.at(0,1)},{"session",row.at()}});
+    return {{"actor",row.at(0,1)}, {"expires",row.at(0,2)}, {"token",token}};
+}
+} // namespace qc

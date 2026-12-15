@@ -75,7 +75,7 @@ def desktop(home, status):
     return process.stdout
 
 
-def field(home, actions, expected, launch=False):
+def field(home, actions, expected, launch=False, archive=None):
     # Only a temporary test plugin gets timers. The application is unmodified.
     folder = home/'Documents/QField Documents/QField/plugins/oneqgis'
     folder.mkdir(exist_ok=True,parents=True)
@@ -87,11 +87,13 @@ def field(home, actions, expected, launch=False):
         conf.write_text('[General]\nenableInfoCollection=false\nwidth=410\nheight=720\n'
                         '[QField]\nCollectionFormShownV2=true\n[qfield]\n'
                         +key+'uuid=oneqgis\n'+key+'userEnabled=true\n'+key+'permissionGranted=true\n')
-    with ZipFile(io.BytesIO(unit('archive',raw=True,name='oneQGIS-QField.zip',public_url=os.environ['PUBLIC_URL']))) as z:
+    if archive is None:
+        archive = unit('archive', raw=True, name='oneQGIS-QField.zip', public_url=os.environ['PUBLIC_URL'])
+    with ZipFile(io.BytesIO(archive)) as z:
         source = z.read('oneqgis/main.qml').decode().rstrip()[:-1]
         (folder/'LayerSync.qml').write_bytes(z.read('oneqgis/LayerSync.qml'))
         (folder/"History.js").write_bytes(z.read("oneqgis/History.js"))
-    source = source.replace('property string credential: ""', 'property string credential: "' + os.environ['FIELD_TOKEN'] + '"')
+    source = source.replace('property string credential: ""', 'property string credential: "' + os.environ.get('FIELD_TOKEN','') + '"')
     # Wait for a state transition, never advance merely because time elapsed.
     source += """
     Timer {

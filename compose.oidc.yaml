@@ -1,0 +1,18 @@
+# Optional OIDC mode. Supply a role map readable by UID 10001.
+services:
+  app:
+    environment:
+      ONEQGIS_OIDC_ISSUER: ${ONEQGIS_OIDC_ISSUER:?Set the exact HTTPS issuer}
+      ONEQGIS_OIDC_CLIENT_ID: ${ONEQGIS_OIDC_CLIENT_ID:?Set the OIDC client ID}
+      ONEQGIS_OIDC_SCOPE: ${ONEQGIS_OIDC_SCOPE:-openid}
+      ONEQGIS_OIDC_GROUPS_CLAIM: ${ONEQGIS_OIDC_GROUPS_CLAIM:-groups}
+      ONEQGIS_OIDC_ROLES_FILE: /run/oneqgis/roles.json
+      ONEQGIS_OIDC_SECRET_FILE: ${ONEQGIS_OIDC_SECRET_FILE:-}
+      ONEQGIS_OIDC_CA_FILE: ${ONEQGIS_OIDC_CA_FILE:-}
+    volumes:
+      - type: bind
+        source: ${ONEQGIS_OIDC_CONFIG_DIR:?Set the OIDC configuration directory}
+        target: /run/oneqgis
+        read_only: true
+        bind:
+          create_host_path: false

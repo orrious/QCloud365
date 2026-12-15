@@ -23,6 +23,7 @@ except ImportError:
 from qgis.PyQt.QtWidgets import QAction, QInputDialog, QLineEdit
 
 URL = 'http://127.0.0.1:8765'
+OIDC = False
 LAYER_ID = 'oneqgis_demo_points'
 
 
@@ -67,8 +68,9 @@ class Projects(QgsDataCollectionItem):
     def createChildren(self):
         items = []
         try:
-            path = checkout(self.source.cache, self.source.credential)
-            items.append(QgsProjectItem(self, 'oneQGIS demo', str(path), 'oneqgis'))
+            if not OIDC:
+                path = checkout(self.source.cache, self.source.credential)
+                items.append(QgsProjectItem(self, 'oneQGIS demo', str(path), 'oneqgis'))
         except Exception as exc:
             items.append(QgsErrorItem(self,str(exc),'oneqgis:/demo-error'))
         try:
@@ -184,15 +186,48 @@ class OneQGIS:
         self.update = None
 
     def sign_in(self):
-        value, ok = QInputDialog.getText(self.iface.mainWindow(), 'oneQGIS',
-                                         'Device token for ' + URL, QLineEdit.Password)
+        if OIDC:
+            from qgis.PyQt.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl(URL + '/signin'))
+        label = 'Paste your single-use sign-in code from ' + URL + '/signin' if OIDC else 'Device token for ' + URL
+        value, ok = QInputDialog.getText(self.iface.mainWindow(), 'oneQGIS', label, QLineEdit.Password)
         if ok:
+            if OIDC:
+                try:
+                    req = urllib.request.Request(URL+'/auth/exchange',
+                        data=json.dumps({'code':value.strip()}).encode(),
+                        headers={'Content-Type':'application/json'})
+                    with urllib.request.build_opener(NoRedirect()).open(req, timeout=8) as reply:
+                        session = json.load(reply)
+                    owner = self.cache.with_suffix('.owner')
+                    if not owner.exists():
+                        with owner.open('x', encoding='utf8') as out:
+                            out.write(session['actor'])
+                    if owner.read_text(encoding='utf8') != session['actor']:
+                        self.report('Use a separate QGIS profile for this account to protect pending edits.')
+                        fetch('/auth/logout', session['token'], {'logout':True})
+                        return
+                    value = session['token']
+                except (OSError, ValueError, KeyError):
+                    self.report('Sign-in failed. Request a new sign-in code.')
+                    return
             self.update = None
             for child in self.sessions:
                 child.synced = False
             self.provider.credential = value.strip()
             self.subscribe()
             self.report('Refresh oneQGIS in Browser')
+
+    def sign_out(self):
+        token, self.provider.credential = self.provider.credential, None
+        self.subscribe()
+        if token:
+            try:
+                fetch('/auth/logout', token, {'logout':True})
+            except OSError:
+                self.report('Signed out locally. Server revocation could not be confirmed.')
+                return
+        self.report('Signed out')
 
     def choices(self):
         return registered.choices(self.cache,self.provider.credential,fetch)
@@ -269,6 +304,10 @@ class OneQGIS:
             self.login = QAction('Sign in', self.iface.mainWindow())
             self.login.triggered.connect(self.sign_in)
             self.iface.addPluginToMenu('oneQGIS', self.login)
+            if OIDC:
+                self.logout = QAction('Sign out', self.iface.mainWindow())
+                self.logout.triggered.connect(self.sign_out)
+                self.iface.addPluginToMenu('oneQGIS', self.logout)
             self.choose = QAction('Open registered layer…',self.iface.mainWindow())
             self.choose.triggered.connect(self.choose_layer)
             self.iface.addPluginToMenu('oneQGIS',self.choose)
@@ -285,6 +324,9 @@ class OneQGIS:
             self.timeline.deleteLater()
             self.iface.removePluginMenu('oneQGIS', self.login)
             self.login.deleteLater()
+            if OIDC:
+                self.iface.removePluginMenu('oneQGIS', self.logout)
+                self.logout.deleteLater()
             self.iface.removePluginMenu('oneQGIS',self.choose)
             self.choose.deleteLater()
         self.timer.stop()

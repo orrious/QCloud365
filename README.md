@@ -8,6 +8,10 @@
 
 The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The configuration helper, server and optional GeoJSON worker all run without a Python interpreter. The QGIS desktop plugin and the standalone demo project builder use PyQGIS. QField uses QML. The Python test suite and load generator run in separate containers.
 
+## User sign-in
+
+[Configure OpenID Connect](deploy/OPENID.md) for QGIS, QField and the web timeline. The optional Compose overlay uses system-browser sign-in, PKCE and approved PostgreSQL roles. The base stack retains the local device-token demo.
+
 ## Audit logging
 
 [Follow the application log](deploy/AUDIT.md) for JSON records on stdout, event definitions and coverage limits.
