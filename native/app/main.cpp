@@ -12,7 +12,7 @@
 
 namespace qc {
 namespace {
-const Strings archives = {"oneQGIS-QGIS.zip", "oneQGIS-QField.zip"};
+const Strings archives = {"oneQGIS-QGIS.zip", "oneQGIS-QField.zip", "oneqgis_server.zip"};
 std::atomic<uint64_t> counter{0};
 volatile sig_atomic_t stopping = 0;
 void stop(int) {
@@ -108,6 +108,7 @@ struct RequestContext {
         data["connected"] = connected();
         data["oidc"] = oidcEnabled();
         data["maps"] = !renderer.empty();
+        data["rendererMode"] = rendererMode;
         data["catalog"] = projectInventory(db);
         data["users"] = userInventory(db);
         reply.json(data);
@@ -613,6 +614,7 @@ int main(int argc, char **argv) {
         curl_global_init(CURL_GLOBAL_DEFAULT);
         config();
         configureIdentity();
+        configureRenderer();
 #ifdef ONEQGIS_REPLAY
         if (argc == 2 && string(argv[1]) == "--unit")
             return unit();

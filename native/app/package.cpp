@@ -50,6 +50,14 @@ Files unzip(const string &blob) {
     return files;
 }
 string archive(const string &name) {
+    if (name == "oneqgis_server.zip") {
+        Files files;
+        for (auto item : {"__init__.py", "metadata.txt", "api.py", "plugin.py", "snapshot.py", "view.py", "README.md"}) {
+            string path = string("oneqgis_server/") + item;
+            files[path] = file("extensions/qgis-server/" + path);
+        }
+        return zip(files);
+    }
     bool field = name == "oneQGIS-QField.zip";
     Strings paths = field ? Strings{"main.qml", "LayerSync.qml", "History.js", "metadata.txt"}
                           : Strings{"__init__.py",   "metadata.txt", "plugin.py",  "outbox.py",

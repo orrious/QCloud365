@@ -3,6 +3,7 @@
 !layers/
 !integrations/
 !web/
+!extensions/qgis-server/oneqgis_server/
 !seed/
 !tests/
 !qgis/

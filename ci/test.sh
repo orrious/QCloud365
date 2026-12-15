@@ -40,6 +40,7 @@ timeout 300 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/r
 export PUBLIC_URL=https://127.0.0.1:8765
 export TLS_CERT=/tmp/test-tls/server.crt TLS_KEY=/tmp/test-tls/server.key
 PGDATABASE=postgres REPLAY_DIR="$work" timeout 60 python3 tests/database_setup.py
+bash ci/existing-server.sh
 export ONEQGIS_RENDERER_URL=http://127.0.0.1:8767
 QT_QPA_PLATFORM=offscreen QGIS_SERVER_LOG_LEVEL=2 gunicorn --chdir extensions/qgis-server \
   --bind=127.0.0.1:8767 --workers=2 --no-control-socket --worker-class=sync gateway:application &

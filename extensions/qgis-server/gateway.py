@@ -5,14 +5,14 @@ import os
 
 from qgis.core import QgsApplication
 from qgis.server import QgsServer
-from oneqgis_server import serverClassFactory
+from oneqgis_server.plugin import OneQgisServer
 from oneqgis_server.snapshot import MAX_PACKAGE, Rejected
 
 QgsApplication.setPrefixPath('/usr', True)
 qgis = QgsApplication([], False)
 qgis.initQgis()
 server = QgsServer()
-plugin = serverClassFactory(server.serverInterface())
+plugin = OneQgisServer(server.serverInterface())
 
 
 def application(env, start_response):

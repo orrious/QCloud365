@@ -3,6 +3,7 @@ services:
   app:
     networks: [default, maps]
     environment:
+      ONEQGIS_RENDERER_MODE: bundled
       ONEQGIS_RENDERER_URL: http://qgis-server:8767
   qgis-server:
     build: ./extensions/qgis-server

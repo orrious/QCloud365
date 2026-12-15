@@ -1,0 +1,15 @@
+# Use instead of compose.qgis-server.yaml. Only the app contacts this HTTPS API.
+services:
+  app:
+    environment:
+      ONEQGIS_RENDERER_MODE: existing
+      ONEQGIS_RENDERER_URL: ${ONEQGIS_RENDERER_URL:?Set the full HTTPS URL ending in /oneqgis/render}
+      ONEQGIS_RENDERER_KEY_FILE: /run/oneqgis/renderer/renderer.key
+      ONEQGIS_RENDERER_CA_FILE: ${ONEQGIS_RENDERER_CA_FILE:-}
+    volumes:
+      - type: bind
+        source: ${ONEQGIS_RENDERER_DIR:-./renderer-tls}
+        target: /run/oneqgis/renderer
+        read_only: true
+        bind:
+          create_host_path: false

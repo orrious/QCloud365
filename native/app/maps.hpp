@@ -1,7 +1,8 @@
 #pragma once
 #include "app.hpp"
 namespace qc {
-inline const string renderer = env("ONEQGIS_RENDERER_URL");
+inline string renderer, rendererMode;
+void configureRenderer();
 string readOnlySnapshot(Transaction, const Json &, const string &, const string &);
 string browserToken(const Request &);
 struct MapRequest {

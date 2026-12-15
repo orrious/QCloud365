@@ -52,6 +52,13 @@ if __name__ == '__main__':
     page = call("/",200)
     assert b"Create project" in page and b"oneQGIS" in page
     assert b"oneQGIS" in call("/timeline",200)
+    server_zip = '/plugins/oneqgis_server.zip'
+    assert server_zip.encode() in page
+    call(server_zip,401,auth=False)
+    with ZipFile(BytesIO(call(server_zip,200))) as z:
+        assert b'server=True' in z.read('oneqgis_server/metadata.txt')
+        assert 'oneqgis_server/api.py' in z.namelist()
+        assert all(name.startswith('oneqgis_server/') and not name.endswith('.key') for name in z.namelist())
     for plugin in ('QField','QGIS'):
         assert f"/plugins/oneQGIS-{plugin}.zip".encode() in page
         route = '/plugins/oneQGIS-' + plugin + '.zip'

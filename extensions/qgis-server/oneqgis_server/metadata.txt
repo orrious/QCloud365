@@ -1,7 +1,7 @@
 [general]
 name=oneQGIS Server
 description=Read-only WMS maps and legends for authorized oneQGIS project snapshots
-version=0.1.0
+version=0.2.0
 qgisMinimumVersion=3.40
 qgisMaximumVersion=3.99
 author=oneQGIS

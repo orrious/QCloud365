@@ -29,7 +29,9 @@ RUN --mount=type=bind,target=/source --mount=from=compiler,source=/src,target=/b
     install -d -m 0700 -o 10001 -g 10001 /var/lib/oneqgis && \
     cp /build/oneqgis-server /source/schema.sql /source/ci/ddl.sql . && \
     cp -r /source/layers /source/integrations /source/web /source/seed /source/qgis /source/qfield . && \
-    chmod -R a+rX schema.sql ddl.sql layers integrations web seed qgis qfield
+    mkdir -p extensions/qgis-server && \
+    cp -r /source/extensions/qgis-server/oneqgis_server extensions/qgis-server/ && \
+    chmod -R a+rX schema.sql ddl.sql layers integrations web seed qgis qfield extensions
 ENV ONEQGIS_DATABASE_FILE=/var/lib/oneqgis/connection.json PGSSLROOTCERT=system
 USER 10001:10001
 CMD ["/app/oneqgis-server"]

@@ -5,6 +5,8 @@ from admin_smoke import call
 
 dashboard = json.loads(call('/admin/settings',200))
 assert dashboard['name']=='oneQGIS' and dashboard['enabled']
+assert not dashboard["maps"] and dashboard["rendererMode"]=="disabled"
+call("/maps/00000000-0000-0000-0000-000000000000",404,auth=False)
 assert dashboard['catalog']['projects']==dashboard['users']==dashboard['layers']==[]
 assert dashboard['history']==dashboard['conflicts']==[]
 assert dashboard['points']==dashboard['revisions']==dashboard['total']==0

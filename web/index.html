@@ -91,6 +91,10 @@ fieldset{border:1px solid var(--line);border-radius:4px;max-height:174px;min-wid
 <section hidden id="plugins">
 <div class="row"><h1>Plugins</h1></div><div class="card"><h2>Client plugins</h2><p>Configured for <span id="origin"></span></p>
 <div class="actions"><a class="button primary" href="/plugins/oneQGIS-QGIS.zip" download>QGIS ZIP</a><a class="button primary" href="/plugins/oneQGIS-QField.zip" download>QField ZIP</a></div></div>
+<div class="card"><h2>QGIS Server</h2>
+<p>Map rendering · <strong id="rendererMode"></strong></p>
+<p>For an existing server, install this plugin on QGIS Server. Setup instructions are included in the ZIP.</p>
+<a class="button primary" href="/plugins/oneqgis_server.zip" download>QGIS Server ZIP</a></div>
 <div class="card"><h2>Service plugins</h2><div id="entries"></div><p id="feedback" role="status"></p></div></section>
 <section hidden id="configuration"><div class="row"><h1>Settings</h1></div>
 <div class="card"><form id="settings">
@@ -420,6 +424,7 @@ async function load(save=false){
   showLayers(data.layers,data.rowSecuredLayers)
   showUsers()
   showDevices(data.devices,data.connected)
+  el('rendererMode').textContent=({disabled:'Disabled',existing:'Existing server',bundled:'Bundled server'})[data.rendererMode]
   showPlugins(data.plugins)
  }catch(e){el('state').textContent='Unavailable';el('state').className='';el('msg').className='error';el('msg').textContent=e.message}
  finally{busy=false;submit.disabled=false;if(again){again=false;load()}}

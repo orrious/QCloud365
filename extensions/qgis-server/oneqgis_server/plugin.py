@@ -67,6 +67,42 @@ def parameters(query):
     return p, ids
 
 
+def render(package, query, dispatch, previous):
+    """Use a new project per call. Restore the host server's project even on failure."""
+    params, ids = parameters(query)
+    with TemporaryDirectory(prefix='oneqgis-map-') as directory:
+        path, ordered, unstyled = materialize(package, ids, directory, params['REQUEST'] == 'Preview')
+        if ids is None:
+            ids = ordered
+        project = QgsProject()
+        try:
+            QgsProject.setInstance(project)
+            if not project.read(path) or {layer.name() for layer in project.mapLayers().values()} != set(ids):
+                raise Rejected(422)
+            for layer in project.mapLayers().values():
+                if not layer.isValid() or layer.providerType() != 'ogr' or not layer.readOnly():
+                    raise Rejected(422)
+                if layer.name() in unstyled:
+                    symbol = QgsSymbol.defaultSymbol(layer.geometryType())
+                    symbol.setColor(QColor('#2e7d32'))
+                    layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+            if params['REQUEST'] == 'GetCapabilities':
+                return capabilities(project, ids)
+            if params['REQUEST'] == 'Preview':
+                params = preview(project, ids)
+            project.writeEntry("WMSUseLayerIDs", "/", False)
+            req = QgsBufferServerRequest('http://localhost/wms?' + urlencode(params))
+            response = QgsBufferServerResponse()
+            dispatch(req, response, project, params['REQUEST'])
+            data = bytes(response.body())
+            if response.statusCode() != 200 or not data.startswith(b'\x89PNG\r\n\x1a\n'):
+                raise Rejected(422)
+            return data
+        finally:
+            QgsProject.setInstance(previous)
+            project.clear()
+
+
 class ReadOnlyLayers(QgsAccessControlFilter):
     def __init__(self, iface):
         super().__init__(iface)
@@ -99,41 +135,17 @@ class OneQgisServer(QgsServerFilter):
             handler.setParameter('SERVICE', 'DENIED')
 
     def render(self, server, package, query):
-        params, ids = parameters(query)
-        with TemporaryDirectory(prefix='oneqgis-map-') as directory:
-            path, ordered, unstyled = materialize(package, ids, directory, params['REQUEST'] == 'Preview')
-            if ids is None:
-                ids = ordered
-            project = QgsProject()
+        def dispatch(req, response, project, operation):
+            self.access.allowed = frozenset(project.mapLayers())
+            self.operation = operation
+            self.accepted = False
             try:
-                if not project.read(path) or {layer.name() for layer in project.mapLayers().values()} != set(ids):
-                    raise Rejected(422)
-                for layer in project.mapLayers().values():
-                    if not layer.isValid() or layer.providerType() != 'ogr' or not layer.readOnly():
-                        raise Rejected(422)
-                    if layer.name() in unstyled:
-                        symbol = QgsSymbol.defaultSymbol(layer.geometryType())
-                        symbol.setColor(QColor('#2e7d32'))
-                        layer.setRenderer(QgsSingleSymbolRenderer(symbol))
-                if params['REQUEST'] == 'GetCapabilities':
-                    return capabilities(project, ids)
-                if params['REQUEST'] == 'Preview':
-                    params = preview(project, ids)
-                project.writeEntry("WMSUseLayerIDs", "/", False)
-                self.access.allowed = frozenset(project.mapLayers())
-                self.operation = params['REQUEST']
-                self.accepted = False
-                req = QgsBufferServerRequest('http://localhost/wms?' + urlencode(params))
-                response = QgsBufferServerResponse()
                 server.handleRequest(req, response, project)
-                data = bytes(response.body())
                 if not self.accepted:
                     raise Rejected(403)
-                if response.statusCode() != 200 or not data.startswith(b'\x89PNG\r\n\x1a\n'):
-                    raise Rejected(422)
-                return data
             finally:
                 self.operation = None
                 self.accepted = False
                 self.access.allowed = frozenset()
-                project.clear()
+
+        return render(package, query, dispatch, None)
