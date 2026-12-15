@@ -7,8 +7,8 @@ import time
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-url = os.environ['ONEQGIS_RENDERER_URL']
-key = Path(os.environ['ONEQGIS_RENDERER_KEY_FILE']).read_bytes().strip()
+url = os.environ['ONEQGIS_QGIS_SERVER_URL']
+key = Path(os.environ['ONEQGIS_QGIS_SERVER_KEY_FILE']).read_bytes().strip()
 
 
 def check(status, *, age=0, secret=key, tamper=False, method='POST', query='REQUEST=Preview'):
@@ -37,4 +37,4 @@ check(403, age=90)
 check(403, age=-90)
 check(403, query='REQUEST=Transaction')
 check(400)
-print('PASS: renderer authentication, freshness, body integrity, method and package checks')
+print('PASS: QGIS Server Plugin authentication, freshness, body integrity, method and package checks')

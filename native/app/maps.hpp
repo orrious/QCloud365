@@ -1,8 +1,8 @@
 #pragma once
 #include "app.hpp"
 namespace qc {
-inline string renderer, rendererMode;
-void configureRenderer();
+inline string qgisServerUrl;
+void configureQgisServerPlugin();
 string readOnlySnapshot(Transaction, const Json &, const string &, const string &);
 string browserToken(const Request &);
 struct MapRequest {

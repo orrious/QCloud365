@@ -107,8 +107,7 @@ struct RequestContext {
         data["plugins"] = pluginCatalog(db);
         data["connected"] = connected();
         data["oidc"] = oidcEnabled();
-        data["maps"] = !renderer.empty();
-        data["rendererMode"] = rendererMode;
+        data["maps"] = !qgisServerUrl.empty();
         data["catalog"] = projectInventory(db);
         data["users"] = userInventory(db);
         reply.json(data);
@@ -174,7 +173,7 @@ struct RequestContext {
         if (route.guarded && db("SELECT enabled FROM oneqgis.settings FOR SHARE").at() != "t")
             throw Paused{};
         if (op == "auth_browser") {
-            permit(oidcEnabled() && !renderer.empty() && request.values("Origin") == Strings{origin} &&
+            permit(oidcEnabled() && !qgisServerUrl.empty() && request.values("Origin") == Strings{origin} &&
                    request.values("X-oneQGIS") == Strings{"signin"});
             route.sessionCookie = auth.front().substr(7);
         } else if (op == "map_wms" || op == "map_image") {
@@ -299,7 +298,7 @@ struct RequestContext {
             return;
         }
         if (op.starts_with("map_")) {
-            if (renderer.empty() || !uuid(route.ref)) {
+            if (qgisServerUrl.empty() || !uuid(route.ref)) {
                 error(404);
                 return;
             }
@@ -318,7 +317,7 @@ struct RequestContext {
         if (op == "timeline_page") {
             reply.type = "html";
             reply.data = replace(page("web/timeline.html"), "/* HISTORY */", file("qfield/History.js"));
-            reply.data = replace(reply.data, "/* MAPS */", renderer.empty() ? "false" : "true");
+            reply.data = replace(reply.data, "/* MAPS */", qgisServerUrl.empty() ? "false" : "true");
             if (oidcEnabled())
                 reply.data = replace(reply.data, "id=\"oidc\" hidden", "id=\"oidc\"");
             return;
@@ -614,7 +613,7 @@ int main(int argc, char **argv) {
         curl_global_init(CURL_GLOBAL_DEFAULT);
         config();
         configureIdentity();
-        configureRenderer();
+        configureQgisServerPlugin();
 #ifdef ONEQGIS_REPLAY
         if (argc == 2 && string(argv[1]) == "--unit")
             return unit();

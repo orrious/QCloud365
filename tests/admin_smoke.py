@@ -53,7 +53,7 @@ if __name__ == '__main__':
     assert b"Create project" in page and b"oneQGIS" in page
     assert b"oneQGIS" in call("/timeline",200)
     server_zip = '/plugins/oneqgis_server.zip'
-    assert server_zip.encode() in page
+    assert server_zip.encode() in page and b'QGIS Server Plugin' in page
     call(server_zip,401,auth=False)
     with ZipFile(BytesIO(call(server_zip,200))) as z:
         assert b'server=True' in z.read('oneqgis_server/metadata.txt')

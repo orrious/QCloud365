@@ -6,7 +6,7 @@
 
 namespace qc {
 namespace {
-string renderKey, renderCA;
+string pluginKey, pluginCA;
 
 // QGIS Server parses non-JSON POSTs as XML or form parameters before API
 // dispatch. Keep both the WMS parameters and snapshot inside the signed body.
@@ -21,34 +21,27 @@ string signedRequest(string &package, const string &query) {
     package = body.dump();
     unsigned char digest[EVP_MAX_MD_SIZE];
     unsigned count = 0;
-    require(HMAC(EVP_sha256(), renderKey.data(), renderKey.size(),
+    require(HMAC(EVP_sha256(), pluginKey.data(), pluginKey.size(),
                  reinterpret_cast<const unsigned char *>(package.data()), package.size(),
                  digest, &count) && count == 32, "Map signing failed");
     return "X-OneQGIS-Signature: " + hex({reinterpret_cast<char *>(digest), count});
 }
 }
 
-void configureRenderer() {
-    renderer = env("ONEQGIS_RENDERER_URL");
-    rendererMode = env("ONEQGIS_RENDERER_MODE", renderer.empty() ? "disabled" : "bundled");
-    auto keyFile = env("ONEQGIS_RENDERER_KEY_FILE");
-    renderCA = env("ONEQGIS_RENDERER_CA_FILE");
-    if (rendererMode == "existing") {
-        static const std::regex endpoint(
-            R"(https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[-a-zA-Z0-9_]+)*/oneqgis/render)");
-        require(std::regex_match(renderer, endpoint), "Expected HTTPS oneQGIS Server API endpoint");
-        renderKey = trim(file(keyFile));
-        require(std::regex_match(renderKey, std::regex("[0-9a-f]{64}")), "Invalid renderer key");
-        if (!renderCA.empty()) require(fs::is_regular_file(renderCA), "Missing renderer CA");
-    } else {
-        require(keyFile.empty() && renderCA.empty(), "Renderer secrets require existing mode");
-        if (rendererMode == "disabled") {
-            require(renderer.empty(), "Disabled renderer has a URL");
-        } else {
-            require(rendererMode == "bundled" && (renderer == "http://qgis-server:8767" ||
-                     renderer == "http://127.0.0.1:8767"), "Invalid bundled renderer");
-        }
+void configureQgisServerPlugin() {
+    qgisServerUrl = env("ONEQGIS_QGIS_SERVER_URL");
+    auto keyFile = env("ONEQGIS_QGIS_SERVER_KEY_FILE");
+    pluginCA = env("ONEQGIS_QGIS_SERVER_CA_FILE");
+    if (qgisServerUrl.empty()) {
+        require(keyFile.empty() && pluginCA.empty(), "Missing QGIS Server Plugin URL");
+        return;
     }
+    static const std::regex endpoint(
+        R"(https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[-a-zA-Z0-9_]+)*/oneqgis/render)");
+    require(std::regex_match(qgisServerUrl, endpoint), "Expected HTTPS QGIS Server Plugin endpoint");
+    pluginKey = trim(file(keyFile));
+    require(std::regex_match(pluginKey, std::regex("[0-9a-f]{64}")), "Invalid QGIS Server Plugin key");
+    if (!pluginCA.empty()) require(fs::is_regular_file(pluginCA), "Missing QGIS Server Plugin CA");
 }
 string browserToken(const Request &req) {
     string token;
@@ -121,7 +114,7 @@ size_t receiveImage(char *data, size_t size, size_t count, void *ptr) {
 }
 
 void MapRequest::render(const string &id, Reply &reply) const {
-    // Never return package bytes or forward browser credentials to the renderer.
+    // Never return package bytes or forward browser credentials to the QGIS Server Plugin.
     auto package = std::exchange(reply.data, "{}");
     reply.type = "json";
     reply.status = 503;
@@ -132,20 +125,16 @@ void MapRequest::render(const string &id, Reply &reply) const {
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
     auto c = handle.get();
     if (!c) return;
-    bool external = rendererMode == "existing";
-    string url = external ? renderer : renderer + "/render?" + query, output;
+    string output;
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(
-        curl_slist_append(nullptr, external ? "Content-Type: application/json" :
-                                              "Content-Type: application/zip"), curl_slist_free_all);
+        curl_slist_append(nullptr, "Content-Type: application/json"), curl_slist_free_all);
     if (!headers) return;
-    if (external) {
-        auto signature = signedRequest(package, query);
-        if (!curl_slist_append(headers.get(), signature.c_str())) return;
-        if (!renderCA.empty()) curl_easy_setopt(c, CURLOPT_CAINFO, renderCA.c_str());
-    }
-    curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+    auto signature = signedRequest(package, query);
+    if (!curl_slist_append(headers.get(), signature.c_str())) return;
+    if (!pluginCA.empty()) curl_easy_setopt(c, CURLOPT_CAINFO, pluginCA.c_str());
+    curl_easy_setopt(c, CURLOPT_URL, qgisServerUrl.c_str());
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers.get());
-    curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, external ? "https" : "http");
+    curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https");
     curl_easy_setopt(c, CURLOPT_PROXY, "");
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 2L);

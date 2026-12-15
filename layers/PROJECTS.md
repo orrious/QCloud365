@@ -26,7 +26,7 @@ Projects can start empty. Add registered layers at creation or through **Edit**.
 
 ## Work with a project
 
-In QGIS, sign in, refresh **oneQGIS** in Browser, expand the project and open the item under it. In QField, sign in from **oneQGIS projects** and choose the same project. Each managed project appears once. Reopening resumes the last working copy first so that pending changes can reach the service before an update. Both clients retain the QGIS layer IDs and original field names, tree, renderer, form configuration, relations and settings. Each source has its own GeoPackage, journal and checkpoint. Editing two layers produces separate sync requests. PostgreSQL constraints still apply, including when a child insert reaches the database before its parent.
+In QGIS, sign in, refresh **oneQGIS** in Browser, expand the project and open the item under it. In QField, sign in from **oneQGIS projects** and choose the same project. Each managed project appears once. Reopening resumes the last working copy first so that pending changes can reach the service before an update. Both clients retain the QGIS layer IDs and original field names, tree, symbology, form configuration, relations and settings. Each source has its own GeoPackage, journal and checkpoint. Editing two layers produces separate sync requests. PostgreSQL constraints still apply, including when a child insert reaches the database before its parent.
 
 ## Automatic design changes
 

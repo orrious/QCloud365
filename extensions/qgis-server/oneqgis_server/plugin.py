@@ -6,8 +6,7 @@ from urllib.parse import parse_qsl, urlencode
 from qgis.core import QgsProject, QgsSymbol, QgsSingleSymbolRenderer
 from qgis.PyQt.QtGui import QColor
 from .view import preview, capabilities
-from qgis.server import (QgsAccessControlFilter, QgsBufferServerRequest,
-                         QgsBufferServerResponse, QgsServerFilter)
+from qgis.server import QgsBufferServerRequest, QgsBufferServerResponse
 
 from .snapshot import Rejected, materialize
 
@@ -67,7 +66,7 @@ def parameters(query):
     return p, ids
 
 
-def render(package, query, dispatch, previous):
+def render(package, query, service, previous):
     """Use a new project per call. Restore the host server's project even on failure."""
     params, ids = parameters(query)
     with TemporaryDirectory(prefix='oneqgis-map-') as directory:
@@ -93,7 +92,9 @@ def render(package, query, dispatch, previous):
             project.writeEntry("WMSUseLayerIDs", "/", False)
             req = QgsBufferServerRequest('http://localhost/wms?' + urlencode(params))
             response = QgsBufferServerResponse()
-            dispatch(req, response, project, params['REQUEST'])
+            # Dispatch to WMS directly to preserve the host's request handler.
+            service.executeRequest(req, response, project)
+            response.finish()
             data = bytes(response.body())
             if response.statusCode() != 200 or not data.startswith(b'\x89PNG\r\n\x1a\n'):
                 raise Rejected(422)
@@ -101,51 +102,3 @@ def render(package, query, dispatch, previous):
         finally:
             QgsProject.setInstance(previous)
             project.clear()
-
-
-class ReadOnlyLayers(QgsAccessControlFilter):
-    def __init__(self, iface):
-        super().__init__(iface)
-        self.allowed = frozenset()
-
-    def layerPermissions(self, layer):
-        rights = QgsAccessControlFilter.LayerPermissions()
-        rights.canRead = layer.id() in self.allowed and layer.providerType() == 'ogr'
-        rights.canInsert = rights.canUpdate = rights.canDelete = False
-        return rights
-
-    def allowToEdit(self, layer, feature):
-        return False
-
-
-class OneQgisServer(QgsServerFilter):
-    def __init__(self, iface):
-        super().__init__(iface)
-        self.access = ReadOnlyLayers(iface)
-        self.operation = None
-        self.accepted = False
-        iface.registerAccessControl(self.access, 100)
-        iface.registerFilter(self, 100)
-
-    def requestReady(self):
-        handler = self.serverInterface().requestHandler()
-        self.accepted = bool(self.access.allowed and handler.parameter('SERVICE') == 'WMS'
-                             and handler.parameter('REQUEST') == self.operation)
-        if not self.accepted:
-            handler.setParameter('SERVICE', 'DENIED')
-
-    def render(self, server, package, query):
-        def dispatch(req, response, project, operation):
-            self.access.allowed = frozenset(project.mapLayers())
-            self.operation = operation
-            self.accepted = False
-            try:
-                server.handleRequest(req, response, project)
-                if not self.accepted:
-                    raise Rejected(403)
-            finally:
-                self.operation = None
-                self.accepted = False
-                self.access.allowed = frozenset()
-
-        return render(package, query, dispatch, None)

@@ -1,0 +1,14 @@
+# Optional QGIS Server Plugin connection. This overlay only configures the app.
+services:
+  app:
+    environment:
+      ONEQGIS_QGIS_SERVER_URL: ${ONEQGIS_QGIS_SERVER_URL:?Set the full HTTPS URL ending in /oneqgis/render}
+      ONEQGIS_QGIS_SERVER_KEY_FILE: /run/oneqgis/qgis-server/plugin.key
+      ONEQGIS_QGIS_SERVER_CA_FILE: ${ONEQGIS_QGIS_SERVER_CA_FILE:-}
+    volumes:
+      - type: bind
+        source: ${ONEQGIS_QGIS_SERVER_DIR:-./qgis-server-tls}
+        target: /run/oneqgis/qgis-server
+        read_only: true
+        bind:
+          create_host_path: false

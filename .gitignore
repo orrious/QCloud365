@@ -15,4 +15,4 @@ __pycache__/
 /oneqgis-server
 
 /postgis-tls/
-/renderer-tls/
+/qgis-server-tls/

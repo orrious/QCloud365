@@ -71,7 +71,7 @@ async function render(){
   if(response.status===403){disconnect();status('Access denied for this project or revision.');return}
   if(!response.ok){
    clear();
-   status(({400:'The selected revision is unavailable.',413:'This project exceeds the renderer size limit.',
+   status(({400:'The selected revision is unavailable.',413:'This project exceeds the QGIS Server Plugin size limit.',
     422:'No visible layers or unsupported map design.'})[response.status]||'Map unavailable. Try refreshing.');
    return;
   }

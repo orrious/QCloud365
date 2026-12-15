@@ -46,12 +46,12 @@ def unpack(request, key):
     return package, message['query']
 
 
-class RenderApi(QgsServerApi):
+class PluginApi(QgsServerApi):
     def __init__(self, iface):
         super().__init__(iface)
         self.key = None
         try:
-            key = Path(os.environ['ONEQGIS_RENDERER_KEY_FILE']).read_bytes().strip()
+            key = Path(os.environ['ONEQGIS_QGIS_SERVER_KEY_FILE']).read_bytes().strip()
             if re.fullmatch(b'[0-9a-f]{64}', key):
                 self.key = key
         except (KeyError, OSError):
@@ -59,7 +59,7 @@ class RenderApi(QgsServerApi):
             pass
 
     def name(self):
-        return 'oneQGIS'
+        return 'QGIS Server Plugin'
 
     def description(self):
         return 'Render an authorized oneQGIS snapshot'
@@ -79,13 +79,7 @@ class RenderApi(QgsServerApi):
             if service is None:
                 raise Rejected(503)
 
-            def dispatch(request, output, project, operation):
-                # Calling server.handleRequest recursively would replace the host
-                # request handler and run unrelated plugins on the nested request.
-                service.executeRequest(request, output, project)
-                output.finish()
-
-            data = render(package, query, dispatch, context.project())
+            data = render(package, query, service, context.project())
             response.setHeader('Content-Type', 'application/xml' if data.startswith(b'<') else 'image/png')
             response.write(data)
         except Rejected as err:
@@ -99,6 +93,6 @@ class RenderApi(QgsServerApi):
 
 class ServerPlugin:
     def __init__(self, iface):
-        self.api = RenderApi(iface)
+        self.api = PluginApi(iface)
         if not iface.serviceRegistry().registerApi(self.api):
-            raise RuntimeError('Could not register oneQGIS Server API')
+            raise RuntimeError('Could not register QGIS Server Plugin API')

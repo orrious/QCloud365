@@ -22,7 +22,7 @@ The [C++20 server](native/README.md) runs as `/app/oneqgis-server`. The configur
 
 ## Multi-layer projects
 
-[Optional QGIS Server maps](deploy/QGIS-SERVER-PLAN.md) render authorized live projects and read-only timeline revisions. Maps are disabled by default. Install the [standalone server plugin](dist/oneqgis_server.zip) on an existing QGIS Server or enable the bundled worker.
+The optional [QGIS Server Plugin](deploy/QGIS-SERVER-PLUGIN.md) adds live and historical maps. [Download the ZIP](dist/oneqgis_server.zip) to install it on your existing QGIS Server. The integration is disabled by default.
 
 [Project timeline and conflict resolution](layers/TIMELINE.md) covers the left sidebar, read-only snapshots, review permissions and server plugin actions.
 

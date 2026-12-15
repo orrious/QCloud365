@@ -366,7 +366,7 @@ void events(Channel &channel, const Request &req, Json &audit) {
         Clock::time_point expires;
         try {
             auto auth = Json::parse(ws.message);
-            if (oidcEnabled() && !renderer.empty() && origins == Strings{origin} &&
+            if (oidcEnabled() && !qgisServerUrl.empty() && origins == Strings{origin} &&
                 auth.is_object() && auth.size() == 1 && auth.contains("project"))
                 auth["token"] = browserToken(req);
             expires = client.authorize(auth);

@@ -1,7 +1,7 @@
 [general]
-name=oneQGIS Server
+name=QGIS Server Plugin
 description=Read-only WMS maps and legends for authorized oneQGIS project snapshots
-version=0.2.0
+version=0.2.1
 qgisMinimumVersion=3.40
 qgisMaximumVersion=3.99
 author=oneQGIS

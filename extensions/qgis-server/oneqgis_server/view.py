@@ -38,7 +38,7 @@ def preview(project, ids):
 
 def capabilities(project, ids):
     # Advertise only supported operations. Never expose provider paths, other
-    # services or the private renderer address in QGIS Server's default response.
+    # services or the private QGIS Server Plugin endpoint in QGIS Server's default response.
     root = ET.Element('WMS_Capabilities', version='1.3.0', xmlns='http://www.opengis.net/wms',
                       attrib={'xmlns:xlink': 'http://www.w3.org/1999/xlink'})
     def link(parent):

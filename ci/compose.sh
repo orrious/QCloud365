@@ -7,6 +7,11 @@ export COMPOSE_PROJECT_NAME="oneqgisci-$(date +%s)-$$-$RANDOM"
 export COMPOSE_FILE=compose.yaml:compose.local-db.yaml:compose.plugins.yaml:compose.ci.yaml HOST_PORT=0
 export ONEQGIS_SCHEMAS=survey_test ONEQGIS_PROJECT_SCHEMAS=survey_test
 export ONEQGIS_PROJECT_EDITORS=office,integration
+# The plugin overlay must never add another QGIS Server service.
+[[ $(docker compose -f compose.yaml config --services) == app ]]
+[[ $(ONEQGIS_QGIS_SERVER_URL=https://maps.example.org/oneqgis/render \
+    docker compose -f compose.yaml -f compose.qgis-plugin.yaml config --services) == app ]]
+echo 'PASS: QGIS Server Plugin only configures the existing app service'
 sh ci/config.sh
 TEST_ADMIN_SECRET=$(sh ci/config.sh --test-secret)
 export TEST_ADMIN_SECRET

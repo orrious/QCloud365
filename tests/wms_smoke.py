@@ -1,4 +1,4 @@
-"""Run only against the disposable optional QGIS Server Compose stack."""
+"""Exercise the QGIS Server Plugin on the disposable Ubuntu server."""
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import json
@@ -55,7 +55,6 @@ page = origin + '/maps/' + meta['id']
 base = page + '/wms'
 assert b'Project map' in call('/maps/'+meta['id'],200,auth=False)
 assert json.loads(call('/admin/settings',200))['maps']
-assert json.loads(call("/admin/settings",200))["rendererMode"] == os.getenv("ONEQGIS_RENDERER_MODE", "bundled")
 params = dict(REQUEST='GetMap', LAYERS='stops,stations', CRS='EPSG:3857',
               BBOX='0,0,10,10', WIDTH=256, HEIGHT=256)
 legend = dict(REQUEST='GetLegendGraphic', LAYER='stops')

@@ -224,7 +224,7 @@ def policies(db, token, other, layer):
     calendar = call(timeline,dict(calendar=True),token)
     assert all(e.get('ref')!='2' for e in calendar['events'])
     at=calendar['now']
-    if os.getenv('ONEQGIS_RENDERER_URL'):
+    if os.getenv('ONEQGIS_QGIS_SERVER_URL'):
         page = '/maps/'+meta['id']
         query = dict(REQUEST='GetMap',LAYERS='stops',CRS='EPSG:3857',WIDTH=256,HEIGHT=256,BBOX='0,0,25,25')
         cookie = browser(token)
@@ -271,7 +271,7 @@ def policies(db, token, other, layer):
     call(route+'/sync',command(edit),token,403)
     call(route+'/sync',command(dict(edit,uid='2',rev=1)),token,403)
     sql('ALTER POLICY by_role ON survey.stops USING (id=2)')
-    if os.getenv('ONEQGIS_RENDERER_URL'):
+    if os.getenv('ONEQGIS_QGIS_SERVER_URL'):
         second = wms()
         assert second[0]==second[1] and first[0]!=second[0]
     assert inventory()['remove']==['1']
@@ -280,7 +280,7 @@ def policies(db, token, other, layer):
     assert delta['features']['2']['v']['name']=='Hidden'
     assert set(call(timeline,dict(at=at),token)['layers'][0]['features'])=={'2'}
     sql('REVOKE SELECT ON survey.stops FROM oq_reader')
-    if os.getenv('ONEQGIS_RENDERER_URL'):
+    if os.getenv('ONEQGIS_QGIS_SERVER_URL'):
         wms(403)
     assert inventory()==dict(state='revoked')
     call(route+'/sync',pull,token,403)
@@ -314,14 +314,14 @@ def policies(db, token, other, layer):
     assert len([e for e in call(timeline,dict(calendar=True),token)['events'] if e.get('ref')=='1'])==1
     sql("ALTER TABLE survey.stops DISABLE ROW LEVEL SECURITY")
     sql("ALTER TABLE survey.qgis_projects ENABLE ROW LEVEL SECURITY")
-    if os.getenv('ONEQGIS_RENDERER_URL'):
+    if os.getenv('ONEQGIS_QGIS_SERVER_URL'):
         wms(403)
         image('/image',403)
     assert call('/v2/projects',token=token)['projects']==[]
     call(timeline,dict(at=at),token,403)
     sql("CREATE POLICY view_plan ON survey.qgis_projects USING (name='Plan')")
     assert len(call('/v2/projects',token=token)['projects'])==1
-    if os.getenv('ONEQGIS_RENDERER_URL'):
+    if os.getenv('ONEQGIS_QGIS_SERVER_URL'):
         logout = browser(login()['token'])
         req=Request(origin+'/auth/logout',data=b'{}',headers={'Cookie':logout,'X-oneQGIS':'signin','Origin':origin})
         with urlopen(req) as res:

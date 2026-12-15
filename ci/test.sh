@@ -9,7 +9,6 @@ unset PYTHONOPTIMIZE
 work=$(mktemp -d)
 export PGHOST="$work" PGDATABASE=oneqgis_test
 cleanup() {
-  if [[ -n "${renderer_pid:-}" ]]; then kill "$renderer_pid" || true; fi
   if [[ -n "${proxy_pid:-}" ]]; then kill "$proxy_pid" || true; fi
   if [[ -e "$work/db/postmaster.pid" ]]; then
     pg_ctl -D "$work/db" -m fast stop
@@ -40,25 +39,8 @@ timeout 300 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/r
 export PUBLIC_URL=https://127.0.0.1:8765
 export TLS_CERT=/tmp/test-tls/server.crt TLS_KEY=/tmp/test-tls/server.key
 PGDATABASE=postgres REPLAY_DIR="$work" timeout 60 python3 tests/database_setup.py
-bash ci/existing-server.sh
-export ONEQGIS_RENDERER_URL=http://127.0.0.1:8767
-QT_QPA_PLATFORM=offscreen QGIS_SERVER_LOG_LEVEL=2 gunicorn --chdir extensions/qgis-server \
-  --bind=127.0.0.1:8767 --workers=2 --no-control-socket --worker-class=sync gateway:application &
-renderer_pid=$!
-curl -fsS --retry 15 --retry-connrefused --retry-delay 1 "$ONEQGIS_RENDERER_URL/ready"
-export PGDATABASE=oneqgis_maps_test
-createdb "$PGDATABASE"
-psql -X -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis"
-ONEQGIS_SCHEMAS=survey_test ONEQGIS_PROJECT_SCHEMAS=survey_test REPLAY_DIR="$work" \
-  timeout 120 python3 tests/maps_replay.py
-
-export PGDATABASE=oneqgis_identity_test
-createdb "$PGDATABASE"
-psql -X -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis"
-ONEQGIS_TEST_BROWSER=1 timeout 150 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/oidc_smoke.py
-kill "$renderer_pid"
-unset renderer_pid ONEQGIS_RENDERER_URL
-timeout 90 python3 tests/dex_smoke.py
+bash ci/qgis-server-plugin.sh
+PGDATABASE=oneqgis_identity_test timeout 90 python3 tests/dex_smoke.py
 export PGDATABASE=oneqgis_test
 echo "Testing direct HTTPS"
 run_replay

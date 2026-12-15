@@ -10,9 +10,9 @@ cleanup() {
     rm -rf -- "$work"
 }
 trap cleanup EXIT
-export ONEQGIS_RENDERER_MODE=existing ONEQGIS_RENDERER_URL=https://127.0.0.1:8768/oneqgis/render
-export ONEQGIS_RENDERER_KEY_FILE="$work/renderer.key" ONEQGIS_RENDERER_CA_FILE=/tmp/test-tls/ca.crt
-(umask 077 && openssl rand -hex 32 > "$ONEQGIS_RENDERER_KEY_FILE")
+export ONEQGIS_QGIS_SERVER_URL=https://127.0.0.1:8768/oneqgis/render
+export ONEQGIS_QGIS_SERVER_KEY_FILE="$work/plugin.key" ONEQGIS_QGIS_SERVER_CA_FILE=/tmp/test-tls/ca.crt
+(umask 077 && openssl rand -hex 32 > "$ONEQGIS_QGIS_SERVER_KEY_FILE")
 python3 -m zipfile -e dist/oneqgis_server.zip "$work/plugins"
 echo '<qgis version="3.40.0"><title>Ordinary WMS</title><projectlayers/></qgis>' > "$work/ordinary.qgs"
 bin=$(command -v qgis_mapserv.fcgi || find /usr -name qgis_mapserv.fcgi -print -quit)
@@ -21,7 +21,7 @@ QT_QPA_PLATFORM=offscreen QGIS_SERVER_LOG_STDERR=1 QGIS_SERVER_LOG_LEVEL=2 \
     QGIS_PLUGINPATH="$work/plugins" QGIS_PROJECT_FILE="$work/ordinary.qgs" \
     spawn-fcgi -n -a 127.0.0.1 -p 8769 -- "$bin" &
 fcgi=$!
-nginx -c "$PWD/ci/existing-server.conf" -g 'daemon off;' &
+nginx -c "$PWD/ci/qgis-server-plugin.conf" -g 'daemon off;' &
 proxy=$!
 ordinary() {
     curl -fsS --retry 8 --retry-connrefused --retry-delay 1 \
@@ -29,7 +29,7 @@ ordinary() {
     grep -q WMS_Capabilities "$work/caps"
 }
 ordinary
-python3 tests/renderer_auth.py
+python3 tests/qgis_server_auth.py
 export PGDATABASE=oneqgis_maps_test
 createdb "$PGDATABASE"
 psql -X -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis'
@@ -39,4 +39,10 @@ cp "$work/caps" "$work/original"
 ordinary
 cmp "$work/caps" "$work/original"
 dropdb "$PGDATABASE"
-echo 'PASS: installed QGIS Server ZIP serves signed maps alongside unchanged ordinary WMS'
+echo 'PASS: installed QGIS Server Plugin ZIP serves signed maps alongside unchanged ordinary WMS'
+
+# Run OpenID and row-security checks against the same installed plugin.
+export PGDATABASE=oneqgis_identity_test
+createdb "$PGDATABASE"
+psql -X -v ON_ERROR_STOP=1 -c "CREATE EXTENSION postgis"
+ONEQGIS_TEST_BROWSER=1 timeout 150 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/oidc_smoke.py
