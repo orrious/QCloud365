@@ -1,6 +1,6 @@
 """Load only a fresh, isolated Compose benchmark database."""
 import argparse, base64, collections, concurrent.futures, http.client, json, math, os
-import socket, ssl, threading, time, uuid
+import secrets, socket, ssl, sys, threading, time, uuid
 import psycopg2
 from wsproto import WSConnection, ConnectionType
 from wsproto.events import Request, AcceptConnection, TextMessage, Ping
@@ -23,7 +23,8 @@ context.verify_flags|=ssl.VERIFY_X509_PARTIAL_CHAIN
 local=threading.local()
 failures=collections.Counter()
 stop=threading.Event()
-admin='Basic '+base64.b64encode(('admin:'+os.environ['ADMIN_PASSWORD']).encode()).decode()
+password=secrets.token_urlsafe(32)
+admin='Basic '+base64.b64encode(('admin:'+password).encode()).decode()
 
 def request(path,data=None,auth=admin):
     if not hasattr(local,'http'):
@@ -50,6 +51,11 @@ def dist(values):
 def log(**data):
     print(json.dumps(data),flush=True)
 
+setup = [entry['setup_password'] for entry in map(json.loads,sys.stdin)
+         if entry['event']=='admin.setup_required']
+if not setup:
+    raise RuntimeError('Start with a fresh benchmark stack')
+request('/admin/setup',dict(initial=setup[-1],password=password),auth='')
 db=psycopg2.connect('')
 db.autocommit=True
 c=db.cursor()

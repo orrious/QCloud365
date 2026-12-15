@@ -33,7 +33,6 @@ psql -X -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION postgis' -c 'SELECT version(), p
 timeout 300 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/replay.py
 }
 
-export ADMIN_PASSWORD="$(openssl rand -hex 24)"
 export PUBLIC_URL=https://127.0.0.1:8765
 export TLS_CERT=/tmp/test-tls/server.crt TLS_KEY=/tmp/test-tls/server.key
 echo "Testing direct HTTPS"

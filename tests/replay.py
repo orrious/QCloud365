@@ -17,7 +17,7 @@ import json
 import hashlib
 import secrets
 from native_client import unit
-from admin_smoke import call
+from admin_smoke import call, test_secret
 
 
 def install():
@@ -33,15 +33,22 @@ def service():
             if "error" in line:
                 print(line.strip())
     try:
+        setup = None
         while True:
             line = proc.stdout.readline()
             if not line:
                 raise RuntimeError('Native server exited before readiness')
-            if json.loads(line)['event']=='server.ready':
+            record = json.loads(line)
+            if record['event']=='admin.setup_required':
+                setup = record['setup_password']
+                continue
+            if record['event']=='server.ready':
                 break
             print(line.strip())
         thread = Thread(target=watch,daemon=True)
         thread.start()
+        if setup:
+            call('/admin/setup',200,dict(initial=setup,password=test_secret),auth=False)
         yield
     finally:
         proc.terminate()
@@ -155,7 +162,8 @@ def run(home):
                       (hashlib.sha256(token.encode()).digest(),name))
             os.environ[name.upper()+'_TOKEN'] = token
     with service():
-        subprocess.run([sys.executable, str(ROOT/'tests/admin_smoke.py')], check=True, timeout=15)
+        subprocess.run([sys.executable, str(ROOT/'tests/admin_smoke.py')], check=True, timeout=15,
+                       env=dict(os.environ,TEST_ADMIN_SECRET=test_secret))
         assert 'Reviewed' in desktop(home,'Reviewed')
         field(home, [
             ('root.actions && root.actions.count >= 4', 'welcome.clicked()'),

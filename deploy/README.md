@@ -15,9 +15,15 @@ Your Nginx instance keeps its certificate, key, renewal job and TLS policy. oneQ
 
 3. Start or update the containers with `docker compose up --build --wait -d`. On the same host, the upstream is `http://127.0.0.1:8765`. The application requires the configured Host and a single X-Forwarded-Proto value of https. It ignores client-supplied forwarded hostnames.
 4. Include [nginx.conf](nginx.conf) in your existing TLS server block. If you already have a location for /, merge its directives. Replace the allow list with your trusted client or VPN addresses. Keep the deny rule. The snippet preserves the original host and overwrites forwarded headers. Redirect HTTP to HTTPS at your proxy. Validate with `nginx -t` and reload using your normal procedure.
-5. Open your configured URL. Log in as **admin** using `ADMIN_PASSWORD` from `.env`. Download the QGIS and QField ZIPs under **Client plugins**. Install those packages on the clients. An address change requires new downloads. Synchronize pending edits before switching endpoints.
+5. On first start, run `docker compose logs --no-color app | grep admin.setup_required | tail -1` on a trusted terminal. Open your configured HTTPS URL, enter the latest `setup_password` and set the permanent **admin** password. Sign in with that new password. Download the QGIS and QField ZIPs under **Client plugins**. Install those packages on the clients. An address change requires new downloads. Synchronize pending edits before switching endpoints.
 
 If Nginx runs in a separate Docker container, loopback refers to that container. Attach the proxy and the app to a shared private network and change the upstream to `http://app:8765` using the app's network alias. Keep PostGIS on the internal Compose network. If the proxy runs on another host, protect the upstream hop with TLS or a private encrypted tunnel. Do not expose the HTTP listener publicly.
+
+## Administrator setup
+
+Only Docker logs provide the temporary password. Anyone with the password and access to the setup page can claim the account until setup succeeds or the password expires. Restrict log readers and management access before startup. Filter the `setup_password` field from any forwarded logs. If the 15-minute window expires, restart the app container and use the new entry. Once setup succeeds, the old entry is unusable and subsequent starts issue no setup password.
+
+The permanent verifier lives in PostgreSQL and persists with the database. Environment variables cannot set or override it. If you previously configured the administrator through the environment, remove that old entry from your deployment and complete setup once. An OS password change inside the container does not change the web login. Back up the database and keep the permanent password in a password manager. This release has no password reset UI.
 
 ## Direct HTTPS with mounted PEM files
 

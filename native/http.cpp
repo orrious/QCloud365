@@ -26,6 +26,7 @@ Route route(const string& method, const string& path, const Strings& plugins) {
     if (target=="/") return match(get,"/","home");
     if (target=="/ready") return match(get,"/ready","ready");
     if (target=="/timeline") return match(get,"/timeline","timeline_page");
+    if (target=="/admin/setup") return match(post,target,"admin_setup","",Body::settings);
     if (target=="/admin/events") return match(get,"/admin/events","dashboard_events");
     if (target=="/v2/events") return match(get,"/v2/events","client_events");
     if (target=="/v2/projects") return match(get,"/v2/projects","projects");

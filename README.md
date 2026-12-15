@@ -54,7 +54,17 @@ docker compose up --build --wait -d
 
 Run the configuration script once. It generates separate passwords in a local, ignored `.env` file. Keep this file with your deployment. The database initializes its roles only on the first start. The default Compose project is `oneqgis`. PostgreSQL uses database `oneqgis`, schema `oneqgis`, and application role `oneqgis_app`. Data persists in `oneqgis_pgdata` with no published database port. The configuration variables use the `ONEQGIS_` prefix.
 
-Open [oneQGIS management](http://127.0.0.1:8765/) and sign in as **admin** using `ADMIN_PASSWORD` from `.env`. Inspect the latest changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
+On first start, retrieve the temporary setup password from Docker logs on a trusted terminal.
+
+```bash
+docker compose logs --no-color app | grep admin.setup_required | tail -1
+```
+
+Open [oneQGIS management](http://127.0.0.1:8765/). Enter the latest `setup_password` and choose a new password for **admin**. Sign in with your new password. The temporary password expires in 15 minutes and works only for setup. If it expires, run `docker compose restart app` and check the logs again.
+
+PostgreSQL stores the salted password verifier. Restarting or replacing the container with the same database preserves it. There is no administrator password setting in Compose. A database without a verifier requires first-time setup, including installations previously configured through the environment. Restrict log access and complete setup promptly.
+
+Use the dashboard to inspect changes and conflicts, set the catalog name or pause synchronization. Existing cached projects keep their local names. Direct database changes still enter history while paused.
 
 **Local proof of concept only.** Use synthetic data and disposable profiles. The local demo uses HTTP Basic authentication on loopback. The service requires a device token for client access. Each token covers the demo and any selected layers. Keep separate profiles per person. Cached copies survive sign-out and revocation.
 

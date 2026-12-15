@@ -4,17 +4,19 @@ from io import BytesIO
 from zipfile import ZipFile
 import json
 import os
+import secrets
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 base = os.getenv('PUBLIC_URL', 'http://127.0.0.1:8765').rstrip('/')
-token = base64.b64encode(('admin:' + os.environ['ADMIN_PASSWORD']).encode()).decode()
+test_secret = os.environ.get('TEST_ADMIN_SECRET') or secrets.token_hex(24)
+token = base64.b64encode(('admin:' + test_secret).encode()).decode()
 
 
 def call(path, code, body=None, auth=True, origin=base, bearer=None):
     headers = {'X-oneQGIS':'admin', 'Origin':origin, 'Content-Type':'application/json'}
     if auth:
-        headers['Authorization'] = 'Basic ' + token
+        headers['Authorization'] = 'Basic ' + (token if auth is True else auth)
     if bearer:
         headers['Authorization'] = 'Bearer ' + bearer
     if path in ('/sync','/v2/sync'):

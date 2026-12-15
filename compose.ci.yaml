@@ -12,6 +12,6 @@ services:
       PGUSER: oneqgis_app
       PGDATABASE: oneqgis
       PGPASSWORD: ${APP_PASSWORD}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      TEST_ADMIN_SECRET: ${TEST_ADMIN_SECRET:?Missing test credential}
     read_only: true
     cap_drop: [ALL]

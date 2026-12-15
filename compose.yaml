@@ -31,7 +31,6 @@ services:
       PGUSER: oneqgis_app
       PGDATABASE: oneqgis
       PGPASSWORD: ${APP_PASSWORD:?Generate .env first}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Generate .env first}
     ports:
       - "127.0.0.1:${HOST_PORT:-8765}:8765"
     read_only: true

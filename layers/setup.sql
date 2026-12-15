@@ -28,3 +28,11 @@ CREATE TABLE IF NOT EXISTS oneqgis.receipt (
     result jsonb NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+
+-- A fresh deployment has no stored password until the first setup claim commits.
+CREATE TABLE IF NOT EXISTS oneqgis.admin_password (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    salt bytea NOT NULL CHECK (octet_length(salt)=16),
+    verifier bytea NOT NULL CHECK (octet_length(verifier)=32),
+    changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);

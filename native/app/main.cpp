@@ -175,8 +175,22 @@ struct RequestContext {
         }
         auto &op = route.endpoint;
         if (route.management) {
+            if (op == "admin_setup") {
+                require(payload.size() == req.length, "Incomplete request body");
+                route.body_size(req.values("Content-Length"), false, req.values("Origin"),
+                                req.values("X-oneQGIS"), origin);
+                audit.update({{"actor", "admin"}, {"auth", "setup"}});
+                finishAdminSetup(payload);
+                log("admin.password_changed", audit);
+                return;
+            }
+            if (op == "home" && needsAdminSetup()) {
+                reply.type = "html";
+                reply.data = file("web/setup.html");
+                return;
+            }
             auto auth = req.values("Authorization");
-            if (auth.size() != 1 || !admin_authorized(auth.front(), env("ADMIN_PASSWORD")))
+            if (auth.size() != 1 || !validAdmin(auth.front()))
                 throw Unauthorized("invalid");
             audit.update({{"actor", "admin"}, {"auth", "basic"}});
             if (op == "home")
@@ -479,10 +493,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 2 && string(argv[1]) == "--health")
             return health();
-        require(!env("ADMIN_PASSWORD").empty(), "Missing administrator secret");
         install();
         if (argc == 2 && string(argv[1]) == "--install")
             return 0;
+        startAdmin();
         startEvents();
 #ifdef ONEQGIS_REPLAY
         Server server("127.0.0.1", proxy ? 8766 : 8765);
