@@ -2,7 +2,7 @@
 
 ## First-run setup and optional project maps
 
-Use the `feature/authorized-project-maps` checkout for these changes. **Leave the database and runtime login for the administrator to choose in the [PostGIS wizard](DATABASE.md).** Do not generate a new .env, run createdb or load sample data. Keep the existing private URL, nginx TLS and authentication overlays. Add [the private renderer overlay](QGIS-SERVER-PLAN.md) for maps. Never proxy its internal port. A separate QGIS Server serving /ows/ can stay independent.
+Use the `feature/postgis-mtls` checkout for these changes. Review the [runtime certificate requirements](DATABASE.md#runtime-certificate) first. The app requires a PostgreSQL client certificate on every runtime connection. Remove any old password field from the protected connection file before starting it. Keep keys and passwords out of chat and source control. **Leave the database and runtime login for the administrator to choose in the [PostGIS wizard](DATABASE.md).** Do not generate a new .env, run createdb or load sample data. Keep the existing private URL, nginx TLS and authentication overlays. Add [the private renderer overlay](QGIS-SERVER-PLAN.md) for maps. Never proxy its internal port. A separate QGIS Server serving /ows/ can stay independent.
 
 If this is an existing bundled installation, preserve the original Compose name, database volume and credentials. Add `-f compose.local-db.yaml` after `-f compose.yaml` for that installation. Use a separate Compose project and loopback port to test first-run setup alongside it. Do not replace a working database.
 

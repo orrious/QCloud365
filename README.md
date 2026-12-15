@@ -49,14 +49,14 @@ Use the plugin ZIPs from the authenticated management dashboard for HTTPS. The f
 
 ## Run locally
 
-Use Docker Compose v2 and a reachable PostgreSQL server with PostGIS available. The [database wizard](deploy/DATABASE.md) configures the connection. For an existing bundled deployment, keep the `compose.local-db.yaml` overlay and the original volume.
+Use Docker Compose v2 and a reachable PostgreSQL 16+ server with PostGIS available. [Configure mutual TLS](deploy/DATABASE.md#runtime-certificate) for the service account before setup. The [database wizard](deploy/DATABASE.md) configures the connection. For an existing bundled deployment, keep the `compose.local-db.yaml` overlay and the original volume.
 
 ```bash
 docker compose up --build --wait -d
 docker compose logs --no-color app | grep database.setup_required | tail -1
 ```
 
-Open [oneQGIS setup](http://127.0.0.1:8765/). Enter the temporary database setup password, server address, database name and runtime credentials. Enable the separate setup account only when provisioning is needed. After initialization, continue to administrator setup.
+Open [oneQGIS setup](http://127.0.0.1:8765/). Enter the temporary database setup password, server address, database name and runtime role name. Enable the separate setup account only when provisioning is needed. After initialization, continue to administrator setup.
 
 On first start, retrieve the temporary setup password from Docker logs on a trusted terminal.
 

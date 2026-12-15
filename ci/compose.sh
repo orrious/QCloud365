@@ -2,7 +2,7 @@
 # Run only from an isolated checkout. config.sh refuses to replace an existing .env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-unset PUBLIC_URL DB_PASSWORD APP_PASSWORD COMPOSE_ENV_FILES
+unset PUBLIC_URL DB_PASSWORD COMPOSE_ENV_FILES
 export COMPOSE_PROJECT_NAME="oneqgisci-$(date +%s)-$$-$RANDOM"
 export COMPOSE_FILE=compose.yaml:compose.local-db.yaml:compose.plugins.yaml:compose.ci.yaml HOST_PORT=0
 export ONEQGIS_SCHEMAS=survey_test ONEQGIS_PROJECT_SCHEMAS=survey_test
@@ -11,9 +11,9 @@ sh ci/config.sh
 TEST_ADMIN_SECRET=$(sh ci/config.sh --test-secret)
 export TEST_ADMIN_SECRET
 mapfile -t settings < .env
-[[ $(stat -c %a .env) == 600 && ${#settings[@]} == 2 ]]
-[[ ${settings[0]} =~ ^DB_PASSWORD=[0-9a-f]{48}$ && ${settings[1]} =~ ^APP_PASSWORD=[0-9a-f]{48}$ ]]
-[[ ${settings[0]#*=} != "${settings[1]#*=}" && $TEST_ADMIN_SECRET =~ ^[0-9a-f]{48}$ ]]
+[[ $(stat -c %a .env) == 600 && ${#settings[@]} == 1 ]]
+[[ ${settings[0]} =~ ^DB_PASSWORD=[0-9a-f]{48}$ ]]
+[[ ${settings[0]#*=} != "$TEST_ADMIN_SECRET" && $TEST_ADMIN_SECRET =~ ^[0-9a-f]{48}$ ]]
 if sh ci/config.sh >/dev/null 2>&1; then
     echo 'Configuration replaced an existing .env' >&2
     exit 1
@@ -27,6 +27,8 @@ cleanup() {
 }
 trap cleanup EXIT
 docker compose up --build --wait --wait-timeout 180 -d
+docker compose exec -T -u postgres db psql -X -v ON_ERROR_STOP=1 -d oneqgis <ci/check-db-mtls.sql
+echo 'PASS: passwordless service role and active client certificates'
 run_test() {
     echo "Running $*"
     docker compose exec -T checks python3 "$@"

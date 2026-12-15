@@ -15,14 +15,18 @@ assert os.environ['PGDATABASE'] == 'postgres'
 assert os.environ['PGHOST'].startswith('/tmp/') and os.environ['PGHOST']==os.environ['REPLAY_DIR']
 assert os.environ['PUBLIC_URL']=='https://127.0.0.1:8765'
 admin_secret = secrets.token_urlsafe(22)
-runtime_secret = secrets.token_urlsafe(22) + "'="
+fallback_secret = secrets.token_urlsafe(22)
 with psycopg2.connect('') as conn, conn.cursor() as c:
     c.execute("CREATE ROLE wizard_admin LOGIN SUPERUSER PASSWORD %s",(admin_secret,))
+    c.execute("CREATE ROLE wizard_password LOGIN PASSWORD %s",(fallback_secret,))
+    c.execute("CREATE ROLE wizard_trust LOGIN")
 
 
 @contextmanager
-def server(path):
-    env = dict(os.environ,ONEQGIS_DATABASE_FILE=str(path),PGSSLROOTCERT='/tmp/test-tls/ca.crt')
+def server(path, cert='wizard_app'):
+    env = dict(os.environ,ONEQGIS_DATABASE_FILE=str(path),PGSSLROOTCERT='/tmp/test-tls/ca.crt',
+               PGSSLCERT=f'/tmp/test-tls/{cert}.crt', PGSSLKEY=f'/tmp/test-tls/{cert}.key',
+               PGPASSWORD=fallback_secret)
     with subprocess.Popen(['./oneqgis-server'],env=env,stdout=subprocess.PIPE,text=True) as proc:
         records=[]
         try:
@@ -40,7 +44,7 @@ def server(path):
             proc.terminate()
             proc.wait(timeout=12)
             reader.join()
-        assert not any(admin_secret in str(r) or runtime_secret in str(r) for r in records)
+        assert not any(admin_secret in str(r) or fallback_secret in str(r) for r in records)
 
 
 def password(records, event):
@@ -50,10 +54,11 @@ def password(records, event):
 
 with TemporaryDirectory() as work:
     path=Path(work)/'connection.json'
-    config=dict(host='127.0.0.1',port='5432',database='oneqgis_wizard',user='wizard_app',password=runtime_secret)
+    config=dict(host='127.0.0.1',port='5432',database='oneqgis_wizard',user='wizard_app')
     url='/admin/database'
     with server(path) as records:
-        assert b'Connect PostGIS' in call('/',200,auth=False)
+        page = call('/',200,auth=False)
+        assert b'Connect PostGIS' in page and b'Mutual TLS' in page and b'id="password"' not in page
         call('/v2/projects',503,auth=False)
         body=dict(config,initial=password(records,'database'),provision=True,setupUser='wizard_admin',
                   setupPassword=admin_secret,createDatabase=True,createRole=True,events=True,maintenance='postgres')
@@ -71,9 +76,19 @@ with TemporaryDirectory() as work:
     with server(path) as records:
         call('/admin/settings',200)
         assert not any(r['event'].endswith('.setup_required') for r in records)
+    with psycopg2.connect('') as conn,conn.cursor() as c:
+        c.execute("SELECT rolpassword IS NULL FROM pg_authid WHERE rolname='wizard_app'")
+        assert c.fetchone()==(True,)
+        c.execute("GRANT CREATE ON DATABASE oneqgis_wizard TO wizard_password, wizard_trust")
+    for invalid in ('missing','wrong_identity'):
+        with server(Path(work)/(invalid+'.json'),invalid) as records:
+            call(url,400,dict(config,initial=password(records,'database'),provision=False),auth=False)
     with server(Path(work)/'existing.json') as records:
         existing=dict(config,initial=password(records,'database'),provision=False)
-        call(url,400,dict(existing,user='wizard_admin',password=admin_secret),auth=False)
+        # A matching PGPASSWORD and even a server-side trust rule must fail closed.
+        call(url,400,dict(existing,user='wizard_password'),auth=False)
+        call(url,400,dict(existing,user='wizard_trust'),auth=False)
+        call(url,400,dict(existing,user='wizard_admin'),auth=False)
         call(url,400,dict(existing,password='wrong'),auth=False)
         assert not json.loads(call(url,200,existing,auth=False))['adminSetup']
         call('/admin/settings',200)
@@ -82,4 +97,4 @@ with TemporaryDirectory() as work:
         assert c.fetchone()==('wizard_app',)
         c.execute("SELECT evtname FROM pg_event_trigger WHERE evtname='oneqgis_schema_change'")
         assert c.fetchone()
-print('PASS: TLS database creation, separate runtime role, existing database, setup lock and restart')
+print('PASS: mTLS wizard, passwordless role, restart, wrong or missing certificate, password and trust rejection')

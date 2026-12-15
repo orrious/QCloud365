@@ -10,9 +10,12 @@ services:
       ONEQGIS_PROJECT_HOSTS: ${ONEQGIS_PROJECT_HOSTS:-}
       ONEQGIS_PROJECT_EDITORS: ${ONEQGIS_PROJECT_EDITORS:-}
       ONEQGIS_DATABASE_FILE: /var/lib/oneqgis/connection.json
+      PGSSLCERT: /run/oneqgis/postgis/client.crt
+      PGSSLKEY: /run/oneqgis/postgis/client.key
       PGSSLROOTCERT: ${PGSSLROOTCERT:-system}
     volumes:
       - configuration:/var/lib/oneqgis
+      - ${ONEQGIS_POSTGIS_CERT_DIR:-./postgis-tls}:/run/oneqgis/postgis:ro
     ports:
       - "127.0.0.1:${HOST_PORT:-8765}:8765"
     read_only: true

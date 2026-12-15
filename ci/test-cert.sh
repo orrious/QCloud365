@@ -18,3 +18,13 @@ openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 
 chown ubuntu:ubuntu server.key
 cp ca.crt /usr/local/share/ca-certificates/oneqgis-test.crt
 update-ca-certificates
+# Distinct identities exercise both the valid and wrong common name cases.
+for role in wizard_app wrong_identity; do
+  openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$role" \
+    -keyout "$role.key" -out "$role.csr" 2>/dev/null
+  printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'extendedKeyUsage=clientAuth' >client-extensions
+  openssl x509 -req -in "$role.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 \
+    -extfile client-extensions -out "$role.crt"
+  chmod 600 "$role.key"
+  chown ubuntu:ubuntu "$role.key"
+done

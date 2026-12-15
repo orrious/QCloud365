@@ -7,10 +7,10 @@ sources for download. Only the desktop client executes PyQGIS code.
 
 The separate Docker target `config` runs a static [C++20 helper](../ci/config.cpp)
 as an unprivileged user. [The setup script](../ci/config.sh) disables networking
-and Docker log capture for this container. Each PostgreSQL password uses 24
+and Docker log capture for this container. The bundled database owner's password uses 24
 bytes from Linux `getrandom`, encoded as 48 hexadecimal characters. The
 `--test-secret` option supplies a disposable password for the CI setup test.
-The server generates its own temporary administrator password on first start.
+The server generates its own temporary administrator password on first start. Runtime PostgreSQL connections require [mutual TLS](../deploy/DATABASE.md#runtime-certificate).
 
 ## Process and connection lifecycle
 

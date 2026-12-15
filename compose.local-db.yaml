@@ -1,17 +1,35 @@
 # Explicit bundled PostGIS for isolated tests or an existing bundled installation.
 services:
+  db-certificates:
+    build: .
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/bin/sh", "/issue.sh"]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - ./ci/local-db-certs.sh:/issue.sh:ro
+      - pgclient:/client
+      - pgserver:/server
   db:
+    depends_on:
+      db-certificates:
+        condition: service_completed_successfully
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/tls/server.crt",
+              "-c", "ssl_key_file=/tls/server.key", "-c", "ssl_ca_file=/tls/ca.crt",
+              "-c", "hba_file=/etc/oneqgis-hba.conf"]
     image: postgis/postgis:17-3.5
     environment:
       POSTGRES_DB: oneqgis
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Generate .env first}
-      APP_PASSWORD: ${APP_PASSWORD:?Generate .env first}
     volumes:
+      - pgserver:/tls:ro
+      - ./ci/local-db-hba.conf:/etc/oneqgis-hba.conf:ro
       - pgdata:/var/lib/postgresql/data
       - ./ci/init-db.sh:/docker-entrypoint-initdb.d/30-app.sh:ro
       - ./ci/ddl.sql:/docker-entrypoint-initdb.d/31-events.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d oneqgis"]
+      test: ["CMD-SHELL", "grep -qx postgres /proc/1/comm && gosu postgres pg_isready -d oneqgis"]
       interval: 3s
       timeout: 3s
       retries: 30
@@ -21,10 +39,13 @@ services:
         condition: service_healthy
     environment:
       ONEQGIS_DATABASE_FILE: ""
-      PGSSLROOTCERT: ""
+      PGSSLROOTCERT: /run/oneqgis/postgis/ca.crt
       PGHOST: db
       PGUSER: oneqgis_app
       PGDATABASE: oneqgis
-      PGPASSWORD: ${APP_PASSWORD:?Generate .env first}
+    volumes:
+      - pgclient:/run/oneqgis/postgis:ro
 volumes:
   pgdata:
+  pgclient:
+  pgserver:

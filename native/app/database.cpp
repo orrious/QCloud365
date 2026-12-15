@@ -18,12 +18,13 @@ string field(const Json &body, const char *key, size_t limit) {
 }
 
 Json connectionFields(const Json &body) {
+    require(!body.contains("password"), "Runtime passwords are unsupported. Mount the PostgreSQL client certificate and key.");
     string hostName = field(body, "host", 253), port = field(body, "port", 5);
     require(std::regex_match(hostName, std::regex("[a-zA-Z0-9.:-]+")) &&
             std::regex_match(port, std::regex("[0-9]+")) && std::stoi(port) > 0 && std::stoi(port) <= 65535,
             "Enter one host name or IP address and a port from 1 to 65535.");
     return {{"host", hostName}, {"port", port}, {"database", field(body, "database", 63)},
-            {"user", field(body, "user", 63)}, {"password", field(body, "password", 512)}};
+            {"user", field(body, "user", 63)}};
 }
 
 void verifyRole(Transaction db) {
@@ -32,18 +33,54 @@ void verifyRole(Transaction db) {
             "Use a dedicated runtime login without administrative or BYPASSRLS privileges.");
 }
 
+const string clientCert = env("PGSSLCERT", "/run/oneqgis/postgis/client.crt");
+const string clientKey = env("PGSSLKEY", "/run/oneqgis/postgis/client.key");
+
+void requireClientFiles() {
+    require(access(clientCert.c_str(), R_OK) == 0 && access(clientKey.c_str(), R_OK) == 0,
+            "Mount a readable PostGIS client certificate and private key before setup.");
+}
+
+Connection openDatabase(const Json &config, const string &setupPassword) {
+    const bool runtime = setupPassword.empty();
+    if (runtime) requireClientFiles();
+    const char *keys[] = {"host","port","dbname","user","password","sslmode","connect_timeout",
+                          "client_encoding","keepalives_idle","keepalives_interval","keepalives_count",
+                          "sslcertmode","sslcert","sslkey","require_auth","gssencmode",nullptr};
+    auto value = [&](const char *key) { return config.at(key).get_ref<const string &>().c_str(); };
+    const char *values[] = {value("host"),value("port"),value("database"),value("user"),
+                            runtime ? nullptr : setupPassword.c_str(), "verify-full","4","UTF8","30","10","3",
+                            runtime ? "require" : "disable", runtime ? clientCert.c_str() : nullptr,
+                            runtime ? clientKey.c_str() : nullptr, runtime ? "none" : "scram-sha-256",
+                            "disable",nullptr};
+    // Certificate authentication completes without a password challenge.
+    // require_auth=none rejects password requests even if libpq found a .pgpass.
+    Connection c(PQconnectdbParams(keys, values, 0), PQfinish);
+    require(c && PQstatus(c.get()) == CONNECTION_OK && PQsslInUse(c.get()),
+            runtime ? "PostGIS mutual TLS failed. Check the certificate, key, host and PostgreSQL cert mapping."
+                    : "Setup connection failed. Check TLS, the database and the setup account's SCRAM credentials.");
+    PQsetNoticeProcessor(c.get(), [](void *, const char *) {}, nullptr);
+    if (runtime) {
+        // A TLS server can request a certificate but still use a trust rule.
+        // Require PostgreSQL to have authenticated the actual session via cert.
+        Rows identity(PQexec(c.get(), "SELECT system_user LIKE 'cert:%'"));
+        require(identity.at() == "t", "PostgreSQL must use cert authentication for the runtime role.");
+    }
+    return c;
+}
+
 // This connection is never pooled. Individual creation steps require explicit
 // consent because PostgreSQL cannot include CREATE DATABASE in a transaction.
 void provision(const Json &body, const Json &runtime) {
     Json setup = runtime;
     setup["user"] = field(body, "setupUser", 63);
-    setup["password"] = field(body, "setupPassword", 512);
+    auto setupPassword = field(body, "setupPassword", 512);
     auto name = str(runtime, "database"), role = str(runtime, "user");
     require(setup["user"] != role, "Use separate setup and runtime accounts.");
     bool createDb = body.at("createDatabase"), createRole = body.at("createRole");
     if (createDb) {
         setup["database"] = field(body, "maintenance", 63);
-        auto maintenance = databaseConnection(setup);
+        auto maintenance = openDatabase(setup, setupPassword);
         sql(maintenance.get(), "BEGIN");
         Transaction db(reinterpret_cast<uintptr_t>(maintenance.get()));
         require(!db("SELECT 1 FROM pg_catalog.pg_database WHERE datname=$1", {name}).size(),
@@ -54,23 +91,14 @@ void provision(const Json &body, const Json &runtime) {
         log("database.created", {{"database", name}});
         setup["database"] = name;
     }
-    auto admin = databaseConnection(setup);
+    auto admin = openDatabase(setup, setupPassword);
     sql(admin.get(), "BEGIN; SET LOCAL lock_timeout='3s'; SET LOCAL search_path=pg_catalog");
     Transaction db(reinterpret_cast<uintptr_t>(admin.get()));
     if (createRole) {
-        require(str(runtime, "password").size() >= 12, "Use at least 12 characters for the new login.");
         require(!db("SELECT 1 FROM pg_roles WHERE rolname=$1", {role}).size(),
-                "Login already exists. Use its current credentials.");
-        // Do not put the cleartext password into SQL or database statement logs.
-        std::unique_ptr<char, decltype(&PQfreemem)> digest(
-            PQencryptPasswordConn(admin.get(), str(runtime, "password").c_str(), role.c_str(), "scram-sha-256"),
-            PQfreemem);
-        require(bool(digest), "Unable to prepare the new login.");
-        std::unique_ptr<char, decltype(&PQfreemem)> literal(
-            PQescapeLiteral(admin.get(), digest.get(), std::strlen(digest.get())), PQfreemem);
-        require(bool(literal), "Unable to prepare the new login.");
+                "Login already exists. Use its mapped client certificate.");
         db("CREATE ROLE " + db.quote(role) + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
-           "NOREPLICATION NOBYPASSRLS PASSWORD " + literal.get());
+           "NOREPLICATION NOBYPASSRLS PASSWORD NULL");
     } else {
         auto check = databaseConnection(runtime);
         sql(check.get(), "BEGIN");
@@ -104,21 +132,19 @@ void save(const Json &config) {
 }
 
 Connection databaseConnection(const Json &config) {
-    const char *keys[] = {"host","port","dbname","user","password","sslmode","connect_timeout",
-                          "client_encoding","keepalives_idle","keepalives_interval","keepalives_count",nullptr};
-    auto value = [&](const char *key) { return config.at(key).get_ref<const string &>().c_str(); };
-    const char *values[] = {value("host"),value("port"),value("database"),value("user"),value("password"),
-                            "verify-full","4","UTF8","30","10","3",nullptr};
-    // Never expand a database name as a libpq URI or connection string.
-    Connection c(PQconnectdbParams(keys, values, 0), PQfinish);
-    require(c && PQstatus(c.get()) == CONNECTION_OK && PQsslInUse(c.get()),
-            "Connection failed. Check the host, port, database, credentials and trusted TLS certificate.");
-    PQsetNoticeProcessor(c.get(), [](void *, const char *) {}, nullptr);
-    return c;
+    return openDatabase(config, "");
 }
 
 void configureDatabase() {
-    if (databaseFile.empty()) return;
+    if (databaseFile.empty()) {
+#ifdef ONEQGIS_REPLAY
+        // The isolated Ubuntu harness runs as its local OS/database owner.
+        if (env("PGHOST").starts_with("/") && env("PGUSER").empty()) return;
+#endif
+        runtimeConfig = connectionFields({{"host",env("PGHOST")}, {"port",env("PGPORT","5432")},
+                                          {"database",env("PGDATABASE")}, {"user",env("PGUSER")}});
+        return;
+    }
     if (fs::exists(databaseFile)) {
         runtimeConfig = connectionFields(Json::parse(file(databaseFile)));
         return;
@@ -141,6 +167,7 @@ void finishDatabaseSetup(const Json &body) {
     permit(databaseSetup && !secret.empty() && std::chrono::steady_clock::now() < deadline &&
            initial.size() == secret.size() && CRYPTO_memcmp(initial.data(), secret.data(), secret.size()) == 0);
     auto config = connectionFields(body);
+    requireClientFiles();
     bool provisionDb = body.at("provision");
     if (provisionDb) provision(body, config);
     else require(!body.value("createDatabase",false) && !body.value("createRole",false) &&

@@ -7,11 +7,18 @@ services:
     depends_on:
       app:
         condition: service_healthy
+    volumes:
+      - pgclient:/run/oneqgis/postgis:ro
     environment:
       PGHOST: db
       PGUSER: oneqgis_app
       PGDATABASE: oneqgis
-      PGPASSWORD: ${APP_PASSWORD}
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/oneqgis/postgis/ca.crt
+      PGSSLCERT: /run/oneqgis/postgis/client.crt
+      PGSSLKEY: /run/oneqgis/postgis/client.key
+      PGSSLCERTMODE: require
+      PGREQUIREAUTH: none
       TEST_ADMIN_SECRET: ${TEST_ADMIN_SECRET:?Missing test credential}
     read_only: true
     cap_drop: [ALL]

@@ -2,7 +2,7 @@
 # Optional integration test. Only run from a fresh checkout without a .env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-unset PUBLIC_URL DB_PASSWORD APP_PASSWORD COMPOSE_ENV_FILES
+unset PUBLIC_URL DB_PASSWORD COMPOSE_ENV_FILES
 export COMPOSE_PROJECT_NAME="oneqgismaps-$(date +%s)-$$"
 export COMPOSE_FILE=compose.yaml:compose.local-db.yaml:compose.qgis-server.yaml:compose.ci.yaml
 export ONEQGIS_SCHEMAS=survey_test ONEQGIS_PROJECT_SCHEMAS=survey_test

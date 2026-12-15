@@ -26,14 +26,15 @@ void log(const string &event, Json fields, bool warning) {
     std::cout << fields.dump(-1, ' ', true, Json::error_handler_t::replace) << std::endl;
 }
 Connection connect() {
-    if (!databaseFile.empty()) return databaseConnection(runtimeConfig);
-    Connection conn(PQconnectdb("connect_timeout=3 keepalives_idle=30 keepalives_interval=10 "
-                                "keepalives_count=3 client_encoding=UTF8"),
-                    PQfinish);
-    if (!conn || PQstatus(conn.get()) != CONNECTION_OK)
-        throw DatabaseError(nullptr);
-    PQsetNoticeProcessor(conn.get(), [](void *, const char *) {}, nullptr);
-    return conn;
+#ifdef ONEQGIS_REPLAY
+    if (runtimeConfig.is_null()) {
+        Connection peer(PQconnectdb("connect_timeout=3 client_encoding=UTF8"), PQfinish);
+        if (!peer || PQstatus(peer.get()) != CONNECTION_OK) throw DatabaseError(nullptr);
+        PQsetNoticeProcessor(peer.get(), [](void *, const char *) {}, nullptr);
+        return peer;
+    }
+#endif
+    return databaseConnection(runtimeConfig);
 }
 Session::Session() {
     std::unique_lock lock(mutex);

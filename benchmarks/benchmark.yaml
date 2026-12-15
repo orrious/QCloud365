@@ -11,10 +11,17 @@ services:
     build:
       context: .
       target: checks
+    volumes:
+      - pgclient:/run/oneqgis/postgis:ro
     environment:
       PUBLIC_URL: https://proxy
       ONEQGIS_SCHEMAS: bench
       PGHOST: db
       PGDATABASE: oneqgis
       PGUSER: oneqgis_app
-      PGPASSWORD: ${APP_PASSWORD}
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/oneqgis/postgis/ca.crt
+      PGSSLCERT: /run/oneqgis/postgis/client.crt
+      PGSSLKEY: /run/oneqgis/postgis/client.key
+      PGSSLCERTMODE: require
+      PGREQUIREAUTH: none

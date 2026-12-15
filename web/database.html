@@ -29,12 +29,9 @@ input{min-width:0}
 <label>Database name<input id="database" maxlength="63" value="oneqgis" required></label>
 <small>Use the address reachable from this container. TLS verifies the server certificate and host name.</small>
 </fieldset>
-<fieldset><legend>Runtime account</legend>
-<div class="pair">
-<label>Login role<input id="user" maxlength="63" value="oneqgis_app" required></label>
-<label>Runtime password<input id="password" type="password" required maxlength="512" autocomplete="new-password"></label>
-</div>
-<small>oneQGIS stores this connection in its private configuration volume. Use a dedicated login with permission to create schemas and without PostgreSQL administrator privileges.</small>
+<fieldset><legend>Runtime account · Mutual TLS</legend>
+<label>PostgreSQL login role<input id="user" maxlength="63" value="oneqgis_app" required></label>
+<small>Mount client.crt and client.key in /run/oneqgis/postgis. PostgreSQL must authenticate this role using the certificate's common name or a configured name mapping. The private key stays in the mounted directory.</small>
 </fieldset>
 <fieldset><legend>Database preparation</legend>
 <label class="choice"><input type="checkbox" id="provision">Use a separate setup account to prepare the database</label>
@@ -43,7 +40,7 @@ input{min-width:0}
 <p>Setup credentials are used once. This grants the runtime role CONNECT and CREATE on the target database and installs PostGIS if needed.</p>
 <label class="choice"><input type="checkbox" id="createDatabase">Create the named database</label>
 <label id="maintenanceLabel" hidden>Maintenance database<input id="maintenance" value="postgres" maxlength="63"></label>
-<label class="choice"><input type="checkbox" id="createRole">Create the runtime login with the password above</label>
+<label class="choice"><input type="checkbox" id="createRole">Create the certificate-only runtime login</label>
 <label class="choice"><input type="checkbox" id="events">Install schema and permission change notifications</label>
 <p>Event triggers require a PostgreSQL superuser. Database creation is a separate step and can persist if a later step fails.</p>
 <div class="pair">
@@ -68,14 +65,13 @@ function update(){
  $('maintenanceLabel').hidden=!create;
  $('maintenance').required=create;
  $('setupUser').required=$('setupPassword').required=prep;
- $('password').minLength=prep&&$('createRole').checked?12:1;
  submit.textContent=create?'Create database and initialize':'Connect and initialize';
 }
 form.onchange=update;update();
 form.onsubmit=async event=>{
  event.preventDefault();
  const body={provision:$('provision').checked};
- for(const name of ['initial','host','port','database','user','password'])body[name]=$(name).value;
+ for(const name of ['initial','host','port','database','user'])body[name]=$(name).value;
  if(body.provision){
   for(const name of ['createDatabase','createRole','events'])body[name]=$(name).checked;
   for(const name of ['setupUser','setupPassword','maintenance'])body[name]=$(name).value;
