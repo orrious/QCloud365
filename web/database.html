@@ -18,9 +18,8 @@ input{min-width:0}
 <main>
 <section class="card" id="setup">
 <h1>Connect PostGIS</h1>
-<p>Enter the temporary password from the latest <code>database.setup_required</code> entry in the app container logs. It expires after 15 minutes.</p>
+<p>Choose the database for your workspace. Your setup session lasts 15 minutes.</p>
 <form method="post" action="/admin/database" autocomplete="off">
-<label>Temporary setup password<input id="initial" type="password" autocomplete="one-time-code" required></label>
 <fieldset><legend>PostgreSQL server</legend>
 <div class="pair server">
 <label>Host name or IP address<input id="host" required maxlength="253" placeholder="postgis.example.org" spellcheck="false"></label>
@@ -71,23 +70,23 @@ form.onchange=update;update();
 form.onsubmit=async event=>{
  event.preventDefault();
  const body={provision:$('provision').checked};
- for(const name of ['initial','host','port','database','user'])body[name]=$(name).value;
+ for(const name of ['host','port','database','user'])body[name]=$(name).value;
  if(body.provision){
   for(const name of ['createDatabase','createRole','events'])body[name]=$(name).checked;
   for(const name of ['setupUser','setupPassword','maintenance'])body[name]=$(name).value;
  }
  submit.disabled=true;$('error').textContent='Checking PostGIS…';
  try{
-  const res=await fetch('/admin/database',{method:'POST',redirect:'error',credentials:'omit',
+  const res=await fetch('/admin/database',{method:'POST',redirect:'error',credentials:'same-origin',
    headers:{'X-oneQGIS':'admin','Content-Type':'application/json'},body:JSON.stringify(body)});
   const result=await res.json();
   if(!res.ok){
-   $('error').textContent=res.status===403?'Check the temporary password and database permissions.':
+   $('error').textContent=res.status===403?'Check database permissions. If the session expired, restart the app and sign in again.':
      result.error||'Setup failed. Check database permissions and the app logs.';
    return;
   }
   form.reset();$('setup').hidden=true;$('success').hidden=false;
-  $('next').textContent=result.adminSetup?'Continue to set the admin password using the new admin.setup_required entry in the container logs.':'Continue to sign in with the existing administrator account.';
+  $('next').textContent=result.adminSetup?'Choose a permanent password for the admin account.':'Continue to sign in with the existing administrator account.';
  }catch{$('error').textContent='Connection interrupted. Reload before retrying to check which steps completed.'}
  finally{submit.disabled=false}
 };

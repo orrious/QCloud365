@@ -26,18 +26,21 @@ stop=threading.Event()
 password=secrets.token_urlsafe(32)
 admin='Basic '+base64.b64encode(('admin:'+password).encode()).decode()
 
-def request(path,data=None,auth=admin):
+def request(path,data=None,auth=admin,cookie=None):
     if not hasattr(local,'http'):
         local.http=http.client.HTTPSConnection('proxy',443,context=context,timeout=12)
     h=local.http
     try:
         h.request('POST' if data is not None else 'GET',path,
                   json.dumps(data) if data is not None else None,
-                  {'Authorization':auth,'Content-Type':'application/json','Origin':'https://proxy','X-oneQGIS':'admin'})
+                  {'Authorization':auth,'Content-Type':'application/json','Origin':'https://proxy','X-oneQGIS':'admin',
+                   **({'Cookie':cookie} if cookie else {})})
         res=h.getresponse()
         raw=res.read()
         if res.status!=200:
             raise RuntimeError(str(res.status))
+        if path=='/admin/setup/login':
+            return res.getheader('Set-Cookie').split(';')[0]
         return json.loads(raw)
     except Exception:
         h.close()
@@ -55,7 +58,8 @@ setup = [entry['setup_password'] for entry in map(json.loads,sys.stdin)
          if entry['event']=='admin.setup_required']
 if not setup:
     raise RuntimeError('Start with a fresh benchmark stack')
-request('/admin/setup',dict(initial=setup[-1],password=password),auth='')
+session=request('/admin/setup/login',dict(initial=setup[-1]),auth='')
+request('/admin/setup',dict(password=password),auth='',cookie=session)
 db=psycopg2.connect('')
 db.autocommit=True
 c=db.cursor()

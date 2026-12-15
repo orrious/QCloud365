@@ -1,14 +1,10 @@
 #include "database.hpp"
 #include <fcntl.h>
-#include <openssl/crypto.h>
-#include <openssl/rand.h>
 #include <unistd.h>
 
 namespace qc {
 namespace {
 std::mutex setupLock;
-string secret;
-std::chrono::steady_clock::time_point deadline;
 
 string field(const Json &body, const char *key, size_t limit) {
     auto value = body.value(key, "");
@@ -151,21 +147,13 @@ void configureDatabase() {
     }
     require(access(fs::path(databaseFile).parent_path().c_str(), W_OK) == 0,
             "Configuration directory is not writable");
-    string bytes(16, '\0');
-    require(RAND_bytes(reinterpret_cast<unsigned char *>(bytes.data()), bytes.size()) == 1,
-            "Secure random generator unavailable");
-    secret = hex(bytes);
-    deadline = std::chrono::steady_clock::now() + 15min;
+    startDatabaseLogin();
     databaseSetup = true;
-    log("database.setup_required", {{"url", origin + "/"}, {"setup_password", secret},
-        {"expires_in_seconds", 900}, {"message", "Choose the PostGIS connection in the setup wizard."}}, true);
 }
 
-void finishDatabaseSetup(const Json &body) {
+void finishDatabaseSetup(const Request &request, const Json &body) {
     std::lock_guard lock(setupLock);
-    auto initial = str(body, "initial");
-    permit(databaseSetup && !secret.empty() && std::chrono::steady_clock::now() < deadline &&
-           initial.size() == secret.size() && CRYPTO_memcmp(initial.data(), secret.data(), secret.size()) == 0);
+    permit(databaseSetup && setupSignedIn(request));
     auto config = connectionFields(body);
     requireClientFiles();
     bool provisionDb = body.at("provision");
@@ -183,7 +171,6 @@ void finishDatabaseSetup(const Json &body) {
     installSchema(db);
     sql(candidate.get(),"COMMIT");
     save(config);
-    secret.clear();
     runtimeConfig = std::move(config);
     startAdmin();
     startEvents();

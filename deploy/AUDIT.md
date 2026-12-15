@@ -16,7 +16,9 @@ actor label and device ID.
 | Event | Meaning |
 | --- | --- |
 | `server.ready` | The HTTP listener is ready. |
-| `admin.setup_required` | The account has no stored password. Contains the temporary `setup_password` and its lifetime in seconds. |
+| `database.setup_required` | The PostGIS connection needs configuration. Contains a single-use `setup_password` and its lifetime in seconds. |
+| `admin.setup_required` | The connection is already configured and the administrator has no stored password. Contains a single-use `setup_password` and its lifetime in seconds. |
+| `admin.setup_login` | The administrator signed in to a 15-minute setup session. |
 | `admin.password_changed` | First-time setup committed the administrator password verifier. |
 | `http.request` | The server selected a response status. Includes a route template and method. The optional `held` flag identifies held commands. |
 | `admin.authenticated` | The administrator authenticated to the dashboard. Each Basic request is independently verified. |
@@ -32,8 +34,7 @@ actor label and device ID.
 | `database.error`, `request.error`, `http.protocol_error`, `service.message` | Operational events, including listener and plugin warnings. |
 
 Restrict access to stdout before the first start. Redact `setup_password` before
-forwarding logs to a collector. During setup this single-use value can claim
-the administrator account for up to 15 minutes. Docker may retain old log lines
+forwarding logs to a collector. This value can start a setup session for up to 15 minutes after startup. Docker may retain old log lines
 after the credential expires. The log omits permanent passwords, device tokens,
 HTTP headers, raw URLs, query strings, request bodies and feature data.
 Keep nginx download URLs out of access logs as in

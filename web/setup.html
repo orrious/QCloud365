@@ -8,10 +8,8 @@
 <main class="card account">
 <section id="setup">
 <h1>Set the admin password</h1>
-<p>Run <code>docker compose logs app</code> on the server. Enter the latest <code>setup_password</code> for <strong>admin</strong>. It expires after 15 minutes.</p>
+<p>Choose a permanent password for <strong>admin</strong>. You’ll use it to sign in to oneQGIS management.</p>
 <form method="post" action="/admin/setup">
-<label for="initial">Temporary setup password</label>
-<input id="initial" type="password" autocomplete="one-time-code" required spellcheck="false">
 <label for="password">New admin password</label>
 <input id="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required aria-describedby="length">
 <small id="length">Use at least 12 characters. Choose a different password from the temporary one.</small>
@@ -34,7 +32,6 @@ const error=document.querySelector('#error');
 const button=form.querySelector('button');
 form.addEventListener('submit',async event=>{
   event.preventDefault();
-  const initial=document.querySelector('#initial').value.trim();
   const password=document.querySelector('#password').value;
   if(password!==document.querySelector('#again').value){
     error.textContent='The new passwords do not match.';
@@ -44,12 +41,12 @@ form.addEventListener('submit',async event=>{
   error.textContent='';
   try{
     const response=await fetch('/admin/setup',{
-      method:'POST',redirect:'error',credentials:'omit',cache:'no-store',
+      method:'POST',redirect:'error',credentials:'same-origin',cache:'no-store',
       headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},
-      body:JSON.stringify({initial,password})
+      body:JSON.stringify({password})
     });
     if(response.status===403){
-      error.textContent='The setup password is incorrect, expired or already used. Reload this page. If setup is still required, restart the app container for a fresh password.';
+      error.textContent='Your setup session ended. Reload to sign in. If setup is still required, restart the app for a new password.';
     }else if(!response.ok){
       error.textContent=(await response.json()).error||'Unable to save the password. Try again.';
     }else{

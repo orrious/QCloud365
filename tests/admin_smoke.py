@@ -13,8 +13,22 @@ test_secret = os.environ.get('TEST_ADMIN_SECRET') or secrets.token_hex(24)
 token = base64.b64encode(('admin:' + test_secret).encode()).decode()
 
 
-def call(path, code, body=None, auth=True, origin=base, bearer=None):
+def setup_login(initial):
+    req=Request(base+'/admin/setup/login',data=json.dumps(dict(initial=initial)).encode(),
+                headers={'Origin':base,'X-oneQGIS':'admin','Content-Type':'application/json'})
+    with urlopen(req,timeout=5) as response:
+        cookie=response.headers['Set-Cookie']
+        assert 'HttpOnly' in cookie and 'SameSite=Strict' in cookie and 'Max-Age=900' in cookie
+        assert initial not in cookie and not json.load(response)
+        if base.startswith('https:'):
+            assert 'Secure' in cookie and cookie.startswith('__Host-')
+        return cookie.split(';')[0]
+
+
+def call(path, code, body=None, auth=True, origin=base, bearer=None, cookie=None):
     headers = {'X-oneQGIS':'admin', 'Origin':origin, 'Content-Type':'application/json'}
+    if cookie:
+        headers["Cookie"]=cookie
     if auth:
         headers['Authorization'] = 'Basic ' + (token if auth is True else auth)
     if bearer:

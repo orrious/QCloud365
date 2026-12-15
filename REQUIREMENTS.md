@@ -100,7 +100,7 @@ Use Microsoft 365 coauthoring as the default behavior where it translates clearl
 
 **Agreed.** Emit structured security and operational events to container stdout. Cover successful and failed sign-ins, access denials, session and credential lifecycle, changes to user roles and permissions, direct PostgreSQL login grants and removals, password changes and expiry. Include the time, actor, target, action and outcome when known. Never log permanent passwords, session or device tokens, or private keys.
 
-**Administrator setup.** Only the initial, single-use setup password appears in Docker logs. Require its replacement before granting management access. Once the administrator sets a password, retain its salted verifier in PostgreSQL and stop emitting setup passwords. Container settings cannot supply or override the administrator password.
+**Administrator setup.** Only the initial, single-use setup password appears in Docker logs. Require sign-in before showing or accepting PostGIS configuration. Use the same setup session to set a permanent password before granting management access. Preserve any existing administrator credentials. Once the administrator sets a password, retain its salted verifier in PostgreSQL and stop emitting setup passwords. Container settings cannot supply or override the administrator password.
 
 **Integration needed.** Collect events from the authority that performs each action. External provider and direct database changes require their own audit sources. Distinguish an actual expiry event from the later rejection of an expired credential.
 

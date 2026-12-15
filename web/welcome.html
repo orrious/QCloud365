@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Welcome to oneQGIS</title>
+<style>
+/* THEME */
+body{min-height:100vh;background:#f3f6f2;padding:0 0 8px;display:flex;flex-direction:column}
+header{padding:10px clamp(20px,4vw,70px);gap:10px}
+header span{padding-left:15px;margin-left:6px;border-left:1px solid #ffffff80;font-size:14px}
+main{flex:1;display:flex;align-items:center;justify-content:center;padding:40px 24px}
+.welcome{display:grid;grid-template-columns:46% 54%;width:min(936px,100%);border-radius:14px;overflow:hidden;background:white;box-shadow:0 15px 45px #23412616,0 2px 6px #284c3012}
+.landscape{position:relative;background:#e6efce;min-height:490px;overflow:hidden}
+.landscape svg{position:absolute;width:100%;height:100%;inset:0}
+.panel{padding:clamp(30px,4.5vw,62px);align-self:center}
+.eyebrow{font-weight:600;color:var(--primary);font-size:12px;letter-spacing:1.6px;text-transform:uppercase}
+h1{color:#173c2d;font-size:clamp(26px,2.7vw,34px);font-weight:600;letter-spacing:-1px;margin:10px 0}
+p{line-height:1.55;margin-bottom:26px}
+label{font-weight:600;color:#30453a}
+.field{position:relative;margin:7px 0 12px}
+.field input:not([type=checkbox]){margin:0;padding:12px 46px 12px 13px;border:1px solid #9faea4;border-radius:6px;min-height:48px}
+.field button{position:absolute;right:4px;top:4px;height:40px;width:40px;color:#47604f;padding:0}
+button.primary{width:100%;height:46px;border-radius:6px;text-transform:none;letter-spacing:.1px;font-size:15px;gap:10px}
+button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#error:empty{display:none}
+#error{margin:8px 0 14px;font-size:14px}
+details{margin-top:24px;padding-top:18px;border-top:1px solid #dce5dd;font-size:14px}
+summary{cursor:pointer;color:var(--primary);font-weight:500}
+details p{margin:10px 0 0}
+code{display:block;font-size:13px;background:#f1f5f1;border-radius:5px;padding:9px 12px;margin-top:8px;overflow-wrap:anywhere}
+@media(max-width:740px){
+ main{padding:24px 16px}
+ .welcome{grid-template-columns:1fr;max-width:460px}
+ .landscape{min-height:0;height:clamp(125px,23vh,210px)}
+ .panel{padding:26px 24px}
+ header{padding:8px 16px}
+ h1{font-size:clamp(23px,6.4vw,28px)}
+}
+</style>
+</head>
+<body>
+<header><!-- BRAND --><strong>oneQGIS</strong><span>Administration</span></header>
+<main>
+<div class="welcome">
+<div class="landscape" aria-hidden="true">
+<svg viewBox="0 0 440 540" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#e3efce"/><stop offset=".5" stop-color="#fff5c6"/></linearGradient>
+ <linearGradient id="valley" x2=".7" y2="1"><stop stop-color="#accf62"/><stop offset="1" stop-color="#69a653"/></linearGradient>
+ <path id="contour" d="M-20 15 Q45 46 86 22T190 14Q265 35 315-10T480-36" fill="none"/>
+ <path id="hill" d="M-60 423C55 334 86 389 151 369S220 291 302 305S398 362 490 305" fill="none"/>
+ <path id="pine" d="M0 0v-10h-12l7-12h-4l6-12h-3l6-16 6 16H3l6 12H5l7 12H1V0Z"/>
+ <g id="grove"><use href="#pine" x="-16" y="2" transform="scale(.74)"/><use href="#pine"/><use href="#pine" x="17" y="3" transform="scale(.85)"/></g>
+</defs>
+<path fill="url(#sky)" d="M0 0h440v540H0z"/>
+<g stroke="#88ac69" opacity=".28" stroke-width="1.1">
+ <use href="#contour"/><use href="#contour" y="13"/><use href="#contour" y="26"/><use href="#contour" y="39"/><use href="#contour" y="52"/><use href="#contour" y="65"/><use href="#contour" y="78"/><use href="#contour" y="91"/><use href="#contour" y="104"/>
+</g>
+<circle cx="315" cy="149" r="55" fill="#ffce65"/>
+<path fill="#bcd597" d="M0 184 82 134l37 24 37-13 48 43 43-23 43 18 53-23 97-35V360H0Z"/>
+<path fill="#85b58a" d="M0 184 63 162l30 13 69-64 93 98 64-22 83 37 38-30v150H0Z"/>
+<path fill="#f5f7d7" d="m112 157 50-46 47 50-39-21-10 9-10-9Z"/>
+<path fill="#609975" d="m162 111 93 98-14 8-51-9-20-68 39 21Z"/>
+<path fill="#46846a" d="M0 152q79 40 145 63t103 63H0Z"/>
+<path fill="#a5c970" d="M0 288Q68 210 136 229T265 213Q330 188 440 179V360H0Z"/>
+<path fill="#78b2a3" d="M0 261Q93 278 199 250T440 230V385H0Z"/>
+<path fill="#e3f1ce" d="M0 262Q95 281 200 251Q129 276 0 269Z"/>
+<path fill="url(#valley)" d="M0 284Q71 326 177 292T333 265L440 235V540H0Z"/>
+<path fill="#4c935c" d="M-5 372Q62 318 125 330C234 349 278 219 452 295V540H-5Z"/>
+<g stroke="#d6e981" stroke-width="1.4" opacity=".4">
+ <use href="#hill" y="-27"/><use href="#hill" y="-13"/><use href="#hill"/><use href="#hill" y="14"/><use href="#hill" y="28"/><use href="#hill" y="42"/><use href="#hill" y="56"/><use href="#hill" y="70"/><use href="#hill" y="84"/>
+</g>
+<path fill="#276b50" d="M0 351Q80 338 163 394C267 458 323 323 440 338V540H0Z"/>
+<g fill="#276b50"><use href="#grove" transform="translate(41 356) scale(1.4)"/><use href="#grove" transform="translate(90 367) scale(.8)"/><use href="#grove" transform="translate(399 347) scale(1.2)"/></g>
+<path fill="#15513f" d="M0 381Q70 388 150 458Q213 489 287 433T440 399V540H0Z"/>
+<g fill="#15513f"><use href="#grove" transform="translate(363 412) scale(1.3)"/><use href="#grove" transform="translate(409 408) scale(1.9)"/></g>
+<path d="M88 546C95 462 269 503 298 432S142 425 170 362C187 327 273 343 278 284" stroke="#f8ec99" stroke-width="4" stroke-linecap="round" stroke-dasharray="4 10" fill="none"/>
+<g fill="#f6ad35" stroke="white" stroke-width="3"><circle cx="299" cy="429" r="6"/><circle cx="169" cy="368" r="6"/></g>
+<ellipse cx="278" cy="281" rx="17" ry="6" fill="#1a563b" opacity=".35"/>
+<path fill="#f49a28" stroke="#fff" stroke-width="4" d="M278 280C272 271 248 246 248 228a30 30 0 1 1 60 0c0 18-24 43-30 52Z"/>
+<circle cx="278" cy="228" r="11" fill="#fff"/>
+</svg>
+</div>
+<section class="panel">
+<div class="eyebrow">Initial setup</div>
+<h1>Welcome to oneQGIS</h1>
+<p>Sign in as <strong>admin</strong> with the temporary password from your Docker logs.</p>
+<form method="post" action="/admin/setup/login">
+<label for="initial">Temporary password</label>
+<div class="field">
+<input id="initial" type="password" autocomplete="one-time-code" spellcheck="false" required>
+<button id="reveal" type="button" aria-label="Show password" aria-pressed="false">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path id="slash" style="display:none" d="M3 3L21 21"/></svg>
+</button>
+</div>
+<p id="error" role="alert"></p>
+<button class="primary" type="submit">Sign in <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+</form>
+<details>
+<summary>Where do I find the password?</summary>
+<p>On the server, run</p>
+<code>docker compose logs app</code>
+<p>Look for the latest <b>setup_password</b>. It expires after 15 minutes and works once. Restart the app container if you need a new one.</p>
+</details>
+<noscript>Enable JavaScript to sign in.</noscript>
+</section>
+</div>
+</main>
+<script>
+const form=document.querySelector('form'),field=document.querySelector('#initial'),reveal=document.querySelector('#reveal');
+const submit=form.querySelector('[type=submit]'),notice=document.querySelector('#error');
+reveal.onclick=()=>{
+ const visible=field.type==='text';
+ field.type=visible?'password':'text';
+ reveal.setAttribute('aria-label',visible?'Show password':'Hide password');
+ reveal.setAttribute('aria-pressed',String(!visible));
+ document.querySelector('#slash').style.display=visible?'none':'';
+};
+form.onsubmit=async event=>{
+ event.preventDefault();
+ submit.disabled=true;notice.textContent='';
+ try{
+  const response=await fetch('/admin/setup/login',{method:'POST',redirect:'error',cache:'no-store',
+   headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({initial:field.value.trim()})});
+  field.value='';
+  if(response.ok){location.replace('/');return}
+  notice.textContent='Check the password in Docker logs. If it expired or was already used, restart the app container for a new one.';
+ }catch{notice.textContent='Unable to connect. Reload the page and try again.'}
+ submit.disabled=false;field.focus();
+};
+</script>
+</body></html>

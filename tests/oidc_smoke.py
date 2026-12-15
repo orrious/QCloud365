@@ -23,7 +23,7 @@ from uuid import uuid4
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 import psycopg2
-from admin_smoke import call as admin, test_secret
+from admin_smoke import setup_login, call as admin, test_secret
 
 assert os.environ['PGDATABASE'] == 'oneqgis_identity_test'
 origin = os.environ['PUBLIC_URL']
@@ -332,7 +332,7 @@ def policies(db, token, other, layer):
 
 
 def check(db, setup):
-    admin('/admin/setup',200,dict(initial=setup,password=test_secret),auth=False)
+    admin('/admin/setup',200,dict(password=test_secret),auth=False,cookie=setup_login(setup))
     admin('/admin/devices',403,dict(action='issue',actor='fake',editable=True))
     for client, name, marker in [('QGIS','plugin.py',b'OIDC = True'),
                                  ('QField','main.qml',b'bool oidc: true')]:

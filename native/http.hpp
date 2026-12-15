@@ -11,7 +11,7 @@ struct Route {
     bool guarded = false;
     enum class Body { none, settings, project, layer, demo } body = Body::none;
 
-    string sessionCookie;
+    string sessionCookie, setupCookie;
 
     size_t body_size(const Strings& lengths, bool transfer_encoded, const Strings& origins,
                      const Strings& markers, const string& origin) const;

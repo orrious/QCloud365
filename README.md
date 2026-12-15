@@ -53,18 +53,14 @@ Use Docker Compose v2 and a reachable PostgreSQL 16+ server with PostGIS availab
 
 ```bash
 docker compose up --build --wait -d
-docker compose logs --no-color app | grep database.setup_required | tail -1
+docker compose logs --no-color app | grep setup_required | tail -1
 ```
 
-Open [oneQGIS setup](http://127.0.0.1:8765/). Enter the temporary database setup password, server address, database name and runtime role name. Enable the separate setup account only when provisioning is needed. After initialization, continue to administrator setup.
+1. Open [oneQGIS setup](http://127.0.0.1:8765/). On the welcome screen, sign in as **admin** using the latest `setup_password` from the app logs. The password works once and expires after 15 minutes.
+2. Once signed in, enter the PostGIS host, database and runtime role. Enable the separate provisioning account only if needed. A preconfigured connection skips this screen.
+3. For a new installation, set the permanent **admin** password in the same browser and sign in with it. If the database already has an administrator, use its existing password.
 
-On first start, retrieve the temporary setup password from Docker logs on a trusted terminal.
-
-```bash
-docker compose logs --no-color app | grep admin.setup_required | tail -1
-```
-
-Open [oneQGIS management](http://127.0.0.1:8765/). Enter the latest `setup_password` and choose a new password for **admin**. Sign in with your new password. The temporary password expires in 15 minutes and works only for setup. If it expires, run `docker compose restart app` and check the logs again.
+The setup session lasts 15 minutes after sign-in. If you lose it or the temporary password expires, run `docker compose restart app` and check the logs for a fresh password.
 
 PostgreSQL stores the salted password verifier. Restarting or replacing the container with the same database preserves it. There is no administrator password setting in Compose. A database without a verifier requires first-time setup, including installations previously configured through the environment. Restrict log access and complete setup promptly.
 

@@ -45,8 +45,12 @@ def verify(result):
 
 def inspect():
     if setup:
-        page.runJavaScript("document.getElementById('success')?.hidden===false",
-                           lambda done: app.exit(0) if done else None)
+        page.runJavaScript("""(() => {
+            if (document.getElementById('success')?.hidden !== false) return false;
+            if (document.getElementById('again')) return true;
+            document.querySelector('#success a').click();
+            return false;
+        })()""", lambda done: app.exit(0) if done else None)
         return
     page.runJavaScript("""document.getElementById('map')?.naturalWidth===1280 &&
         document.getElementById('status')?.textContent.startsWith('Historical snapshot')""", verify)
@@ -54,14 +58,19 @@ def inspect():
 
 if setup:
     config = json.load(sys.stdin)
+    initial = config.pop('initial')
+    password = config.pop('newAdmin')
+    forms = iter([dict(initial=initial), config, dict(password=password, again=password)])
+
     def submit(ok):
         if ok:
+            fields = next(forms)
             page.runJavaScript("""for(const [name,value] of Object.entries(%s)){
                 const el=document.getElementById(name);
                 if(el.type==='checkbox')el.checked=value;else el.value=value;
             }
             document.querySelector('form').dispatchEvent(new Event('change'));
-            document.querySelector('button[type=submit]').click();""" % json.dumps(config))
+            document.querySelector('button[type=submit]').click();""" % json.dumps(fields))
     page.loadFinished.connect(submit)
 
 timer = QTimer()

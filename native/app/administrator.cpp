@@ -8,7 +8,7 @@ namespace qc {
 namespace {
 using Clock = std::chrono::steady_clock;
 std::mutex adminLock;
-string temporary, salt, verifier, accepted;
+string temporaryDigest, sessionDigest, salt, verifier, accepted;
 Clock::time_point expires;
 
 string randomBytes() {
@@ -40,34 +40,85 @@ bool loadPassword() {
         return false;
     salt = unhex(row.at());
     verifier = unhex(row.at(0, 1));
-    temporary.clear();
+    temporaryDigest.clear();
+    sessionDigest.clear();
     return true;
+}
+
+void issuePassword(const string &event) {
+    auto initial = hex(randomBytes());
+    temporaryDigest = hash(initial);
+    expires = Clock::now() + 15min;
+    log(event, {{"actor", "admin"}, {"url", origin + "/"}, {"setup_password", initial},
+        {"expires_in_seconds", 900},
+        {"message", "Sign in to start setup. Restart the app for a fresh setup password."}}, true);
+}
+
+string cookieName() {
+    return origin == local ? "oneQGIS-setup=" : "__Host-oneQGIS-setup=";
+}
+
+// Called with adminLock held. This session grants setup access only.
+bool authorized(const Request &request) {
+    if (sessionDigest.empty() || Clock::now() >= expires) return false;
+    auto prefix = cookieName();
+    bool found = false;
+    for (auto &header : request.values("Cookie")) {
+        std::istringstream cookies(header);
+        string pair;
+        while (std::getline(cookies, pair, ';')) {
+            pair = trim(pair);
+            if (!pair.starts_with(prefix)) continue;
+            if (found || !same(sessionDigest, hash(pair.substr(prefix.size())))) return false;
+            found = true;
+        }
+    }
+    return found;
 }
 } // namespace
 
+void startDatabaseLogin() {
+    std::lock_guard lock(adminLock);
+    issuePassword("database.setup_required");
+}
+
 void startAdmin() {
-    if (loadPassword())
-        return;
-    temporary = hex(randomBytes());
+    std::lock_guard lock(adminLock);
+    // Continue the existing setup session only for an unclaimed database.
+    if (!loadPassword() && temporaryDigest.empty()) issuePassword("admin.setup_required");
+}
+
+string setupCookie(const string &token) {
+    return cookieName() + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
+           (token.empty() ? "0" : "900") + (origin == local ? "" : "; Secure");
+}
+
+string loginSetup(const Json &body) {
+    auto initial = str(body, "initial");
+    std::lock_guard lock(adminLock);
+    permit(!temporaryDigest.empty() && sessionDigest.empty() && Clock::now() < expires &&
+           same(temporaryDigest, hash(initial)));
+    auto token = hex(randomBytes()) + hex(randomBytes());
+    sessionDigest = hash(token);
     expires = Clock::now() + 15min;
-    log("admin.setup_required", {{"actor", "admin"}, {"url", origin + "/"},
-        {"setup_password", temporary}, {"expires_in_seconds", 900},
-        {"message", "Set a new admin password before using management. Restart app for a fresh setup password."}}, true);
+    return setupCookie(token);
+}
+
+bool setupSignedIn(const Request &request) {
+    std::lock_guard lock(adminLock);
+    return authorized(request);
 }
 
 bool needsAdminSetup() {
     std::lock_guard lock(adminLock);
-    return !temporary.empty() && !loadPassword();
+    return !temporaryDigest.empty() && !loadPassword();
 }
 
-void finishAdminSetup(const string &payload) {
-    auto body = Json::parse(payload);
-    auto initial = str(body, "initial");
-    auto password = str(body, "password");
+void finishAdminSetup(const Request &request, const string &payload) {
     std::lock_guard lock(adminLock);
-    if (temporary.empty() || Clock::now() >= expires || !same(temporary, initial))
-        throw Forbidden("Invalid setup password");
-    require(password.size() >= 12 && password.size() <= 256 && !same(password, temporary) &&
+    permit(authorized(request));
+    auto password = str(Json::parse(payload), "password");
+    require(password.size() >= 12 && password.size() <= 256 && !same(hash(password), temporaryDigest) &&
                 password.find_first_not_of(' ') != string::npos &&
                 std::none_of(password.begin(), password.end(), [](unsigned char c) { return c < 32 || c == 127; }),
             "Choose a different password of 12 to 256 bytes without control characters.");
@@ -81,12 +132,13 @@ void finishAdminSetup(const string &payload) {
     permit(row.size() == 1);
     salt = std::move(seed);
     verifier = std::move(key);
-    temporary.clear();
+    temporaryDigest.clear();
+    sessionDigest.clear();
 }
 
 bool validAdmin(const string &header) {
     std::lock_guard lock(adminLock);
-    if (!temporary.empty() || verifier.empty())
+    if (!temporaryDigest.empty() || verifier.empty())
         return false;
     if (!header.starts_with("Basic ") || header.size() > 360)
         return false;

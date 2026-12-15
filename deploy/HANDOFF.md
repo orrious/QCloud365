@@ -9,10 +9,10 @@ If this is an existing bundled installation, preserve the original Compose name,
 ## Update the running test instance
 
 1. Identify the checkout, Compose project name, active Compose files, environment file, database volume and private URL used by the running instance. Check `git status -sb` and `git remote get-url origin`. Preserve local edits, credentials, nginx TLS, published ports and any site-specific overrides. If the checkout has diverged, report the differences before replacing anything.
-2. Verify the selected branch contains `web/database.html` and `compose.qgis-server.yaml`. Inspect local changes before updating the checkout.
+2. Verify the selected branch contains `web/welcome.html`, `web/database.html` and `compose.qgis-server.yaml`. Inspect local changes before updating the checkout.
 3. Back up the test database before updating. The app initializes its schema on startup. Reuse the existing database, Compose project name and admin credentials. Do not remove volumes, regenerate the existing .env, or load test fixtures. If this is an older QCloud365 database with a different schema, report that mismatch before switching the deployment.
 4. Rebuild with the site's original Compose project, environment file and overlays. Keep nginx TLS. Use `compose.oidc.yaml` for OpenID. Omitting it changes authentication to local device tokens. Add `compose.qgis-server.yaml` to enable maps. Check that `docker compose config --services` with those files lists the expected services before starting anything. A new external-database deployment should list only `app` and, when enabled, `qgis-server`.
-5. Check the private URL's `/ready` response. HTTP 200 with `{"setup":"database"}` means the wizard is waiting for the administrator. Share the root URL and the log event name `database.setup_required` without sharing the password. After setup, expect HTTP 200 with `{}`.
+5. Check the private URL's `/ready` response. HTTP 200 with `{"setup":"database"}` means the wizard is waiting for the administrator. Share the root URL and the log event name `database.setup_required` without sharing the password. Confirm the welcome screen is the only form visible before sign-in. A new administrator sets a permanent password in the same browser after connecting PostGIS. Existing administrators retain their credentials. After setup, expect HTTP 200 with `{}`.
 
 ## What to verify
 

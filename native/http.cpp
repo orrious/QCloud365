@@ -54,6 +54,7 @@ Route route(const string& method, const string& path, const Strings& plugins) {
             return match(post, target, "auth_"+name, "", Body::project);
     if (target=="/ready") return match(get,"/ready","ready");
     if (target=="/timeline") return match(get,"/timeline","timeline_page");
+    if (target=="/admin/setup/login") return match(post,target,"setup_login","",Body::settings);
     if (target=="/admin/database") return match(post,target,"database_setup","",Body::settings);
     if (target=="/admin/setup") return match(post,target,"admin_setup","",Body::settings);
     if (target=="/admin/events") return match(get,"/admin/events","dashboard_events");
@@ -124,6 +125,7 @@ std::vector<std::pair<string,string>> Route::headers(int status, const string& t
     if (endpoint=="map_page")
         for (auto &[key,value] : fields)
             if (key=="Content-Security-Policy") value+="; img-src 'self' blob:";
+    if (status==200 && !setupCookie.empty()) fields.emplace_back("Set-Cookie",setupCookie);
     if (status==200 && !sessionCookie.empty())
         fields.emplace_back("Set-Cookie", "__Host-oneQGIS="+sessionCookie+"; Path=/; Secure; HttpOnly; SameSite=Lax");
     if (status==401)

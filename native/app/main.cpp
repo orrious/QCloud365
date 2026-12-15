@@ -252,39 +252,40 @@ struct RequestContext {
             return;
         }
         auto &op = route.endpoint;
-        if (databaseSetup) {
-            if (op == "home") {
-                reply.type = "html";
-                reply.data = page("web/database.html");
+        if (op == "setup_login" || op == "database_setup" || op == "admin_setup") {
+            require(payload.size() == req.length, "Incomplete request body");
+            route.body_size(req.values("Content-Length"), false, req.values("Origin"),
+                            req.values("X-oneQGIS"), origin);
+            audit.update({{"actor", "admin"}, {"auth", "setup"}});
+            if (op == "setup_login") {
+                route.setupCookie = loginSetup(Json::parse(payload));
+                log("admin.setup_login", audit);
             } else if (op == "database_setup") {
-                require(payload.size() == req.length, "Incomplete request body");
-                route.body_size(req.values("Content-Length"), false, req.values("Origin"),
-                                req.values("X-oneQGIS"), origin);
-                audit["auth"] = "setup";
-                finishDatabaseSetup(Json::parse(payload));
-                reply.json({{"adminSetup", needsAdminSetup()}});
-            } else if (op == "ready")
-                reply.json({{"setup","database"}});
-            else
-                error(503, "Complete PostGIS setup first.");
+                permit(databaseSetup && setupSignedIn(req));
+                finishDatabaseSetup(req, Json::parse(payload));
+                bool unclaimed = needsAdminSetup();
+                if (!unclaimed) route.setupCookie = setupCookie("");
+                reply.json({{"adminSetup", unclaimed}});
+            } else {
+                permit(!databaseSetup);
+                finishAdminSetup(req, payload);
+                route.setupCookie = setupCookie("");
+                log("admin.password_changed", audit);
+            }
             return;
         }
-        if (op == "database_setup") throw Forbidden("Setup is closed");
+        if (op == "home" && (databaseSetup || needsAdminSetup())) {
+            reply.type = "html";
+            reply.data = page(!setupSignedIn(req) ? "web/welcome.html" :
+                              databaseSetup ? "web/database.html" : "web/setup.html");
+            return;
+        }
+        if (databaseSetup) {
+            if (op == "ready") reply.json({{"setup","database"}});
+            else error(503, "Complete setup first.");
+            return;
+        }
         if (route.management) {
-            if (op == "admin_setup") {
-                require(payload.size() == req.length, "Incomplete request body");
-                route.body_size(req.values("Content-Length"), false, req.values("Origin"),
-                                req.values("X-oneQGIS"), origin);
-                audit.update({{"actor", "admin"}, {"auth", "setup"}});
-                finishAdminSetup(payload);
-                log("admin.password_changed", audit);
-                return;
-            }
-            if (op == "home" && needsAdminSetup()) {
-                reply.type = "html";
-                reply.data = page("web/setup.html");
-                return;
-            }
             auto auth = req.values("Authorization");
             if (auth.size() != 1 || !validAdmin(auth.front()))
                 throw Unauthorized("invalid");

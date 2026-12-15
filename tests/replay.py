@@ -17,7 +17,7 @@ import json
 import hashlib
 import secrets
 from native_client import unit
-from admin_smoke import call, test_secret
+from admin_smoke import setup_login, call, test_secret
 
 
 def install():
@@ -48,7 +48,7 @@ def service():
         thread = Thread(target=watch,daemon=True)
         thread.start()
         if setup:
-            call('/admin/setup',200,dict(initial=setup,password=test_secret),auth=False)
+            call('/admin/setup',200,dict(password=test_secret),auth=False,cookie=setup_login(setup))
         yield
     finally:
         proc.terminate()
