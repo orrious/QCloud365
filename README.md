@@ -49,7 +49,7 @@ Use the plugin ZIPs from the authenticated management dashboard for HTTPS. The f
 
 ## Run locally
 
-Use Docker Compose v2 and a reachable PostgreSQL 16+ server with PostGIS available. [Configure mutual TLS](deploy/DATABASE.md#runtime-certificate) for the service account before setup. The [database wizard](deploy/DATABASE.md) configures the connection. For an existing bundled deployment, keep the `compose.local-db.yaml` overlay and the original volume.
+Use Docker Compose v2 and a reachable PostgreSQL 16+ server with PostGIS available. The wizard offers [generated or mounted client certificates and existing or new SCRAM logins](deploy/DATABASE.md#choose-runtime-authentication) over verified TLS. The [database wizard](deploy/DATABASE.md) configures the connection. For an existing bundled deployment, keep the `compose.local-db.yaml` overlay and the original volume.
 
 ```bash
 docker compose up --build --wait -d

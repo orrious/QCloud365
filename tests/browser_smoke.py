@@ -81,6 +81,21 @@ if setup:
             fields = next(forms)
             page.runJavaScript("""
             if(document.getElementById('host')){
+                const select=(id,value)=>{
+                    const field=document.getElementById(id);
+                    field.value=value;
+                    field.dispatchEvent(new Event('input',{bubbles:true}));
+                };
+                const secret=document.getElementById('runtimePassword');
+                if(document.getElementById('certificate').value!=='managed' || !secret.disabled)
+                    throw new Error('Expected generated mTLS by default');
+                select('method','password');
+                if(!secret.required || secret.disabled)throw new Error('Missing runtime password');
+                secret.value='dummy';
+                select('account','create');
+                if(secret.value || !secret.disabled)throw new Error('Unexpected password retained');
+                select('method','mtls');
+                select('certificate','mounted');
                 const setupFields=['setupUser','setupPassword','user'].map(id=>document.getElementById(id));
                 if(document.querySelector('input[type=checkbox]') ||
                    !setupFields.every(field=>field.required && !field.closest('[hidden]')) ||

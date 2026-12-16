@@ -108,7 +108,7 @@ size_t Route::body_size(const Strings& lengths, bool transfer_encoded, const Str
     auto end = value.data()+value.size();
     auto parsed = std::from_chars(value.data(),end,size);
     require(parsed.ec==std::errc{} && parsed.ptr==end && size>0 &&
-            size<=(body==Body::settings && endpoint!="admin_projects" ? 2048u : 65536u),"Invalid command size");
+            size<=bodyLimit(),"Invalid command size");
     return size;
 }
 

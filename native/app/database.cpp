@@ -1,4 +1,4 @@
-#include "database.hpp"
+#include "provision.hpp"
 #include <cerrno>
 #include <fcntl.h>
 #include <openssl/pem.h>
@@ -17,18 +17,29 @@ string field(const Json &body, const char *key, size_t limit) {
 }
 
 Json connectionFields(const Json &body) {
-    require(!body.contains("password"), "Runtime passwords are unsupported. Mount the PostgreSQL client certificate and key.");
+    require(!body.contains("password"), "Choose a runtime authentication method.");
+    auto auth = body.value("auth","mounted");
+    require(auth=="mounted" || auth=="managed" || auth=="existing" || auth=="create",
+            "Invalid runtime authentication method.");
     string hostName = field(body, "host", 253), port = field(body, "port", 5);
     require(std::regex_match(hostName, std::regex("[a-zA-Z0-9.:-]+")) &&
             std::regex_match(port, std::regex("[0-9]+")) && std::stoi(port) > 0 && std::stoi(port) <= 65535,
             "Enter one host name or IP address and a port from 1 to 65535.");
-    return {{"host", hostName}, {"port", port}, {"database", field(body, "database", 63)},
-            {"user", field(body, "user", 63)}};
+    Json config = {{"host", hostName}, {"port", port}, {"database", field(body, "database", 63)},
+                   {"user", field(body, "user", 63)}};
+    if (auth!="mounted") config["auth"]=auth;
+    return config;
 }
 
+const string runtimeRoleCheck =
+    "SELECT rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication "
+    "OR pg_catalog.pg_has_role(oid,'pg_write_server_files','MEMBER') "
+    "OR pg_catalog.pg_has_role(oid,'pg_read_server_files','MEMBER') "
+    "OR pg_catalog.pg_has_role(oid,'pg_execute_server_program','MEMBER')) "
+    "FROM pg_catalog.pg_roles WHERE rolname=";
+
 void verifyRole(Transaction db) {
-    require(db("SELECT rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole "
-               "OR rolreplication) FROM pg_catalog.pg_roles WHERE rolname=current_user").at() == "t",
+    require(db(runtimeRoleCheck+"current_user").at() == "t",
             "Use a dedicated runtime login without administrative or BYPASSRLS privileges.");
 }
 
@@ -108,24 +119,37 @@ const char *setupFailure(PGconn *connection, bool maintenance) {
 
 Connection openDatabase(const Json &config, const string &setupPassword, bool maintenance = false) {
     const bool runtime = setupPassword.empty();
-    if (runtime) requireClientFiles();
+    const auto mode = config.value("auth","mounted");
+    const bool cert = runtime && (mode=="managed" || mode=="mounted");
+    string crt=clientCert, key=clientKey, password=setupPassword;
+    if (cert && mode=="mounted") requireClientFiles();
+    if (cert && mode=="managed") {
+        crt=credentialBase(config)+"/client.crt";
+        key=credentialBase(config)+"/client.key";
+    }
+    if (runtime && !cert) {
+        password = config.contains("runtimePassword") ? str(config,"runtimePassword")
+                                                     : file(credentialBase(config)+".secret");
+        require(!password.empty() && password.find('\0')==string::npos, "Missing runtime password.");
+    }
     const char *keys[] = {"host","port","dbname","user","password","sslmode","connect_timeout",
                           "client_encoding","keepalives_idle","keepalives_interval","keepalives_count",
                           "sslcertmode","sslcert","sslkey","require_auth","gssencmode",nullptr};
     auto value = [&](const char *key) { return config.at(key).get_ref<const string &>().c_str(); };
     const char *values[] = {value("host"),value("port"),value("database"),value("user"),
-                            runtime ? nullptr : setupPassword.c_str(), "verify-full","4","UTF8","30","10","3",
-                            runtime ? "require" : "disable", runtime ? clientCert.c_str() : nullptr,
-                            runtime ? clientKey.c_str() : nullptr, runtime ? "none" : "scram-sha-256",
+                            cert ? nullptr : password.c_str(), "verify-full","4","UTF8","30","10","3",
+                            cert ? "require" : "disable", cert ? crt.c_str() : nullptr,
+                            cert ? key.c_str() : nullptr, cert ? "none" : "scram-sha-256",
                             "disable",nullptr};
     // Certificate authentication completes without a password challenge.
     // require_auth=none rejects password requests even if libpq found a .pgpass.
     Connection c(PQconnectdbParams(keys, values, 0), PQfinish);
     if (!c || PQstatus(c.get()) != CONNECTION_OK || !PQsslInUse(c.get()))
-        throw std::invalid_argument(runtime ? "PostGIS mutual TLS failed. Check the certificate, key, host and PostgreSQL cert mapping."
-                                            : setupFailure(c.get(), maintenance));
+        throw std::invalid_argument(!runtime ? setupFailure(c.get(), maintenance) :
+            cert ? "PostGIS mutual TLS failed. Verify the certificate and the active PostgreSQL cert rule." :
+                   "Runtime login failed. Check the runtime password, CONNECT privilege and PostgreSQL SCRAM rule.");
     PQsetNoticeProcessor(c.get(), [](void *, const char *) {}, nullptr);
-    if (runtime) {
+    if (cert) {
         // A TLS server can request a certificate but still use a trust rule.
         // Require PostgreSQL to have authenticated the actual session via cert.
         Rows identity(PQexec(c.get(), "SELECT system_user LIKE 'cert:%'"));
@@ -139,6 +163,8 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
     Json setup = runtime;
     setup["user"] = field(body, "setupUser", 63);
     auto setupPassword = field(body, "setupPassword", 512);
+    const auto auth = runtime.value("auth","mounted");
+    const bool createPassword = auth=="create", managed = auth=="managed";
     auto name = str(runtime, "database"), role = str(runtime, "user");
     require(setup["user"] != role, "Use separate setup and runtime accounts.");
     setup["database"] = body.contains("maintenance") ? field(body, "maintenance", 63) : "postgres";
@@ -146,8 +172,7 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
     sql(maintenance.get(), "BEGIN READ ONLY");
     Transaction catalog(reinterpret_cast<uintptr_t>(maintenance.get()));
     bool exists = catalog("SELECT 1 FROM pg_catalog.pg_database WHERE datname=$1", {name}).size();
-    auto roles = catalog("SELECT rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR "
-                         "rolcreaterole OR rolreplication) FROM pg_catalog.pg_roles WHERE rolname=$1", {role});
+    auto roles = catalog(runtimeRoleCheck+"$1", {role});
     auto rights = catalog("SELECT rolsuper, rolsuper OR rolcreatedb, rolsuper OR rolcreaterole "
                           "FROM pg_catalog.pg_roles WHERE rolname=current_user");
     auto quoted = catalog.quote(name);
@@ -173,13 +198,35 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
     if (roles.size() && roles.at() != "t") issues.push_back("Use a dedicated runtime role with LOGIN and no administrative or BYPASSRLS privileges.");
     if (!events && rights.at() != "t")
         issues.push_back("Ask a PostgreSQL superuser to install the required schema notifications with ci/ddl.sql.");
-    inspectClientFiles(issues);
+    if (auth=="mounted") inspectClientFiles(issues);
+    if (auth=="existing" && !roles.size())
+        issues.push_back("Runtime login not found. Choose Create a new login or correct its name.");
+    if (createPassword && roles.size() && !fs::exists(credentialBase(runtime)+".secret"))
+        issues.push_back("Login already exists. Enter its password under Use an existing login or choose a different name.");
+    if (managed && rights.at()!="t")
+        issues.push_back("Generating certificates requires a PostgreSQL superuser for provisioning only.");
+    if (auth=="existing" && exists && issues.empty() && !apply) {
+        auto check = databaseConnection(runtime);
+        sql(check.get(),"BEGIN READ ONLY");
+        verifyRole(Transaction(reinterpret_cast<uintptr_t>(check.get())));
+    }
     Json plan = {{"databaseExists", exists}, {"roleExists", roles.size() != 0},
                  {"postgisInstalled", postgis}, {"notificationsInstalled", events}};
+    if (auth!="mounted") plan["auth"]=auth;
+    if (apply) require(body.contains("plan") && body.at("plan") == plan,
+                       "Database or login status changed. Check the database again before initializing.");
+    if (managed && issues.empty()) {
+        auto step = managedCertificate(maintenance.get(),runtime,roles.size()!=0,apply,issues);
+        if (step.contains("command")) return step;
+        if (apply && issues.empty()) {
+            // Check setup SCRAM on a fresh connection after the administrator's HBA edit.
+            auto probe = setup;
+            probe["database"]=body.value("maintenance","postgres");
+            maintenance=openDatabase(probe,setupPassword,true);
+        }
+    }
     if (!apply) return {{"plan", plan}, {"issues", issues}};
-    require(issues.empty(), "Setup requirements are incomplete. Check the database again.");
-    require(body.contains("plan") && body.at("plan") == plan,
-            "Database or login status changed. Check the database again before initializing.");
+    if (!issues.empty()) throw std::invalid_argument(issues.front());
 
     // CREATE DATABASE must be outside the target transaction.
     if (!exists) {
@@ -190,8 +237,24 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
     sql(admin.get(), "BEGIN; SET LOCAL lock_timeout='3s'; SET LOCAL search_path=pg_catalog");
     Transaction db(reinterpret_cast<uintptr_t>(admin.get()));
     if (!roles.size()) {
+        string credential="NULL";
+        if (createPassword) {
+            auto path=credentialBase(runtime)+".secret";
+            if (!fs::exists(path)) savePrivateBytes(path,randomSecret());
+            auto secret=file(path);
+            require(std::regex_match(secret,std::regex("[a-f0-9]{64}")), "Invalid generated credential.");
+            // Send a SCRAM verifier to CREATE ROLE, never the plaintext password.
+            std::unique_ptr<char,decltype(&PQfreemem)> verifier(
+                PQencryptPasswordConn(admin.get(),secret.c_str(),role.c_str(),"scram-sha-256"),PQfreemem);
+            require(verifier && string(verifier.get()).starts_with("SCRAM-SHA-256$"), "Cannot generate SCRAM verifier.");
+            std::unique_ptr<char,decltype(&PQfreemem)> escaped(
+                PQescapeLiteral(admin.get(),verifier.get(),string(verifier.get()).size()),PQfreemem);
+            require(bool(escaped),"Cannot quote the SCRAM verifier.");
+            credential=escaped.get();
+        }
         db("CREATE ROLE " + db.quote(role) + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
-           "NOREPLICATION NOBYPASSRLS PASSWORD NULL");
+           "NOREPLICATION NOBYPASSRLS PASSWORD "+credential);
+        if (managed) db("COMMENT ON ROLE "+db.quote(role)+" IS 'oneQGIS "+hash(file(credentialBase(runtime)+"/ca.crt"))+"'");
     } else {
         auto check = databaseConnection(runtime);
         sql(check.get(), "BEGIN");
@@ -213,7 +276,10 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
 } // namespace
 
 void savePrivateConfig(const string &path, const Json &config) {
-    auto data = config.dump();
+    savePrivateBytes(path,config.dump());
+}
+
+void savePrivateBytes(const string &path, const string &data) {
     string tmp = path + ".tmp.XXXXXX";
     int fd = mkstemp(tmp.data());
     if (fd == -1) throw std::runtime_error("Configuration volume unavailable");
@@ -253,10 +319,13 @@ Json databaseWizard(const Request &request, const Json &body) {
     std::lock_guard lock(setupLock);
     permit(databaseSetup && hasPendingAdmin() && setupSignedIn(request));
     auto config = connectionFields(body);
+    if (config.value("auth","mounted")=="existing")
+        config["runtimePassword"]=field(body,"runtimePassword",512);
+    else require(!body.contains("runtimePassword"), "Unexpected runtime password.");
     auto action = body.value("action", "");
     require(action == "check" || action == "initialize", "Check the database before initializing.");
     auto result = prepare(body, config, action == "initialize");
-    if (action == "check") return result;
+    if (action == "check" || result.contains("command")) return result;
     auto candidate = databaseConnection(config);
     sql(candidate.get(), "BEGIN; SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='3s'");
     Transaction db(reinterpret_cast<uintptr_t>(candidate.get()));
@@ -268,12 +337,18 @@ Json databaseWizard(const Request &request, const Json &body) {
     installSchema(db);
     bool createdAdmin = installPendingAdmin(db);
     sql(candidate.get(),"COMMIT");
+    if (config.contains("runtimePassword")) {
+        auto path=credentialBase(config)+".secret";
+        if (!fs::exists(path)) savePrivateBytes(path,str(config,"runtimePassword"));
+        require(file(path)==str(config,"runtimePassword"),"Stored credential changed during setup.");
+        config.erase("runtimePassword");
+    }
     savePrivateConfig(databaseFile, config);
     runtimeConfig = std::move(config);
     startAdmin();
     startEvents();
     databaseSetup = false;
-    log("database.configured", {{"database",runtimeConfig.at("database")},{"role",runtimeConfig.at("user")}});
+    log("database.configured", {{"database",runtimeConfig.at("database")},{"role",runtimeConfig.at("user")},{"auth",runtimeConfig.value("auth","mounted")}});
     return {{"adminSetup", false}, {"existingAdmin", !createdAdmin}};
 }
 }

@@ -13,6 +13,10 @@ struct Route {
 
     string sessionCookie, setupCookie;
 
+    size_t bodyLimit() const {
+        if (body!=Body::settings || endpoint=="admin_projects") return 65536;
+        return endpoint=="database_setup" ? 8192 : 2048;
+    }
     size_t body_size(const Strings& lengths, bool transfer_encoded, const Strings& origins,
                      const Strings& markers, const string& origin) const;
     std::vector<std::pair<string,string>> headers(int status, const string& type, size_t length) const;

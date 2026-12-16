@@ -405,7 +405,7 @@ struct RequestContext {
             route = qc::route(req.method, req.target, archives);
             audit["method"] = req.method;
             audit["route"] = route.label;
-            require(req.length <= (route.body == Route::Body::settings && route.endpoint != "admin_projects" ? 2048u : 65536u), "Upload too large");
+            require(req.length <= route.bodyLimit(), "Upload too large");
             auto body = channel.read(req.length, true);
             run(channel, req, body);
         } catch (const Disconnected &) {

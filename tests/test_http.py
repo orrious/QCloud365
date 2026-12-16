@@ -65,6 +65,10 @@ class RoutingTest(unittest.TestCase):
         self.assertFalse(route('POST','/v2/layers/l/tickets').guarded)
 
     def test_admin_upload_policy(self):
+        setup = route('POST','/admin/database')
+        self.assertEqual(setup.body_size(['8192'],False,['url'],['admin'],'url'),8192)
+        with self.assertRaises(ValueError):
+            setup.body_size(['8193'],False,['url'],['admin'],'url')
         item = route('POST','/admin/settings')
         self.assertEqual(item.body_size(['2048'],False,['url'],['admin'],'url'),2048)
         for size, origins, markers in [('2049',['url'],['admin']),('2',['url','url'],['admin']),

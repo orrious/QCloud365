@@ -13,6 +13,11 @@ legend{font-weight:500;font-size:18px;padding-right:12px}
 input{min-width:0}
 small{display:block}
 code{overflow-wrap:anywhere}
+#instruction{padding:16px;border-left:4px solid var(--orange);background:#fff8ed;margin-top:16px}
+pre{overflow:auto;padding:12px;background:#26332e;color:white;max-height:240px;font-size:13px}
+#copy{background:white}
+#instruction p:last-child{margin-bottom:0}
+#backup{font-family:monospace}
 #review{border-left:4px solid var(--green);background:#f1f8f1;padding:16px}
 ul{padding-left:20px;margin:8px 0}
 #review p{margin-bottom:0}
@@ -42,9 +47,32 @@ ul{padding-left:20px;margin:8px 0}
 </div>
 <small>Use a separate PostgreSQL login with SCRAM-SHA-256 authentication. oneQGIS never saves these credentials.</small>
 </fieldset>
-<fieldset><legend>Certificate-only runtime account · Mutual TLS</legend>
-<label>PostgreSQL login role<input id="user" maxlength="63" value="oneqgis_app" required spellcheck="false"></label>
-<small>Mount <code>client.crt</code> and <code>client.key</code> using <code>ONEQGIS_POSTGIS_CERT_DIR</code> in Docker. PostgreSQL must authenticate this login by certificate.</small>
+<fieldset><legend>Runtime account</legend>
+<div class="pair">
+<label>Authentication
+<select id="method" required>
+<option value="mtls">Mutual TLS (recommended)</option>
+<option value="password">Username and password</option>
+</select></label>
+<label id="certOptions">Client certificate
+<select id="certificate">
+<option value="managed">Generate in oneQGIS</option>
+<option value="mounted">Use mounted certificate</option>
+</select></label>
+<label id="accountOptions" hidden>PostgreSQL account
+<select id="account">
+<option value="existing">Use an existing login</option>
+<option value="create">Create a new login</option>
+</select></label>
+</div>
+<div class="pair">
+<label>PostgreSQL login role<input id="user" maxlength="63" value="oneqgis_app" required spellcheck="false" autocomplete="off"></label>
+<label id="passwordField" hidden>Runtime password<input type="password" id="runtimePassword" maxlength="512" autocomplete="new-password"></label>
+</div>
+<small id="managedHelp">Choose a new dedicated login. oneQGIS will generate a private CA and client certificate, then show a command for the PostgreSQL administrator to update pg_hba.conf. Requires a setup superuser and an unused client CA setting.</small>
+<small id="mountedHelp" hidden>Mount <code>client.crt</code> and <code>client.key</code> using <code>ONEQGIS_POSTGIS_CERT_DIR</code> in Docker. PostgreSQL must authenticate this login by certificate.</small>
+<small id="existingHelp" hidden>Use a non-administrative login with SCRAM authentication. oneQGIS saves the runtime password in a private file on the configuration volume and leaves the PostgreSQL password unchanged.</small>
+<small id="createHelp" hidden>The setup account creates this login with a random SCRAM password. oneQGIS saves it in a private file on the configuration volume. The server must allow SCRAM for the new login.</small>
 </fieldset>
 <fieldset><legend>TLS settings · Configured in Docker</legend>
 <small>Both connections verify the server certificate and host name. For a private CA, place <code>ca.crt</code> in the mounted directory and set <code>PGSSLROOTCERT=/run/oneqgis/postgis/ca.crt</code> in the Compose environment. Recreate the app after changing its environment.</small>
@@ -53,6 +81,13 @@ ul{padding-left:20px;margin:8px 0}
 <h2>Database preparation</h2>
 <ul id="steps"></ul>
 <p id="changes"></p>
+</section>
+<section id="instruction" hidden aria-live="polite">
+<h2>Allow certificate authentication</h2>
+<p>The certificate and authentication rules are staged. Run this once on the Docker host as an administrator. Replace <code>postgis</code> in the first line if your database container has another name.</p>
+<pre id="command" tabindex="0"></pre>
+<button type="button" id="copy">Copy command</button>
+<p>The command backs up the current rules to <span id="backup"></span> and puts the oneQGIS include first. Verify and reload only after reviewing other pending PostgreSQL changes. If verification fails, review the backup with your DBA.</p>
 </section>
 <div id="error" role="alert"></div>
 <p id="status" role="status"></p>
@@ -64,13 +99,30 @@ ul{padding-left:20px;margin:8px 0}
 <p id="next"></p><a class="button primary" href="/">Continue</a></section>
 </main>
 <script>
-const $=id=>document.getElementById(id),form=document.querySelector('form'),submit=form.querySelector('button');
+const $=id=>document.getElementById(id),form=document.querySelector('form'),submit=form.querySelector('button[type=submit]');
 let plan=null;
 function clearReview(){
- plan=null;$('review').hidden=true;$('error').textContent='';$('status').textContent='';
+ plan=null;$('review').hidden=true;$('instruction').hidden=true;$('error').textContent='';$('status').textContent='';
  submit.textContent='Check database';
 }
-form.oninput=clearReview;
+function mode(){
+ return $('method').value==='mtls'?$('certificate').value:$('account').value;
+}
+function fields(){
+ const cert=$('method').value==='mtls',existing=mode()==='existing';
+ $('certOptions').hidden=!cert;$('accountOptions').hidden=cert;
+ $('passwordField').hidden=!existing;$('runtimePassword').required=existing;
+ $('runtimePassword').disabled=!existing;
+ if(!existing)$('runtimePassword').value='';
+ for(const option of ['managed','mounted','existing','create'])$(option+'Help').hidden=option!==mode();
+}
+fields();
+form.oninput=()=>{clearReview();fields()};
+form.onchange=fields;
+$('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText($('command').textContent);$('copy').textContent='Copied'}
+ catch{window.getSelection().selectAllChildren($('command'));$('copy').textContent='Selected · copy with keyboard'}
+};
 function list(id,items){
  const ul=$(id);
  ul.textContent='';
@@ -80,9 +132,13 @@ function list(id,items){
 }
 function review(body,result){
  const p=result.plan;
+ const login=body.auth==='existing'?'Use existing SCRAM login ':
+  body.auth==='create'?(p.roleExists?'Resume generated SCRAM login ':'Create SCRAM login '):
+  (p.roleExists?'Use existing certificate login ':'Create passwordless certificate login ');
  list('steps',[
   (p.databaseExists?'Use existing database ':'Create database ')+body.database,
-  (p.roleExists?'Use existing certificate login ':'Create passwordless certificate login ')+body.user,
+  login+body.user,
+  ...(body.auth==='managed'?['Stage the public CA and login rules in PostgreSQL’s data directory and review the administrator command']:[]),
   p.postgisInstalled?'Use installed PostGIS extension':'Install the PostGIS extension',
   p.notificationsInstalled?'Use existing schema and permission notifications':'Install schema and permission notifications'
  ]);
@@ -97,12 +153,13 @@ function review(body,result){
  plan=p;
  $('changes').textContent='Initialization grants '+body.user+' CONNECT and CREATE on '+body.database+' and sets up the oneQGIS schemas.'+
   (p.databaseExists?'':' A new database will remain if a later step fails.');
- submit.textContent=p.databaseExists?'Initialize existing database':'Create database and initialize';
+ submit.textContent=body.auth==='managed'?'Prepare certificates':p.databaseExists?'Initialize existing database':'Create database and initialize';
 }
 form.onsubmit=async event=>{
  event.preventDefault();
  if(submit.disabled)return;
- const body={action:plan?'initialize':'check'};
+ const body={action:plan?'initialize':'check',auth:mode()};
+ if(body.auth==='existing')body.runtimePassword=$('runtimePassword').value;
  if(plan)body.plan=plan;
  for(const name of ['host','port','database','user','setupUser','setupPassword','maintenance'])body[name]=$(name).value;
  for(const field of form.querySelectorAll('fieldset'))field.disabled=true;
@@ -112,16 +169,27 @@ form.onsubmit=async event=>{
   const res=await fetch('/admin/database',{method:'POST',redirect:'error',credentials:'same-origin',
    headers:{'X-oneQGIS':'admin','Content-Type':'application/json'},body:JSON.stringify(body)});
   const result=await res.json();
-  clearReview();
+  if(res.ok && result.command){
+   $('instruction').hidden=false;
+   $('command').textContent=result.command;
+   $('backup').textContent=result.backup;
+   $('copy').textContent='Copy command';
+   $('status').textContent='After running the command, verify the rules, reload PostgreSQL and initialize.';
+   submit.textContent='Verify, reload and initialize';
+   $('instruction').scrollIntoView({block:'nearest'});
+   return;
+  }
   if(!res.ok){
+   if($('instruction').hidden)clearReview();else $('status').textContent='';
    $('error').textContent=res.status===403?'Check database permissions. If the session expired, reload and sign in with your new admin password.':
      result.error||'Setup failed. Check database permissions and the app logs.';
    return;
   }
+  clearReview();
   if(body.action==='check'){review(body,result);return}
   form.reset();$('setup').hidden=true;$('success').hidden=false;
   $('next').textContent=result.existingAdmin?'This database already has an administrator. Sign in with its existing password.':'Sign in as admin with the password you just set.';
- }catch{clearReview();$('error').textContent='Connection interrupted. Check the database again before retrying.'}
+ }catch{if($('instruction').hidden)clearReview();$('error').textContent='Connection interrupted. Check the database again before retrying.'}
  finally{
   for(const field of form.querySelectorAll('fieldset'))field.disabled=false;
   submit.disabled=false;
