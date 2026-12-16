@@ -55,6 +55,7 @@ Route route(const string& method, const string& path, const Strings& plugins) {
     if (target=="/ready") return match(get,"/ready","ready");
     if (target=="/timeline") return match(get,"/timeline","timeline_page");
     if (target=="/admin/setup/login") return match(post,target,"setup_login","",Body::settings);
+    if (target=="/admin/projects/import") return match(post,target,"admin_project_import","",Body::settings);
     if (target=="/admin/database") return match(post,target,"database_setup","",Body::settings);
     if (target=="/admin/setup") return match(post,target,"admin_setup","",Body::settings);
     if (target=="/admin/events") return match(get,"/admin/events","dashboard_events");

@@ -122,7 +122,7 @@ string zip(const Files &);
 Files unzip(const string &blob);
 string archive(const string &name);
 Json projectInventory(Transaction db);
-void manageProject(Transaction db, const Json &body);
+void manageProject(Transaction db, const Json &body, std::string_view upload = {});
 string augment(const string &);
 Json describe(Json, bool);
 string generate(Transaction, const Json &, bool native = false, const string &at = "");

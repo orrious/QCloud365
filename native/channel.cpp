@@ -72,7 +72,9 @@ Request Channel::start(SSL_CTX* context) {
     }
     http::request_parser<http::empty_body> parser;
     parser.header_limit(32768);
-    parser.body_limit(65536);
+    // This parser only reads headers. Route-specific limits are enforced
+    // before reading the body, including the authenticated project upload.
+    parser.body_limit(importBodyLimit);
     while (!parser.is_header_done()) {
         auto chunk = receive(8192,deadline);
         if (chunk.empty()) throw Disconnected("Closed before request");
@@ -101,8 +103,9 @@ string Channel::read(size_t size, bool exact) {
     const auto deadline = Clock::now()+seconds(timeout);
     string result = buffered.substr(0,size);
     buffered.erase(0,result.size());
+    if(exact && size>65536) result.reserve(size);
     while (result.size()<size && (exact || result.empty())) {
-        auto chunk = receive(size-result.size(),deadline);
+        auto chunk = receive(std::min<size_t>(size-result.size(),65536),deadline);
         if (chunk.empty()) break;
         result += chunk;
     }

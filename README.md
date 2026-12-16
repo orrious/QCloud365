@@ -68,7 +68,8 @@ Before changing the password, restart the app for a new temporary password if ne
 A new installation has an empty catalog. The validation suites load the two-point project from `tests/fixtures` only after startup. Updating an older installation preserves its database and downloaded files. The old sample is excluded from the catalog. A previously paused service stays paused.
 
 - **Projects** creates native PostgreSQL projects. The default schema is `oneqgis_projects`. To use existing storage, see [Project schemas](layers/PROJECTS.md). Edit the display title, description or selected registered layers. A project's storage name is permanent because the name and schema identify its timeline and cached copies. Deleting a project leaves its source tables and audit history intact. Use a new storage name for a replacement project.
-- **PostGIS layers** scans the schemas in `ONEQGIS_SCHEMAS`. Selecting a layer references its existing table.
+- **Create project** offers a new project or an [import](layers/PROJECTS.md#manage-projects-in-the-browser) from a QGIS file or a project already in PostGIS.
+- **PostGIS layers** scans only the schemas in `ONEQGIS_SCHEMAS`. The list starts empty. Set e.g. `ONEQGIS_SCHEMAS=survey,assets` in the Compose environment and recreate the app before scanning. Selecting a layer references its existing table.
 - **Users** adds local users or maps OpenID subjects to [approved PostgreSQL roles](deploy/OPENID.md). Disable a user to revoke active sessions. Local users need an issued device token with grants for all project layers. Keep the local HTTP service on loopback.
 - **Plugins** provides the QGIS and QField installers for this server and the service plugin controls.
 - **Settings** changes the catalog name or pauses synchronization. Direct database changes still enter history while paused.

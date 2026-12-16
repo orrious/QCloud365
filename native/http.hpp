@@ -3,6 +3,8 @@
 #include <utility>
 
 namespace qc {
+inline constexpr size_t projectFileLimit = 32u * 1024 * 1024;
+inline constexpr size_t importBodyLimit = projectFileLimit + 2048;
 struct Route {
     string endpoint = "unknown";
     string ref;
@@ -14,6 +16,7 @@ struct Route {
     string sessionCookie, setupCookie;
 
     size_t bodyLimit() const {
+        if (endpoint=="admin_project_import") return importBodyLimit;
         if (body!=Body::settings || endpoint=="admin_projects") return 65536;
         return endpoint=="database_setup" ? 8192 : 2048;
     }

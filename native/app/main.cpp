@@ -37,6 +37,17 @@ struct RequestContext {
             reply.data = page("web/index.html");
             return;
         }
+        if (op == "admin_project_import") {
+            auto split=payload.find('\n');
+            require(split<2048 && payload.size()>split+1,"Provide project metadata and a QGIS file.");
+            auto metadata=Json::parse(payload.begin(),payload.begin()+split);
+            require(metadata.value("action","")=="import" && !metadata.contains("source"),"Invalid file import.");
+            manageProject(db,metadata,std::string_view(payload).substr(split+1));
+            change={{"schema",metadata.at("schema")},{"project",metadata.at("name")}};
+            event="project.import";
+            reply.json({{"imported",true}});
+            return;
+        }
         if (op == "admin_projects" || op == "admin_users") {
             bool users = op == "admin_users";
             if (!payload.empty()) {
@@ -287,10 +298,7 @@ struct RequestContext {
             return;
         }
         if (route.management) {
-            auto auth = req.values("Authorization");
-            if (auth.size() != 1 || !validAdmin(auth.front()))
-                throw Unauthorized("invalid");
-            audit.update({{"actor", "admin"}, {"auth", "basic"}});
+            if (op!="admin_project_import") authorizeAdmin(req);
             if (op == "home")
                 log("admin.authenticated", audit);
         }
@@ -403,6 +411,12 @@ struct RequestContext {
         reply.status = 403;
         reply.json({{"reason", reason}, {"error", message}, {"request_id", audit.at("request_id")}});
     }
+    void authorizeAdmin(const Request &req) {
+        auto auth = req.values("Authorization");
+        if (auth.size() != 1 || !validAdmin(auth.front()))
+            throw Unauthorized("invalid");
+        audit.update({{"actor", "admin"}, {"auth", "basic"}});
+    }
     void handle(Channel &channel, SSL_CTX *tls) {
         audit = {{"request_id", to_string(++counter)}, {"route", "unknown"}};
         try {
@@ -411,6 +425,13 @@ struct RequestContext {
             audit["method"] = req.method;
             audit["route"] = route.label;
             require(req.length <= route.bodyLimit(), "Upload too large");
+            if (route.endpoint=="admin_project_import") {
+                permit(!databaseSetup && req.values("Host")==Strings{host} &&
+                       (!proxy || req.values("X-Forwarded-Proto")==Strings{"https"}));
+                route.body_size(req.values("Content-Length"),false,req.values("Origin"),req.values("X-oneQGIS"),origin);
+                authorizeAdmin(req);
+                channel.settimeout(90);
+            }
             auto body = channel.read(req.length, true);
             run(channel, req, body);
         } catch (const Disconnected &) {

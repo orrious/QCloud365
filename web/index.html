@@ -32,6 +32,13 @@ summary{cursor:pointer}
 #settings{max-width:500px}
 dialog{width:min(490px,94vw);max-height:90dvh;color:inherit}
 dialog::backdrop{background:#0007}
+#projectStart{padding:24px}
+#projectStart .option{display:grid;grid-template-columns:36px 1fr;gap:0 12px;align-items:center;width:100%;margin:10px 0;padding:16px;text-align:left;text-transform:none;letter-spacing:normal;background:white;border:1px solid var(--line)}
+#projectStart .option:hover,#projectStart .option:focus-visible{border-color:var(--primary);background:#f1f8f1}
+#projectStart .option svg{grid-row:span 2;width:32px;height:32px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+#projectStart strong{font-size:16px}
+#projectStart small{font-weight:400;margin-top:3px}
+#fields input[type=file]{padding:8px}
 dialog h2,dialog fieldset{margin-bottom:18px}
 dialog .actions{justify-content:flex-end;margin-top:18px}
 fieldset{border:1px solid var(--line);border-radius:4px;max-height:174px;min-width:0;overflow:auto;display:grid;gap:8px;padding:12px}
@@ -104,6 +111,18 @@ fieldset{border:1px solid var(--line);border-radius:4px;max-height:174px;min-wid
 <button class="primary" type="submit">Save settings</button></form></div></section>
 <p id="accessMsg" role="status"></p>
 </main>
+<dialog id="projectStart" aria-labelledby="startHeading">
+<h2 id="startHeading">Create project</h2>
+<button type="button" class="option" id="startBlank">
+<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 2h13l7 7v21H6zM19 2v8h7M11 19h10m-5-5v10"/></svg>
+<strong>Create a new project</strong><small>Start with a blank map or choose registered PostGIS layers.</small>
+</button>
+<button type="button" class="option" id="startImport">
+<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 14V6h10l3 3h13v5M3 14h26l-3 15H6zM16 25v-8m-4 4 4-4 4 4"/></svg>
+<strong>Import an existing project</strong><small>Bring an existing QGIS project into oneQGIS.</small>
+</button>
+<div class="actions"><button type="button" id="startCancel">Cancel</button></div>
+</dialog>
 <dialog id="editor" aria-labelledby="heading"><form id="editForm">
 <h2 id="heading"></h2>
 <div id="fields"></div><p id="problem" class="error" role="alert"></p>
@@ -134,7 +153,10 @@ let data,dirty=false,busy=false,again=false
 el('origin').textContent=location.origin
 el('settings').oninput=()=>{dirty=true;el('msg').textContent='Unsaved settings'}
 async function api(path,body){
- const res=await fetch('/admin/'+path,body?{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify(body)}:{})
+ const upload=body instanceof Blob
+ const res=await fetch('/admin/'+path,body?{method:'POST',headers:{'Content-Type':upload?'application/octet-stream':'application/json','X-oneQGIS':'admin'},body:upload?body:JSON.stringify(body)}:{})
+ if(res.status===413)throw Error('Upload rejected. Check the project size and the reverse proxy upload limit.')
+ if(res.status===409&&(upload||body?.action==='import'))throw Error('Refresh the project list and choose an unused name. The source may have changed or the name may already be reserved.')
  const result=await res.json()
  if(!res.ok)throw Error(res.status===403?'Access denied. Check the PostgreSQL role and permissions.':result.error||'Request failed ('+res.status+')')
  return result
@@ -166,13 +188,14 @@ function edit(path,heading,button,makeBody,danger=false){
  el('problem').textContent=''
  el('editForm').onsubmit=async e=>{
   e.preventDefault()
-  const body=makeBody()
   el('confirm').disabled=true
   try{
-   await api(path,body);editor.close()
+   const body=makeBody()
+   const target=body instanceof Blob?'projects/import':path
+   await api(target,body);editor.close()
    el('accessMsg').textContent=''
    if(path==='users')el('hide').click()
-   if(body.action==='create'&&path==='projects')el('search').value=''
+   if((path==='projects'&&['create','import'].includes(body.action))||target==='projects/import')el('search').value=''
    await load()
   }catch(err){el('problem').textContent=err.message}
   finally{el('confirm').disabled=false}
@@ -202,7 +225,53 @@ function editProject(p){
   descriptionChanged:desc.value!==p?.description,layers:allowLayers?checked('projectLayers'):undefined
  }))
 }
-el('firstProject').onclick=el('newProject').onclick=()=>editProject()
+function importProject(){
+ fields.replaceChildren()
+ const available=data.catalog.projects.slice()
+ const source=input('Import from','','select')
+ source.add(new Option('QGIS project file (.qgz or .qgs)','file'))
+ const existing=new Option('Project in PostGIS','database')
+ existing.disabled=!available.length
+ source.add(existing)
+ const file=input('QGIS project file','','file')
+ file.accept='.qgz,.qgs'
+ const project=input('Existing project','','select')
+ for(const [i,p] of available.entries())project.add(new Option(p.schema+'.'+p.name,String(i)))
+ const schema=input('Destination schema','','select')
+ for(const s of data.catalog.schemas)schema.add(new Option(s,s))
+ const name=input('New project name')
+ fields.append(node('p','A new project will reference the same registered PostGIS layers. The original stays unchanged. Use trusted projects without saved credentials. Macros and form initialization code are removed.'))
+ const suggest=()=>{
+  const local=source.value==='file'
+  file.disabled=file.closest('label').hidden=!local
+  project.disabled=project.closest('label').hidden=local
+  if(name.dataset.custom)return
+  name.value=local?(file.files[0]?.name||'').replace(/\.qg[sz]$/i,''):available[project.selectedIndex].name+' copy'
+ }
+ name.oninput=()=>{name.dataset.custom='1'}
+ file.onchange=project.onchange=source.onchange=suggest
+ suggest()
+ edit('projects','Import an existing project','Import project',()=>{
+  const body={action:'import',schema:schema.value,name:name.value.trim()}
+  if(!body.name)throw Error('Enter a new project name.')
+  if(source.value==='database'){
+   const p=available[project.selectedIndex]
+   if(!p)throw Error('Select a project in PostGIS.')
+   body.source={schema:p.schema,name:p.name,revision:p.revision}
+   return body
+  }
+  const selected=file.files[0]
+  if(!selected||!selected.size||!/[.]qg[sz]$/i.test(selected.name))throw Error('Choose a nonempty .qgz or .qgs file.')
+  if(selected.size>32*1024*1024)throw Error('Choose a project up to 32 MiB.')
+  body.format=selected.name.slice(-3).toLowerCase()
+  return new Blob([JSON.stringify(body),'\n',selected],{type:'application/octet-stream'})
+ })
+}
+const projectStart=el('projectStart')
+el('firstProject').onclick=el('newProject').onclick=()=>projectStart.showModal()
+el('startCancel').onclick=()=>projectStart.close()
+el('startBlank').onclick=()=>{projectStart.close();editProject()}
+el('startImport').onclick=()=>{projectStart.close();importProject()}
 function removeItem(path,item){
  const project=path==='projects'
  fields.replaceChildren(node('p',project?

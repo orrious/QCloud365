@@ -73,7 +73,7 @@ Sources allowed(Transaction db, const User &user) {
         result[{s.at("schema"), s.at("table"), s.at("geometry")}] = describe(s, user.editable);
     return result;
 }
-Json rewrite(Node root, const Sources &sources, const string &database) {
+Json rewrite(Node root, const Sources &sources, const string &database, bool importing=false) {
     static const std::regex table(R"uri(\btable="([^"]+)"\."([^"]+)"\s+\(([^)]+)\)\s*(?:sql=\s*)?$)uri");
     static const std::regex param(R"((?:^|\s)(\w+)=(?:'([^']*)'|([^'\s]\S*)))");
     auto tree = root.child("projectlayers");
@@ -95,6 +95,7 @@ Json rewrite(Node root, const Sources &sources, const string &database) {
                 "Unsupported database");
         Strings key = {match[1], match[2], match[3]};
         if (!sources.contains(key)) {
+            require(!importing,"Register all referenced PostGIS layers before importing this project.");
             permit(oidcEnabled());
             ++restricted;
             continue;
@@ -239,6 +240,51 @@ Node element(Node parent, const char *name) {
     auto n=parent.child(name);
     return n ? n : parent.append_child(name);
 }
+// Validate a copy using the same mapping as a client download. Persist the
+// original PostGIS references, never the generated offline paths or journals.
+Files readImport(Transaction db,const Json &body,std::string_view upload) {
+    require(!body.contains("layers"),"Imported projects keep their original layer structure.");
+    if(upload.empty()) {
+        require(body.contains("source"),"Select a QGIS file or saved project.");
+        const auto &source=body.at("source");
+        auto table=storageTable(db,str(source,"schema"));
+        permit(!capabilities(db,table).empty());
+        auto result=db("SELECT encode(content,'hex') FROM "+table+
+                       " WHERE name=$1 AND xmin::text=$2 AND octet_length(content)<=33554432",
+                       {str(source,"name"),str(source,"revision")});
+        check(result.size()==1);
+        return unzip(unhex(result.at()));
+    }
+    require(upload.size()<=projectFileLimit,"QGIS files may be at most 32 MiB.");
+    auto format=body.value("format","");
+    if(format=="qgs") return {{"project.qgs",string(upload)}};
+    require(format=="qgz","Select a .qgz or .qgs project.");
+    return unzip(string(upload));
+}
+void validateImport(Transaction db,Doc &doc,const Files &entries) {
+    for(auto &[entry,bytes]:entries) {
+        fs::path path(entry);
+        require(!entry.empty() && !path.is_absolute() && entry.find_first_of("\\:")==string::npos &&
+                path.lexically_normal()==path && std::find(path.begin(),path.end(),"..")==path.end(),
+                "Unsafe project archive path.");
+    }
+    auto root=doc.child("qgis");
+    static const std::regex credential(R"((password|authcfg)\s*=)",std::regex::icase);
+    require(!std::regex_search(print(root),credential),
+            "Remove saved passwords and authentication references from the project before importing.");
+    visit(root,[](Node n) {
+        if(includes({"Macros","editforminitcode","editforminit","editforminitfilepath"},n.name())) {
+            n.remove_children();
+            n.remove_attributes();
+        }
+    });
+    Sources registered;
+    for(auto &spec:Json::parse(catalog(reinterpret_cast<uintptr_t>(db.conn),schemas,std::nullopt)))
+        registered[{spec.at("schema"),spec.at("table"),spec.at("geometry")}]=describe(spec,true);
+    Doc preview;
+    preview.reset(doc);
+    rewrite(preview.child("qgis"),registered,db("SELECT current_database()").at(),true);
+}
 void attachLayers(Transaction db, Node root, const Strings &ids) {
     auto available=Json::parse(catalog(reinterpret_cast<uintptr_t>(db.conn),schemas,std::nullopt));
     auto database=db("SELECT current_database()").at();
@@ -307,13 +353,13 @@ Json projectInventory(Transaction db) {
     return {{"projects",items},{"schemas",targets}};
 }
 
-void manageProject(Transaction db, const Json &body) {
+void manageProject(Transaction db, const Json &body, std::string_view upload) {
     string action=str(body,"action"), schema=str(body,"schema"), name=str(body,"name");
     auto table=storageTable(db,schema);
-    bool create=action=="create";
+    bool importing=action=="import", create=action=="create" || importing;
     require(create || action=="edit" || action=="delete","Unknown project action");
     auto caps=capabilities(db,table);
-    permit(caps.value(action=="delete"?"remove":action,false));
+    permit(caps.value(create?"create":action=="delete"?"remove":"edit",false));
     db("SELECT set_config('oneqgis.client','admin',true)");
     Doc doc;
     Files entries;
@@ -326,10 +372,16 @@ void manageProject(Transaction db, const Json &body) {
         // Reusing a deleted storage key could reconnect stale client queues to a new project.
         check(!db("SELECT 1 FROM oneqgis.timeline WHERE topic='project:'||md5($1)||md5($2) LIMIT 1",
                   {schema,name}).size());
-        auto root=doc.append_child("qgis");
-        set(root,"version","3.40.0");
-        root.append_child("layer-tree-group");
-        root.append_child("projectlayers");
+        if(importing) {
+            entries=readImport(db,body,upload);
+            path=document(doc,entries);
+            validateImport(db,doc,entries);
+        } else {
+            auto root=doc.append_child("qgis");
+            set(root,"version","3.40.0");
+            root.append_child("layer-tree-group");
+            root.append_child("projectlayers");
+        }
     } else {
         Strings match={name,str(body,"revision")};
         if (action=="delete") {
@@ -344,17 +396,18 @@ void manageProject(Transaction db, const Json &body) {
         if (body.contains("layers")) permit(row.at(0,1)=="t");
     }
     auto root=doc.child("qgis");
-    auto title=trim(str(body,"title")), description=trim(str(body,"description"));
+    auto title=importing ? name : trim(str(body,"title"));
+    auto description=importing ? string() : trim(str(body,"description"));
     // A QGIS-authored archive may contain metadata absent from the table's JSON.
     // Never clear those fields just because the catalog displayed the storage name.
-    if (!create && !body.contains("layers")) {
+    if ((!create || importing) && !body.contains("layers")) {
         auto previous=root.child("projectMetadata");
-        if (title==name && !body.value("titleChanged",false)) {
+        if (importing || (title==name && !body.value("titleChanged",false))) {
             string original=previous.child_value("title");
             if (original.empty()) original=root.child_value("title");
             if (!original.empty()) title=original;
         }
-        if (description.empty() && !body.value("descriptionChanged",false))
+        if (importing || (description.empty() && !body.value("descriptionChanged",false)))
             description=previous.child_value("abstract");
     }
     require(!title.empty() && title.size()<=256 && description.size()<=1024 &&
@@ -367,12 +420,17 @@ void manageProject(Transaction db, const Json &body) {
     element(details,"abstract").text().set(description.c_str());
     metadata["oneqgis_title"]=title;
     metadata["oneqgis_description"]=description;
-    if (create || body.contains("layers")) {
+    if (!importing && (create || body.contains("layers"))) {
         auto ids=body.value("layers",Strings{});
         attachLayers(db,root,ids);
         metadata["oneqgis_layers"]=ids;
     }
     entries[path]=print(root);
+    size_t remaining=projectFileLimit;
+    for(auto &[key,bytes]:entries) {
+        require(bytes.size()<=remaining,"Project too large");
+        remaining-=bytes.size();
+    }
     auto blob=zip(entries);
     require(blob.size()<=33554432 && entries[path].size()<=33554432,"Project too large");
     string fields="$2::jsonb || jsonb_build_object('last_modified_time',now(),'last_modified_user','admin')";

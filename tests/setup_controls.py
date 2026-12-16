@@ -25,7 +25,11 @@ def js(source):
 def load(page):
     loop=QEventLoop()
     view.loadFinished.connect(loop.quit)
-    view.setHtml(Path('web',page).read_text().replace('/* THEME */',Path('web/theme.css').read_text()))
+    html=Path('web',page).read_text().replace('/* THEME */',Path('web/theme.css').read_text())
+    if page=='index.html':
+        # Keep this offline browser fixture independent of server events.
+        html=html.replace('<script>',"<script>window.EventSource=class {};window.fetch=async()=>{throw Error('offline')};")
+    view.setHtml(html)
     QTimer.singleShot(3000,loop.quit)
     loop.exec_()
     view.loadFinished.disconnect(loop.quit)
@@ -102,3 +106,29 @@ assert js("""(() => {
  return true;
 })()""")
 print('PASS: new local and OpenID accounts default to enabled and editing preserves disabled accounts')
+assert js("""(() => {
+ data={catalog:{schemas:['projects'],projects:[]},layers:[]};
+ for(const id of ['firstProject','newProject']){
+  el(id).click();
+  if(!projectStart.open || editor.open)return false;
+  el('startCancel').click();
+  if(projectStart.open)return false;
+  el(id).click();
+  el('startBlank').click();
+  if(projectStart.open || !editor.open || !el('projectLayers'))return false;
+  editor.close();
+ }
+ el('firstProject').click();
+ el('startImport').click();
+ const file=fields.querySelector('[type=file]');
+ if(!editor.open || !file || file.disabled || file.accept!=='.qgz,.qgs')return false;
+ editor.close();
+ data.catalog.projects=[{schema:'projects',name:'Routes',revision:'1'}];
+ el('newProject').click();
+ el('startImport').click();
+ const select=fields.querySelector('select');
+ select.value='database';select.dispatchEvent(new Event('change'));
+ return fields.querySelector('[type=file]').disabled &&
+        fields.querySelector('input[type=text]').value==='Routes copy';
+})()""")
+print('PASS: both project launchers, cancellation, new project, file and PostGIS choices')

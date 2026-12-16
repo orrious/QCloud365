@@ -6,7 +6,13 @@ Use a trusted QGIS author and a disposable database for this prototype. QGIS sav
 
 Open **Projects → Create project**. The default installation creates the native table `oneqgis_projects.qgis_projects` on startup. With an explicit `ONEQGIS_PROJECT_SCHEMAS` list, include `oneqgis_projects` to retain that target, or supply existing QGIS project tables. The dashboard needs schema usage, SELECT and the corresponding INSERT, UPDATE or DELETE permissions. It excludes project tables with row-level security. Clients still read those through the mapped user role.
 
-Projects can start empty. Add registered layers at creation or through **Edit**. QGIS-authored projects retain their other archive members. Manage their layer sources in QGIS. A role used for OpenID access needs USAGE on the project schema and SELECT on its qgis_projects table as well as grants on the layers. Storage names are stable and remain reserved in the timeline after deletion. Reload the catalog if another writer updated a project before your changes were saved.
+Choose **Create a new project** to start empty or add registered layers. You can change these layers later through **Edit**.
+
+Choose **Import an existing project** to upload a trusted `.qgz` or `.qgs` file or copy a project listed in the PostGIS catalog. Choose a destination schema and unused name. The copy starts its own project history and shares the registered source tables. Editing features affects all projects referencing those tables. Manage the imported layer structure in QGIS.
+
+Register each PostGIS layer first. Use direct connections to this database, configure any host aliases below, and remove saved passwords, authentication references, duplicate layer sources and SQL filters. Imports strip project macros and form initialization code. Only use trusted projects because expressions, actions and other references may remain. File uploads and expanded content each have a 32 MiB limit. For Nginx, allow 33 MiB on `/admin/projects/import` for the upload and metadata as in [the example](../deploy/nginx.conf).
+
+A role used for OpenID access needs USAGE on the project schema and SELECT on its qgis_projects table as well as grants on the layers. Storage names are stable and remain reserved in the timeline after deletion. Reload the catalog if another writer updated a project before your changes were saved.
 
 ## Configure the service
 
