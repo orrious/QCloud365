@@ -87,3 +87,18 @@ assert js("""(() => {
  return submissions===0;
 })()""")
 print('PASS: mouse, keyboard and simulated touch password controls, stage previews, consent and supervisor gating')
+
+load('index.html')
+assert js("""(() => {
+ for(const oidc of [false,true]){
+  data={oidc};
+  for(const enabled of [undefined,false,true]){
+   editUser(enabled===undefined?undefined:{subject:'example',label:'Example',role:'gis_reader',enabled});
+   const box=fields.querySelector('input[type="checkbox"]');
+   if(!box || box.closest('label').textContent!=='Account enabled' || box.checked!==(enabled??true))return false;
+   editor.close();
+  }
+ }
+ return true;
+})()""")
+print('PASS: new local and OpenID accounts default to enabled and editing preserves disabled accounts')

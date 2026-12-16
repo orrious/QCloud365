@@ -249,7 +249,7 @@ function editUser(u){
   role.readOnly=u?.source==='file'
   fields.append(node('p',role.readOnly?'This role is managed in roles.json.':'Use an existing role approved by your database administrator.'))
  }
- const enabled=input('Allow oneQGIS access',u?.enabled??true,'checkbox')
+ const enabled=input('Account enabled',u?.enabled??true,'checkbox')
  edit('users',u?'Edit user':'Add user',u?'Save changes':'Add user',()=>({
   action:u?'edit':'create',label:label.value,subject:subject.value.trim(),role:role?.value||'',enabled:enabled.checked,revision:u?.revision
  }))

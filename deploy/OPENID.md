@@ -24,11 +24,30 @@ ONEQGIS_PROJECT_SCHEMAS=routes_project
 
 For confidential clients, add `ONEQGIS_OIDC_SECRET_FILE=/run/oneqgis/client-secret`. For a private issuer CA, mount its PEM bundle in the same directory and set `ONEQGIS_OIDC_CA_FILE=/run/oneqgis/ca.pem`. TLS certificate and hostname validation remain enabled. The Compose overlay requests `openid offline_access` by default. Add the scope required for group claims. If your provider does not support `offline_access`, set the scope explicitly to `openid` plus any supported scopes.
 
+## Google sign-in
+
+In [Google Auth Platform](https://console.cloud.google.com/auth/clients), configure the audience and create a **Web application** OAuth client. Register the exact public HTTPS URL followed by `/signin`, for example `https://gis.example.org/signin`. If the app is in testing, authorize the intended test users. Keep the client secret in the protected file described above.
+
+Add the OpenID Compose overlay to the existing deployment. For the example origin and directory above, set these values on the app service.
+
+```dotenv
+PUBLIC_URL=https://gis.example.org
+ONEQGIS_OIDC_ISSUER=https://accounts.google.com
+ONEQGIS_OIDC_CLIENT_ID=YOUR_WEB_CLIENT_ID.apps.googleusercontent.com
+ONEQGIS_OIDC_SCOPE="openid email profile"
+ONEQGIS_OIDC_CONFIG_DIR=/srv/oneqgis/identity
+ONEQGIS_OIDC_SECRET_FILE=/run/oneqgis/client-secret
+```
+
+Recreate the app with the same Compose project, volumes, proxy configuration and `compose.oidc.yaml`. Verify that **Users** shows **OpenID Connect accounts**. Map each Google account's stable `sub` from a verified ID token to an approved PostgreSQL role. The current wizard requires the subject in advance and cannot look it up by email. Google’s [discovery document](https://accounts.google.com/.well-known/openid-configuration) lists the supported scopes. Standard Google ID tokens do not supply Workspace group memberships. The current authorization request omits Google's [access_type=offline](https://developers.google.com/identity/protocols/oauth2/web-server#offline) parameter, so plan for interactive sign-in again at expiry.
+
 ## Manage users
 
 For dashboard-only direct mappings, start with `{}` in `roles.json`. Provision the roles in PostgreSQL first. In **Users → Add user**, enter the exact OpenID subject, a display name and a role the service can assume. Identities are scoped to the issuer and client. Group and combined mappings still come from the file. A direct file mapping takes precedence and its role is read-only in the dashboard.
 
-Editing a role or disabling an account revokes its sessions. Disabling overrides group access. Removing a dashboard entry drops its direct mapping, so an independent group grant can still allow a new sign-in. Removing a user never drops a database role or changes its password.
+**Account enabled** starts checked for new users. Clearing it disables oneQGIS access and preserves the PostgreSQL login setting. Editing a role or disabling an account revokes its sessions. Disabling overrides group access. Removing a dashboard entry drops its direct mapping, so an independent group grant can still allow a new sign-in. Removing a user never drops a database role or changes its password.
+
+For a saved OpenID account with an existing role, **PostGIS login** appears on the user row. Local accounts have no PostgreSQL role mapping. oneQGIS has no PostgreSQL password form. For password-based direct access the DBA can set an initial password with `\password role_name` in psql. A user connected as that role can use `\password` to change their own password. PostgreSQL also needs a matching authentication rule and database CONNECT privilege.
 
 **PostGIS login** displays the current PostgreSQL LOGIN flag for the role. A deliberate change applies to all users sharing that role. The control is read-only with the standard unprivileged application role. It requires existing PostgreSQL role administration rights and a direct ADMIN OPTION on the target. Keep those privileges with your DBA unless explicitly delegated.
 
