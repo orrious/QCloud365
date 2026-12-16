@@ -47,6 +47,21 @@ def inspect():
     if setup:
         page.runJavaScript("""(() => {
             const button=document.querySelector('button[type=submit]');
+            if (document.getElementById('resume')?.hidden===false && !button.dataset.resume){
+                button.dataset.resume='pending';
+                document.getElementById('adminPassword').value=%s;
+                document.querySelector('#signIn button').click();
+                return false;
+            }
+            if (button?.dataset.resume==='pending' && document.getElementById('resume').hidden){
+                if(button.disabled || button.textContent!=='Check database' ||
+                   document.getElementById('adminPassword').value ||
+                   document.getElementById('database').value!=='oneqgis_wizard')
+                    throw new Error('Setup did not resume safely');
+                button.dataset.resume='done';
+                button.click();
+                return false;
+            }
             if (button && !button.disabled && button.textContent==='Create database and initialize') {
                 const steps=document.getElementById('steps').textContent;
                 if (!steps.includes('Create database oneqgis_wizard') ||
@@ -63,8 +78,8 @@ def inspect():
                 return false;
             }
             if (document.getElementById('success')?.hidden !== false) return false;
-            return document.getElementById('next')?.textContent.includes('password you just set');
-        })()""", lambda done: app.exit(0) if done else None)
+            return button.dataset.resume==='done' && document.getElementById('next')?.textContent.includes('password you just set');
+        })()""" % json.dumps(password), lambda done: app.exit(0) if done else None)
         return
     page.runJavaScript("""document.getElementById('map')?.naturalWidth===1280 &&
         document.getElementById('status')?.textContent.startsWith('Historical snapshot')""", verify)
@@ -81,6 +96,12 @@ if setup:
             fields = next(forms)
             page.runJavaScript("""
             if(document.getElementById('host')){
+                // Drop the session cookie for the first check, then use real sign-in.
+                const fetchOnce=window.fetch;
+                window.fetch=(url,options)=>{
+                    window.fetch=fetchOnce;
+                    return window.fetch(url,{...options,credentials:'omit'});
+                };
                 const select=(id,value)=>{
                     const field=document.getElementById(id);
                     field.value=value;

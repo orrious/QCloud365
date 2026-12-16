@@ -1,5 +1,18 @@
 # Local agent handoff for the private oneQGIS test instance
 
+## A 403 at Check database
+
+For an existing deployment, inspect the running oneQGIS image and recent Docker logs locally before changing privileges. On the database setup screen, match the request ID with the most recent `access.denied` for `/admin/database`. Never forward raw logs, cookies, passwords, keys or connection strings. This read-only example prints only diagnostic fields and assumes the app container is named `oneqgis`.
+
+```sh
+docker logs --since 1h oneqgis 2>&1 | jq -Rc 'fromjson? | select(.event=="access.denied" and .route=="/admin/database") | {request_id,status,auth,reason,setup_step,sqlstate}' | tail -1
+```
+
+- For `postgres_permission` or SQLSTATE `42501`, use the reported setup step and corresponding PostgreSQL log entry to identify the rejected operation. Check the setup account separately from the runtime login. Generated mTLS needs a setup superuser. Avoid changing HBA or granting privileges based on a generic HTTP status.
+- For `setup_session`, sign in again in the wizard with the local admin password. A restart, a newer setup sign-in or the 15-minute timeout invalidates a session. If it repeats immediately, check cookie delivery, the public hostname and whether a proxy routes requests to different instances.
+- For `request_origin`, compare the public URL with the forwarded Host and HTTPS protocol. For `setup_unavailable`, open the home page and check whether setup is already complete.
+- Older builds omit `reason`. A denial with `auth=setup` and no SQLSTATE points to setup state or the session. A denial without `auth` indicates a host or proxy check. If no request reached oneQGIS, inspect the proxy access log.
+
 ## First-run setup and optional project maps
 
 Use the latest validated `main` checkout. For a custom Compose stack, identify its oneQGIS service and [verify PostGIS DNS from inside that container](DATABASE.md#check-the-postgis-connection-from-oneqgis). Review [PostgreSQL authentication options](DATABASE.md#choose-runtime-authentication) first. The administrator chooses between generated or mounted certificates and an existing or new SCRAM login. Preserve the complete configuration volume. Keep keys and passwords out of chat and source control. **Leave the database and runtime login for the administrator to choose in the [PostGIS wizard](DATABASE.md).** Do not generate a new .env, run createdb or load sample data. Keep the existing private URL, nginx TLS and authentication overlays. For maps, install the [QGIS Server Plugin](QGIS-SERVER-PLUGIN.md) on the site's existing QGIS Server. Keep existing WMS services intact. Restrict the signed HTTPS endpoint to the oneQGIS app.

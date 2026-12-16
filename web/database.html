@@ -69,13 +69,13 @@ ul{padding-left:20px;margin:8px 0}
 <label>PostgreSQL login role<input id="user" maxlength="63" value="oneqgis_app" required spellcheck="false" autocomplete="off"></label>
 <label id="passwordField" hidden>Runtime password<input type="password" id="runtimePassword" maxlength="512" autocomplete="new-password"></label>
 </div>
-<small id="managedHelp">Choose a new dedicated login. oneQGIS will generate a private CA and client certificate, then show a command for the PostgreSQL administrator to update pg_hba.conf. Requires a setup superuser and an unused client CA setting.</small>
+<small id="managedHelp">Enter an unused login name. The setup account must be a PostgreSQL superuser. If PostgreSQL has no client CA, oneQGIS can generate one and issue a client certificate. You’ll get a command to update <code>pg_hba.conf</code>.</small>
 <small id="mountedHelp" hidden>Mount <code>client.crt</code> and <code>client.key</code> using <code>ONEQGIS_POSTGIS_CERT_DIR</code> in Docker. PostgreSQL must authenticate this login by certificate.</small>
 <small id="existingHelp" hidden>Use a non-administrative login with SCRAM authentication. oneQGIS saves the runtime password in a private file on the configuration volume and leaves the PostgreSQL password unchanged.</small>
 <small id="createHelp" hidden>The setup account creates this login with a random SCRAM password. oneQGIS saves it in a private file on the configuration volume. The server must allow SCRAM for the new login.</small>
 </fieldset>
-<fieldset><legend>TLS settings · Configured in Docker</legend>
-<small>Both connections verify the server certificate and host name. For a private CA, place <code>ca.crt</code> in the mounted directory and set <code>PGSSLROOTCERT=/run/oneqgis/postgis/ca.crt</code> in the Compose environment. Recreate the app after changing its environment.</small>
+<fieldset><legend>PostgreSQL server verification</legend>
+<small>Both connections verify the PostgreSQL server certificate and host name. A publicly trusted server certificate needs no extra files. Only if the server certificate uses a private CA, place <code>ca.crt</code> in the mounted directory and set <code>PGSSLROOTCERT=/run/oneqgis/postgis/ca.crt</code> in the Compose environment. Recreate the app after changing its environment.</small>
 </fieldset>
 <section id="review" hidden aria-live="polite">
 <h2>Database preparation</h2>
@@ -94,6 +94,15 @@ ul{padding-left:20px;margin:8px 0}
 <button type="submit" class="primary">Check database</button>
 </form>
 <noscript>Enable JavaScript to complete setup.</noscript>
+</section>
+<section class="card" id="resume" hidden>
+<h1>Resume PostGIS setup</h1>
+<p>Your oneQGIS setup session expired or is no longer valid. Sign in again to return to your form. No request will be repeated automatically.</p>
+<form method="post" action="/admin/setup/login" id="signIn">
+<label>Local oneQGIS admin password<input type="password" id="adminPassword" required autocomplete="current-password"></label>
+<p id="signInError" class="error" role="alert"></p>
+<button type="submit" class="primary">Resume setup</button>
+</form>
 </section>
 <section class="card" id="success" hidden><h1>PostGIS connected</h1>
 <p id="next"></p><a class="button primary" href="/">Continue</a></section>
@@ -155,6 +164,26 @@ function review(body,result){
   (p.databaseExists?'':' A new database will remain if a later step fails.');
  submit.textContent=body.auth==='managed'?'Prepare certificates':p.databaseExists?'Initialize existing database':'Create database and initialize';
 }
+$('signIn').onsubmit=async event=>{
+ event.preventDefault();
+ const button=$('signIn').querySelector('button'),password=$('adminPassword');
+ if(button.disabled)return;
+ button.disabled=true;$('signInError').textContent='';
+ try{
+  const body=JSON.stringify({initial:password.value});
+  password.value='';
+  const response=await fetch('/admin/setup/login',{method:'POST',redirect:'error',credentials:'same-origin',
+   headers:{'X-oneQGIS':'admin','Content-Type':'application/json'},body});
+  if(response.ok){
+   $('resume').hidden=true;$('setup').hidden=false;
+   $('status').textContent='Signed in. Review the form and select '+submit.textContent+' to continue.';
+   submit.focus();
+   return;
+  }
+  $('signInError').textContent=response.status===403?'Check your local admin password. If setup finished in another tab, reload the page.':'Unable to sign in. Check the server and try again.';
+ }catch{$('signInError').textContent='Connection interrupted. Try signing in again.'}
+ finally{button.disabled=false;if(!$('resume').hidden)password.focus()}
+};
 form.onsubmit=async event=>{
  event.preventDefault();
  if(submit.disabled)return;
@@ -168,7 +197,8 @@ form.onsubmit=async event=>{
  try{
   const res=await fetch('/admin/database',{method:'POST',redirect:'error',credentials:'same-origin',
    headers:{'X-oneQGIS':'admin','Content-Type':'application/json'},body:JSON.stringify(body)});
-  const result=await res.json();
+  const result=await res.json().catch(()=>null);
+  if(!result && res.ok)throw new Error('Invalid response');
   if(res.ok && result.command){
    $('instruction').hidden=false;
    $('command').textContent=result.command;
@@ -180,9 +210,13 @@ form.onsubmit=async event=>{
    return;
   }
   if(!res.ok){
+   if(res.status===403 && result?.reason==='setup_session'){
+    $('setup').hidden=true;$('resume').hidden=false;$('adminPassword').focus();
+    return;
+   }
    if($('instruction').hidden)clearReview();else $('status').textContent='';
-   $('error').textContent=res.status===403?'Check database permissions. If the session expired, reload and sign in with your new admin password.':
-     result.error||'Setup failed. Check database permissions and the app logs.';
+   const fallback=res.status===403?'Request denied. Check the reverse proxy and oneQGIS logs.':'Setup failed. Check the oneQGIS logs.';
+   $('error').textContent=(result?.error||fallback)+(result?.request_id?' Request ID '+result.request_id+'.':'');
    return;
   }
   clearReview();

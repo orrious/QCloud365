@@ -10,5 +10,5 @@ void configureDatabase();
 void savePrivateConfig(const string &path, const Json &config);
 bool hasPendingAdmin();
 bool installPendingAdmin(Transaction db);
-Json databaseWizard(const Request &request, const Json &body);
+Json databaseWizard(const Request &request, const Json &body, Json &audit);
 }

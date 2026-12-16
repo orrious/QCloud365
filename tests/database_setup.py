@@ -8,6 +8,7 @@ import time
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg2
@@ -122,6 +123,20 @@ with TemporaryDirectory() as work:
             assert any(right in issue for issue in checked['issues'])
         call(url,400,initialize(limited,checked['plan']),auth=False,cookie=cookie)
         assert not limited_path.exists()
+        # Trigger a real PostgreSQL 42501 in the disposable maintenance database.
+        with psycopg2.connect('') as conn,conn.cursor() as c:
+            c.execute('REVOKE SELECT ON pg_catalog.pg_database FROM PUBLIC')
+        try:
+            denied=json.loads(call(url,403,limited,auth=False,cookie=cookie))
+            assert denied['reason']=='postgres_permission'
+            assert '42501' in denied['error'] and 'setup login' in denied['error']
+            assert all(secret not in str(denied) for secret in (admin_secret,fallback_secret,test_secret))
+        finally:
+            with psycopg2.connect('') as conn,conn.cursor() as c:
+                c.execute('GRANT SELECT ON pg_catalog.pg_database TO PUBLIC')
+        assert inspect(limited,cookie)==checked
+    assert any(r.get('request_id')==denied['request_id'] and r.get('reason')=='postgres_permission'
+               and r.get('sqlstate')=='42501' and r.get('setup_step') for r in records)
     with server(path) as records:
         page = call('/',200,auth=False)
         assert b'Welcome to oneQGIS' in page and b'Connect PostGIS' not in page and b'setupUser' not in page
@@ -165,7 +180,14 @@ with TemporaryDirectory() as work:
         page=call('/',200,auth=False,cookie=cookie)
         assert b'Connect PostGIS' in page and b'Mutual TLS' in page and b'id="initial"' not in page
         assert b'Welcome to oneQGIS' in call('/',200,auth=False)
-        call(url,403,existing,auth=False,cookie=cookie+'x')
+        invalid_session=json.loads(call(url,403,existing,auth=False,cookie=cookie+'x'))
+        assert invalid_session['reason']=='setup_session' and 'PostgreSQL' not in invalid_session['error']
+        wrong_host=Request(os.environ['PUBLIC_URL']+url,data=b'{}',headers={'Host':'wrong.invalid'})
+        try:
+            urlopen(wrong_host,timeout=5)
+            raise AssertionError('Unexpected host accepted')
+        except HTTPError as response:
+            assert response.code==403 and json.load(response)['reason']=='request_origin'
         call(url,403,existing,auth=False,cookie=cookie+'; '+cookie)
         # Even a correctly configured runtime login cannot skip the setup account.
         for invalid in (dict(config,action='check'), dict(config,provision=False), dict(existing,setupUser=''),
@@ -199,7 +221,7 @@ with TemporaryDirectory() as work:
     with server(alternate) as records:
         assert not any('setup_password' in r for r in records)
         assert any(r['event']=='database.setup_resume' for r in records)
-        call(url,403,existing,auth=False,cookie=old)
+        assert json.loads(call(url,403,existing,auth=False,cookie=old))['reason']=='setup_session'
         call('/admin/setup/login',403,dict(initial=initial),auth=False)
         cookie=setup_login(test_secret)
         assert b'Connect PostGIS' in call('/',200,auth=False,cookie=cookie)

@@ -262,7 +262,7 @@ struct RequestContext {
                 log("admin.setup_login", audit);
             } else if (op == "database_setup") {
                 permit(databaseSetup && hasPendingAdmin() && setupSignedIn(req));
-                auto result = databaseWizard(req, Json::parse(payload));
+                auto result = databaseWizard(req, Json::parse(payload), audit);
                 if (!result.value("adminSetup", true)) route.setupCookie = setupCookie("");
                 reply.json(result);
             } else {
@@ -398,6 +398,11 @@ struct RequestContext {
         reply.type = "json";
         reply.data = message.empty() ? "{}" : Json{{"error", message}}.dump();
     }
+    void setupDenied(const string &reason, const string &message) {
+        audit["reason"] = reason;
+        reply.status = 403;
+        reply.json({{"reason", reason}, {"error", message}, {"request_id", audit.at("request_id")}});
+    }
     void handle(Channel &channel, SSL_CTX *tls) {
         audit = {{"request_id", to_string(++counter)}, {"route", "unknown"}};
         try {
@@ -415,7 +420,13 @@ struct RequestContext {
             audit["reason"] = why == "expired" || why == "revoked" ? why : "invalid";
             error(401);
         } catch (const Forbidden &) {
-            error(403);
+            if (route.endpoint != "database_setup") error(403);
+            else if (!audit.contains("auth"))
+                setupDenied("request_origin", "The request did not match the configured host or HTTPS proxy. Check PUBLIC_URL, Host and X-Forwarded-Proto.");
+            else if (!databaseSetup || !hasPendingAdmin())
+                setupDenied("setup_unavailable", "Database setup is unavailable. Reload the home page to continue.");
+            else
+                setupDenied("setup_session", "Your oneQGIS setup session expired or is no longer valid. Sign in again with your local admin password.");
         } catch (const Paused &) {
             error(503, "Synchronization paused");
         } catch (const Busy &) {
@@ -426,7 +437,11 @@ struct RequestContext {
             error(409, "Change ID already in use");
         } catch (const DatabaseError &e) {
             audit["sqlstate"] = e.state;
-            if (e.state == "42501")
+            if (e.state == "42501" && route.endpoint == "database_setup")
+                setupDenied("postgres_permission", "PostgreSQL denied access while " +
+                            audit.value("setup_step", "configuring the database") +
+                            " (SQLSTATE 42501). Check the PostgreSQL log for the denied operation.");
+            else if (e.state == "42501")
                 error(403);
             else if (e.constraint())
                 error(400, "Invalid feature data");

@@ -159,7 +159,7 @@ Connection openDatabase(const Json &config, const string &setupPassword, bool ma
 }
 
 // Both steps re-read the PostgreSQL catalogs. Never infer absence from a failed login.
-Json prepare(const Json &body, const Json &runtime, bool apply) {
+Json prepare(const Json &body, const Json &runtime, bool apply, Json &audit) {
     Json setup = runtime;
     setup["user"] = field(body, "setupUser", 63);
     auto setupPassword = field(body, "setupPassword", 512);
@@ -168,6 +168,7 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
     auto name = str(runtime, "database"), role = str(runtime, "user");
     require(setup["user"] != role, "Use separate setup and runtime accounts.");
     setup["database"] = body.contains("maintenance") ? field(body, "maintenance", 63) : "postgres";
+    audit["setup_step"] = "checking databases and roles with the setup login";
     auto maintenance = openDatabase(setup, setupPassword, true);
     sql(maintenance.get(), "BEGIN READ ONLY");
     Transaction catalog(reinterpret_cast<uintptr_t>(maintenance.get()));
@@ -182,6 +183,7 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
     bool postgis = false, events = false;
     Strings issues;
     if (exists) {
+        audit["setup_step"] = "checking PostGIS and notifications with the setup login";
         auto target = openDatabase(setup, setupPassword);
         sql(target.get(), "BEGIN READ ONLY");
         Transaction db(reinterpret_cast<uintptr_t>(target.get()));
@@ -206,6 +208,7 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
     if (managed && rights.at()!="t")
         issues.push_back("Generating certificates requires a PostgreSQL superuser for provisioning only.");
     if (auth=="existing" && exists && issues.empty() && !apply) {
+        audit["setup_step"] = "verifying the runtime login";
         auto check = databaseConnection(runtime);
         sql(check.get(),"BEGIN READ ONLY");
         verifyRole(Transaction(reinterpret_cast<uintptr_t>(check.get())));
@@ -216,6 +219,8 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
     if (apply) require(body.contains("plan") && body.at("plan") == plan,
                        "Database or login status changed. Check the database again before initializing.");
     if (managed && issues.empty()) {
+        audit["setup_step"] = apply ? "provisioning client certificate authentication with the setup login"
+                                    : "checking the PostgreSQL client CA and authentication rules";
         auto step = managedCertificate(maintenance.get(),runtime,roles.size()!=0,apply,issues);
         if (step.contains("command")) return step;
         if (apply && issues.empty()) {
@@ -230,9 +235,11 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
 
     // CREATE DATABASE must be outside the target transaction.
     if (!exists) {
+        audit["setup_step"] = "creating the database with the setup login";
         sql(maintenance.get(), "CREATE DATABASE " + quoted);
         log("database.created", {{"database", name}});
     }
+    audit["setup_step"] = "preparing the runtime role with the setup login";
     auto admin = openDatabase(setup, setupPassword);
     sql(admin.get(), "BEGIN; SET LOCAL lock_timeout='3s'; SET LOCAL search_path=pg_catalog");
     Transaction db(reinterpret_cast<uintptr_t>(admin.get()));
@@ -256,12 +263,16 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
            "NOREPLICATION NOBYPASSRLS PASSWORD "+credential);
         if (managed) db("COMMENT ON ROLE "+db.quote(role)+" IS 'oneQGIS "+hash(file(credentialBase(runtime)+"/ca.crt"))+"'");
     } else {
+        audit["setup_step"] = "verifying the runtime login";
         auto check = databaseConnection(runtime);
         sql(check.get(), "BEGIN");
         verifyRole(Transaction(reinterpret_cast<uintptr_t>(check.get())));
     }
+    audit["setup_step"] = "installing PostGIS with the setup login";
     db("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public");
+    audit["setup_step"] = "granting CONNECT and CREATE with the setup login";
     db("GRANT CONNECT, CREATE ON DATABASE " + db.quote(name) + " TO " + db.quote(role));
+    audit["setup_step"] = "installing schema notifications with the setup login";
     if (!events) {
         require(db("SELECT to_regprocedure('public.oneqgis_schema_change()') IS NULL").at() == "t",
                 "The schema event function already exists. Check the installation with your DBA.");
@@ -315,7 +326,7 @@ void configureDatabase() {
     databaseSetup = true;
 }
 
-Json databaseWizard(const Request &request, const Json &body) {
+Json databaseWizard(const Request &request, const Json &body, Json &audit) {
     std::lock_guard lock(setupLock);
     permit(databaseSetup && hasPendingAdmin() && setupSignedIn(request));
     auto config = connectionFields(body);
@@ -324,8 +335,9 @@ Json databaseWizard(const Request &request, const Json &body) {
     else require(!body.contains("runtimePassword"), "Unexpected runtime password.");
     auto action = body.value("action", "");
     require(action == "check" || action == "initialize", "Check the database before initializing.");
-    auto result = prepare(body, config, action == "initialize");
+    auto result = prepare(body, config, action == "initialize", audit);
     if (action == "check" || result.contains("command")) return result;
+    audit["setup_step"] = "verifying the runtime login";
     auto candidate = databaseConnection(config);
     sql(candidate.get(), "BEGIN; SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='3s'");
     Transaction db(reinterpret_cast<uintptr_t>(candidate.get()));
@@ -334,6 +346,7 @@ Json databaseWizard(const Request &request, const Json &body) {
             "PostGIS is unavailable after database preparation.");
     require(db("SELECT has_database_privilege(current_database(),'CREATE')").at()=="t",
             "The runtime login needs CREATE on this database for oneQGIS schemas.");
+    audit["setup_step"] = "installing oneQGIS schemas with the runtime login";
     installSchema(db);
     bool createdAdmin = installPendingAdmin(db);
     sql(candidate.get(),"COMMIT");
