@@ -262,10 +262,9 @@ struct RequestContext {
                 log("admin.setup_login", audit);
             } else if (op == "database_setup") {
                 permit(databaseSetup && setupSignedIn(req));
-                finishDatabaseSetup(req, Json::parse(payload));
-                bool unclaimed = needsAdminSetup();
-                if (!unclaimed) route.setupCookie = setupCookie("");
-                reply.json({{"adminSetup", unclaimed}});
+                auto result = databaseWizard(req, Json::parse(payload));
+                if (!result.value("adminSetup", true)) route.setupCookie = setupCookie("");
+                reply.json(result);
             } else {
                 permit(!databaseSetup);
                 finishAdminSetup(req, payload);

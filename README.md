@@ -57,7 +57,7 @@ docker compose logs --no-color app | grep setup_required | tail -1
 ```
 
 1. Open [oneQGIS setup](http://127.0.0.1:8765/). On the welcome screen, sign in as **admin** using the latest `setup_password` from the app logs. The password works once and expires after 15 minutes.
-2. Once signed in, enter the PostGIS host, database and runtime role. Enable the separate provisioning account only if needed. A preconfigured connection skips this screen.
+2. Once signed in, enter the PostGIS host, database and runtime role. Enter a separate PostgreSQL setup login and password, even for an existing database. Select **Check database**, review which resources will be reused or created, then initialize. A preconfigured connection skips this screen.
 3. For a new installation, set the permanent **admin** password in the same browser and sign in with it. If the database already has an administrator, use its existing password.
 
 The setup session lasts 15 minutes after sign-in. If you lose it or the temporary password expires, run `docker compose restart app` and check the logs for a fresh password.

@@ -1,5 +1,8 @@
 #include "database.hpp"
+#include <cerrno>
 #include <fcntl.h>
+#include <openssl/pem.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace qc {
@@ -33,11 +36,50 @@ const string clientCert = env("PGSSLCERT", "/run/oneqgis/postgis/client.crt");
 const string clientKey = env("PGSSLKEY", "/run/oneqgis/postgis/client.key");
 
 void requireClientFiles() {
-    require(access(clientCert.c_str(), R_OK) == 0 && access(clientKey.c_str(), R_OK) == 0,
-            "Mount a readable PostGIS client certificate and private key before setup.");
+    require(access(clientCert.c_str(), R_OK) == 0, "Cannot read the PostGIS client certificate (client.crt).");
+    require(access(clientKey.c_str(), R_OK) == 0, "Cannot read the PostGIS private key (client.key).");
 }
 
-Connection openDatabase(const Json &config, const string &setupPassword) {
+// Check the actual mount as the service user, without sending key material to the browser.
+void inspectClientFiles(Strings &issues) {
+    auto readable = [&](const string &path, bool key) {
+        struct stat info{};
+        const bool found = stat(path.c_str(), &info) == 0;
+        if (!found && errno == ENOENT) {
+            issues.push_back("Missing " + path + ". Check ONEQGIS_POSTGIS_CERT_DIR on the Docker host.");
+            return false;
+        }
+        if (!found || !S_ISREG(info.st_mode) || access(path.c_str(), R_OK) != 0) {
+            issues.push_back("Cannot read " + path + ". Grant UID " + to_string(geteuid()) +
+                             " read access to the file and traversal access to its directory.");
+            return false;
+        }
+        if (key && (info.st_mode & (info.st_uid == 0 ? 0037 : 0077))) {
+            issues.push_back("Restrict " + path + " to mode 0600 for the service user or 0640 for root and the service group.");
+            return false;
+        }
+        return true;
+    };
+    bool certOk = readable(clientCert, false), keyOk = readable(clientKey, true);
+    if (!certOk || !keyOk) return;
+
+    std::unique_ptr<BIO, decltype(&BIO_free)> certFile(BIO_new_file(clientCert.c_str(), "r"), BIO_free);
+    std::unique_ptr<BIO, decltype(&BIO_free)> keyFile(BIO_new_file(clientKey.c_str(), "r"), BIO_free);
+    auto noPassword = [](char *, int, int, void *) { return 0; };
+    std::unique_ptr<X509, decltype(&X509_free)> cert(
+        certFile ? PEM_read_bio_X509(certFile.get(), nullptr, noPassword, nullptr) : nullptr, X509_free);
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
+        keyFile ? PEM_read_bio_PrivateKey(keyFile.get(), nullptr, noPassword, nullptr) : nullptr, EVP_PKEY_free);
+    if (!cert) issues.push_back("Provide a PEM client certificate in " + clientCert + ".");
+    else if (X509_cmp_current_time(X509_get0_notBefore(cert.get())) >= 0 ||
+             X509_cmp_current_time(X509_get0_notAfter(cert.get())) <= 0)
+        issues.push_back("The PostGIS client certificate is expired or not yet valid.");
+    if (!key) issues.push_back("Provide an unencrypted PEM private key in " + clientKey + ".");
+    if (cert && key && X509_check_private_key(cert.get(), key.get()) != 1)
+        issues.push_back("The PostGIS client certificate and private key do not match.");
+}
+
+Connection openDatabase(const Json &config, const string &setupPassword, bool maintenance = false) {
     const bool runtime = setupPassword.empty();
     if (runtime) requireClientFiles();
     const char *keys[] = {"host","port","dbname","user","password","sslmode","connect_timeout",
@@ -54,7 +96,8 @@ Connection openDatabase(const Json &config, const string &setupPassword) {
     Connection c(PQconnectdbParams(keys, values, 0), PQfinish);
     require(c && PQstatus(c.get()) == CONNECTION_OK && PQsslInUse(c.get()),
             runtime ? "PostGIS mutual TLS failed. Check the certificate, key, host and PostgreSQL cert mapping."
-                    : "Setup connection failed. Check TLS, the database and the setup account's SCRAM credentials.");
+                    : maintenance ? "Cannot connect to the maintenance database. Check the host, TLS, setup credentials and database under Advanced connection settings."
+                                  : "Database found. Check that the setup login can connect to it over TLS with SCRAM authentication.");
     PQsetNoticeProcessor(c.get(), [](void *, const char *) {}, nullptr);
     if (runtime) {
         // A TLS server can request a certificate but still use a trust rule.
@@ -65,34 +108,62 @@ Connection openDatabase(const Json &config, const string &setupPassword) {
     return c;
 }
 
-// This connection is never pooled. Individual creation steps require explicit
-// consent because PostgreSQL cannot include CREATE DATABASE in a transaction.
-void provision(const Json &body, const Json &runtime) {
+// Both steps re-read the PostgreSQL catalogs. Never infer absence from a failed login.
+Json prepare(const Json &body, const Json &runtime, bool apply) {
     Json setup = runtime;
     setup["user"] = field(body, "setupUser", 63);
     auto setupPassword = field(body, "setupPassword", 512);
     auto name = str(runtime, "database"), role = str(runtime, "user");
     require(setup["user"] != role, "Use separate setup and runtime accounts.");
-    bool createDb = body.at("createDatabase"), createRole = body.at("createRole");
-    if (createDb) {
-        setup["database"] = field(body, "maintenance", 63);
-        auto maintenance = openDatabase(setup, setupPassword);
-        sql(maintenance.get(), "BEGIN");
-        Transaction db(reinterpret_cast<uintptr_t>(maintenance.get()));
-        require(!db("SELECT 1 FROM pg_catalog.pg_database WHERE datname=$1", {name}).size(),
-                "Database already exists. Choose the existing database option.");
-        auto quoted = db.quote(name);
-        sql(maintenance.get(), "COMMIT");
+    setup["database"] = body.contains("maintenance") ? field(body, "maintenance", 63) : "postgres";
+    auto maintenance = openDatabase(setup, setupPassword, true);
+    sql(maintenance.get(), "BEGIN READ ONLY");
+    Transaction catalog(reinterpret_cast<uintptr_t>(maintenance.get()));
+    bool exists = catalog("SELECT 1 FROM pg_catalog.pg_database WHERE datname=$1", {name}).size();
+    auto roles = catalog("SELECT rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR "
+                         "rolcreaterole OR rolreplication) FROM pg_catalog.pg_roles WHERE rolname=$1", {role});
+    auto rights = catalog("SELECT rolsuper, rolsuper OR rolcreatedb, rolsuper OR rolcreaterole "
+                          "FROM pg_catalog.pg_roles WHERE rolname=current_user");
+    auto quoted = catalog.quote(name);
+    sql(maintenance.get(), "COMMIT");
+
+    setup["database"] = name;
+    bool postgis = false, events = false;
+    Strings issues;
+    if (exists) {
+        auto target = openDatabase(setup, setupPassword);
+        sql(target.get(), "BEGIN READ ONLY");
+        Transaction db(reinterpret_cast<uintptr_t>(target.get()));
+        postgis = db("SELECT 1 FROM pg_catalog.pg_extension WHERE extname='postgis'").size();
+        auto trigger = db("SELECT evtenabled IN ('O','A') FROM pg_catalog.pg_event_trigger "
+                          "WHERE evtname='oneqgis_schema_change'");
+        events = trigger.size() && trigger.at() == "t";
+        if (trigger.size() && !events)
+            issues.push_back("Ask your DBA to enable the oneqgis_schema_change event trigger.");
+        sql(target.get(), "COMMIT");
+    }
+    if (!exists && rights.at(0,1) != "t") issues.push_back("The setup login needs CREATEDB to create this database.");
+    if (!roles.size() && rights.at(0,2) != "t") issues.push_back("The setup login needs CREATEROLE to create the runtime login.");
+    if (roles.size() && roles.at() != "t") issues.push_back("Use a dedicated runtime role with LOGIN and no administrative or BYPASSRLS privileges.");
+    if (!events && rights.at() != "t")
+        issues.push_back("Ask a PostgreSQL superuser to install the required schema notifications with ci/ddl.sql.");
+    inspectClientFiles(issues);
+    Json plan = {{"databaseExists", exists}, {"roleExists", roles.size() != 0},
+                 {"postgisInstalled", postgis}, {"notificationsInstalled", events}};
+    if (!apply) return {{"plan", plan}, {"issues", issues}};
+    require(issues.empty(), "Setup requirements are incomplete. Check the database again.");
+    require(body.contains("plan") && body.at("plan") == plan,
+            "Database or login status changed. Check the database again before initializing.");
+
+    // CREATE DATABASE must be outside the target transaction.
+    if (!exists) {
         sql(maintenance.get(), "CREATE DATABASE " + quoted);
         log("database.created", {{"database", name}});
-        setup["database"] = name;
     }
     auto admin = openDatabase(setup, setupPassword);
     sql(admin.get(), "BEGIN; SET LOCAL lock_timeout='3s'; SET LOCAL search_path=pg_catalog");
     Transaction db(reinterpret_cast<uintptr_t>(admin.get()));
-    if (createRole) {
-        require(!db("SELECT 1 FROM pg_roles WHERE rolname=$1", {role}).size(),
-                "Login already exists. Use its mapped client certificate.");
+    if (!roles.size()) {
         db("CREATE ROLE " + db.quote(role) + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
            "NOREPLICATION NOBYPASSRLS PASSWORD NULL");
     } else {
@@ -102,15 +173,15 @@ void provision(const Json &body, const Json &runtime) {
     }
     db("CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public");
     db("GRANT CONNECT, CREATE ON DATABASE " + db.quote(name) + " TO " + db.quote(role));
-    if (body.value("events", false) &&
-        !db("SELECT 1 FROM pg_event_trigger WHERE evtname='oneqgis_schema_change'").size()) {
+    if (!events) {
         require(db("SELECT to_regprocedure('public.oneqgis_schema_change()') IS NULL").at() == "t",
                 "The schema event function already exists. Check the installation with your DBA.");
         sql(admin.get(), file(fs::exists("ddl.sql") ? "ddl.sql" : "ci/ddl.sql"));
     }
     sql(admin.get(), "COMMIT");
-    log("database.provisioned", {{"database", name}, {"role", role}, {"created_role", createRole},
-                                 {"schema_notifications", body.value("events", false)}});
+    log("database.provisioned", {{"database", name}, {"role", role}, {"created_role", !roles.size()},
+                                 {"schema_notifications", true}});
+    return {};
 }
 
 void save(const Json &config) {
@@ -151,21 +222,20 @@ void configureDatabase() {
     databaseSetup = true;
 }
 
-void finishDatabaseSetup(const Request &request, const Json &body) {
+Json databaseWizard(const Request &request, const Json &body) {
     std::lock_guard lock(setupLock);
     permit(databaseSetup && setupSignedIn(request));
     auto config = connectionFields(body);
-    requireClientFiles();
-    bool provisionDb = body.at("provision");
-    if (provisionDb) provision(body, config);
-    else require(!body.value("createDatabase",false) && !body.value("createRole",false) &&
-                 !body.value("events",false), "Select setup credentials before provisioning.");
+    auto action = body.value("action", "");
+    require(action == "check" || action == "initialize", "Check the database before initializing.");
+    auto result = prepare(body, config, action == "initialize");
+    if (action == "check") return result;
     auto candidate = databaseConnection(config);
     sql(candidate.get(), "BEGIN; SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='3s'");
     Transaction db(reinterpret_cast<uintptr_t>(candidate.get()));
     verifyRole(db);
     require(db("SELECT 1 FROM pg_extension WHERE extname='postgis'").size(),
-            "Enable PostGIS or use setup credentials to install it.");
+            "PostGIS is unavailable after database preparation.");
     require(db("SELECT has_database_privilege(current_database(),'CREATE')").at()=="t",
             "The runtime login needs CREATE on this database for oneQGIS schemas.");
     installSchema(db);
@@ -176,5 +246,6 @@ void finishDatabaseSetup(const Request &request, const Json &body) {
     startEvents();
     databaseSetup = false;
     log("database.configured", {{"database",runtimeConfig.at("database")},{"role",runtimeConfig.at("user")}});
+    return {{"adminSetup", needsAdminSetup()}};
 }
 }

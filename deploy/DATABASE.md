@@ -21,16 +21,33 @@ Reload PostgreSQL after validating the rules. The app verifies the server hostna
 
 For an existing installation, preserve the configuration volume and remove the legacy `password` field from `connection.json` before starting the new release. A saved runtime password causes startup to fail. Have the DBA clear any existing service password with `ALTER ROLE oneqgis_app PASSWORD NULL` after validating certificate access. The wizard leaves existing PostgreSQL roles unchanged.
 
+### Troubleshooting the certificate mount
+
+If the check reports an unreadable file, verify the mount from inside the running app as its service user. Use the same Compose project and overlays as the deployment. This prints file status without displaying either file.
+
+```sh
+docker compose exec app sh -c '
+  id
+  for f in "$PGSSLCERT" "$PGSSLKEY"; do
+    if [ -f "$f" ] && [ -r "$f" ]; then echo "Readable $f"; else echo "Missing or unreadable $f"; fi
+  done'
+```
+
+Compose defaults to `./postgis-tls`. If you changed `ONEQGIS_POSTGIS_CERT_DIR` or `PGSSLROOTCERT`, recreate the app with `docker compose up -d --force-recreate app` and use the new setup password from the logs. If only the files or permissions in the mounted directory changed, run **Check database** again.
+
 ## Wizard
 
 1. From a trusted terminal, run `docker compose logs --no-color app | grep database.setup_required | tail -1` using the site's Compose project and files. Open the oneQGIS root URL and sign in on the welcome screen before configuring PostGIS. The temporary password expires after 15 minutes. It works once and starts a 15-minute setup session in that browser. Restart the app if the password or session expires. Restrict access to Docker logs and redact `setup_password` before forwarding logs.
 2. Enter the PostGIS host as seen by the container, port, database name, and runtime login name. A container's loopback address points back to the container. All wizard connections use libpq `verify-full` and require TLS. The certificate must match the host. For a private CA, mount its PEM certificate read-only into the app and set `PGSSLROOTCERT` to that in-container file. The default uses system trust.
-3. For an existing PostGIS database and runtime account, leave **Use a separate setup account** off. This initializes oneQGIS tables, functions and triggers as the runtime account. The login needs CONNECT and CREATE on the database, access to PostGIS in the usual search path, and ownership of existing oneQGIS objects on a restart. Use a dedicated LOGIN role without superuser, BYPASSRLS, replication, CREATEDB or CREATEROLE privileges. Configure source grants, project schemas and [OpenID mappings](OPENID.md) separately.
-4. To prepare an unconfigured database, enable the separate setup account. Its password is used for SCRAM-SHA-256 authentication over verified TLS only during provisioning. It needs authority to grant CONNECT and CREATE and to install PostGIS if absent. Install the matching PostGIS packages on the PostgreSQL server first. Choose **Create the named database** only for a new database. Supply a maintenance database, usually `postgres`, and an account with CREATEDB. Choose **Create the runtime login** only for a new login. This also needs CREATEROLE. New service logins have no password. Existing roles keep their credentials and login status. The optional [schema and permission notifications](../ci/ddl.sql) require event-trigger privileges. A DBA can install them separately.
-5. Click **Connect and initialize**. PostgreSQL commits CREATE DATABASE independently. Role creation, extension installation and grants commit before oneQGIS tests the runtime login. If a later step fails, check which objects now exist and clear the corresponding creation options before retrying. The wizard never drops an existing database or resets a login.
+3. Enter a **Setup login** and **Setup password** for a separate PostgreSQL account, even when the database already exists. The wizard uses SCRAM-SHA-256 over verified TLS. The setup account needs permission to grant CONNECT and CREATE on the target database and install PostGIS if absent. Install the matching PostGIS packages on the server first.
+4. Select **Check database**. This step reads PostgreSQL’s catalogs without making changes. Under **Advanced connection settings**, keep **Maintenance database** set to `postgres` unless the setup login needs another existing database on the same server. oneQGIS uses that connection to look up the requested database and login, and later to run CREATE DATABASE if necessary. A connection error stops the check.
+5. Review the required steps. Choose **Initialize existing database** or **Create database and initialize**, as applicable. oneQGIS checks the plan again before applying it.
+   - Creating a missing database requires CREATEDB. Creating a missing runtime login requires CREATEROLE. New runtime logins have no password. Existing logins retain their settings and credentials. Use a dedicated login without superuser, BYPASSRLS, replication, CREATEDB or CREATEROLE privileges.
+   - PostGIS and schema and permission notifications are required. A PostgreSQL superuser must install the event trigger. A DBA can install [the trigger](../ci/ddl.sql) in the target database beforehand. The runtime login creates the oneQGIS objects and must own them on restart. Configure source grants, project schemas and [OpenID mappings](OPENID.md) separately.
+   - The check verifies the mounted certificate and key locally. PostgreSQL verifies the certificate identity when oneQGIS connects as the runtime login during initialization. PostgreSQL commits CREATE DATABASE independently. The login, extension, grants and trigger can also persist if the final runtime connection fails. Correct the problem and run **Check database** again. The wizard never drops a database or resets an existing login.
 6. Continue in the same browser to set a permanent admin password. If this database already has an administrator, the setup session ends and you must sign in with the existing password. A fresh catalog starts empty.
 
-The wizard stores only the runtime connection in `/var/lib/oneqgis/connection.json`, mode 0600, on the `configuration` volume. The file contains the host, port, database and role. No runtime password or private key is stored there. Setup account credentials are used only for that request. A restart loads the saved connection. A failed saved connection does not reopen setup. Correct the configuration or restore the volume before restarting. Keep the same Compose project name. Never use `down -v` on an installation you want to keep.
+The wizard stores only the runtime connection in `/var/lib/oneqgis/connection.json`, mode 0600, on the `configuration` volume. The file contains the host, port, database and role. No runtime password or private key is stored there. The browser sends the setup credentials for the check and again for initialization. The server does not store them. A restart loads the saved connection. A failed saved connection does not reopen setup. Correct the configuration or restore the volume before restarting. Keep the same Compose project name. Never use `down -v` on an installation you want to keep.
 
 While the wizard is active, `/ready` reports HTTP 200 with `{"setup":"database"}` so Compose can start the UI. Application APIs remain unavailable. Normal readiness returns `{}` after database setup.
 

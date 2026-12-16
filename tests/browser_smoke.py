@@ -46,6 +46,22 @@ def verify(result):
 def inspect():
     if setup:
         page.runJavaScript("""(() => {
+            const button=document.querySelector('button[type=submit]');
+            if (button && !button.disabled && button.textContent==='Create database and initialize') {
+                const steps=document.getElementById('steps').textContent;
+                if (!steps.includes('Create database oneqgis_wizard') ||
+                    !steps.includes('Create passwordless certificate login wizard_app') ||
+                    !steps.includes('Install schema and permission notifications'))
+                    throw new Error('Incomplete database preparation');
+                if (!button.dataset.reviewed) {
+                    button.dataset.reviewed='1';
+                    document.getElementById('database').dispatchEvent(new Event('input',{bubbles:true}));
+                    if (!document.getElementById('review').hidden || button.textContent!=='Check database')
+                        throw new Error('Stale database review');
+                }
+                button.click();
+                return false;
+            }
             if (document.getElementById('success')?.hidden !== false) return false;
             if (document.getElementById('again')) return true;
             document.querySelector('#success a').click();
@@ -65,11 +81,18 @@ if setup:
     def submit(ok):
         if ok:
             fields = next(forms)
-            page.runJavaScript("""for(const [name,value] of Object.entries(%s)){
-                const el=document.getElementById(name);
-                if(el.type==='checkbox')el.checked=value;else el.value=value;
+            page.runJavaScript("""
+            if(document.getElementById('host')){
+                const setupFields=['setupUser','setupPassword','user'].map(id=>document.getElementById(id));
+                if(document.querySelector('input[type=checkbox]') ||
+                   !setupFields.every(field=>field.required && !field.closest('[hidden]')) ||
+                   document.getElementById('maintenance').value!=='postgres' ||
+                   document.querySelector('button[type=submit]').textContent!=='Check database')
+                    throw new Error('Incorrect database preparation defaults');
             }
-            document.querySelector('form').dispatchEvent(new Event('change'));
+            for(const [name,value] of Object.entries(%s)){
+                document.getElementById(name).value=value;
+            }
             document.querySelector('button[type=submit]').click();""" % json.dumps(fields))
     page.loadFinished.connect(submit)
 

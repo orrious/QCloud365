@@ -7,5 +7,5 @@ inline std::atomic<bool> databaseSetup{false};
 Connection databaseConnection(const Json &config);
 void installSchema(Transaction db);
 void configureDatabase();
-void finishDatabaseSetup(const Request &request, const Json &body);
+Json databaseWizard(const Request &request, const Json &body);
 }
