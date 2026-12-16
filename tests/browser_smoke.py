@@ -63,9 +63,7 @@ def inspect():
                 return false;
             }
             if (document.getElementById('success')?.hidden !== false) return false;
-            if (document.getElementById('again')) return true;
-            document.querySelector('#success a').click();
-            return false;
+            return document.getElementById('next')?.textContent.includes('password you just set');
         })()""", lambda done: app.exit(0) if done else None)
         return
     page.runJavaScript("""document.getElementById('map')?.naturalWidth===1280 &&
@@ -76,7 +74,7 @@ if setup:
     config = json.load(sys.stdin)
     initial = config.pop('initial')
     password = config.pop('newAdmin')
-    forms = iter([dict(initial=initial), config, dict(password=password, again=password)])
+    forms = iter([dict(initial=initial), dict(password=password, again=password), config])
 
     def submit(ok):
         if ok:
@@ -87,6 +85,8 @@ if setup:
                 if(document.querySelector('input[type=checkbox]') ||
                    !setupFields.every(field=>field.required && !field.closest('[hidden]')) ||
                    document.getElementById('maintenance').value!=='postgres' ||
+                   document.getElementById('maintenance').closest('details,[hidden]') ||
+                   !document.body.innerText.includes('PGSSLROOTCERT') ||
                    document.querySelector('button[type=submit]').textContent!=='Check database')
                     throw new Error('Incorrect database preparation defaults');
             }

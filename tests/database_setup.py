@@ -7,6 +7,7 @@ import secrets
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
+from urllib.request import Request, urlopen
 
 import psycopg2
 from admin_smoke import setup_login, call, test_secret
@@ -44,7 +45,7 @@ def server(path, cert='wizard_app', key=None):
             proc.terminate()
             proc.wait(timeout=12)
             reader.join()
-        assert not any(admin_secret in str(r) or fallback_secret in str(r) for r in records)
+        assert not any(secret in str(r) for r in records for secret in (admin_secret, fallback_secret, test_secret))
 
 
 def password(records, event):
@@ -65,34 +66,55 @@ with TemporaryDirectory() as work:
     def initialize(params, plan):
         return dict(params,action='initialize',plan=plan)
 
+    def change_admin(initial, permanent=test_secret):
+        cookie=setup_login(initial)
+        form=call('/',200,auth=False,cookie=cookie)
+        assert b'Set the admin password' in form and b'Connect PostGIS' not in form
+        for params in (existing,dict(existing,action='initialize')):
+            call(url,403,params,auth=False,cookie=cookie)
+        for invalid in (initial,'short'):
+            call('/admin/setup',400,dict(password=invalid),auth=False,cookie=cookie)
+        req=Request(os.environ['PUBLIC_URL']+'/admin/setup',data=json.dumps(dict(password=permanent)).encode(),
+                    headers={'Origin':os.environ['PUBLIC_URL'],'X-oneQGIS':'admin',
+                             'Content-Type':'application/json','Cookie':cookie})
+        with urlopen(req,timeout=5) as response:
+            new=response.headers['Set-Cookie'].split(';')[0]
+            assert new!=cookie and json.load(response)=={'databaseSetup':True}
+        call(url,403,existing,auth=False,cookie=cookie)
+        call('/admin/setup',403,dict(password='another-password'),auth=False,cookie=new)
+        call('/admin/setup/login',403,dict(initial=initial),auth=False)
+        return new
+
     # Read-only discovery works even before the certificate mount is ready.
     blocked=Path(work)/'blocked.key'
     blocked.touch(mode=0)
     for cert,key,message in [('missing','wizard_app','missing.crt'),('wizard_app','missing','missing.key'),
                              ('wizard_app',str(blocked.with_suffix('')),'Cannot read'),
                              ('wrong_identity','wizard_app','do not match')]:
-        with server(path,cert,key) as records:
-            cookie=setup_login(password(records,'database'))
+        rejected=Path(work)/(cert+'-'+Path(key).name+'.config')
+        with server(rejected,cert,key) as records:
+            cookie=change_admin(password(records,'database'))
             checked=inspect(existing,cookie)
             assert not any(checked['plan'].values())
             assert len(checked['issues'])==1 and message in checked['issues'][0]
             if cert=='missing' or key=='missing':
                 assert 'ONEQGIS_POSTGIS_CERT_DIR' in checked['issues'][0]
             call(url,400,initialize(existing,checked['plan']),auth=False,cookie=cookie)
-            assert not path.exists()
+            assert not rejected.exists()
     with psycopg2.connect('') as conn,conn.cursor() as c:
         c.execute("SELECT 1 FROM pg_database WHERE datname='oneqgis_wizard'")
         assert not c.fetchone()
         c.execute("SELECT 1 FROM pg_roles WHERE rolname='wizard_app'")
         assert not c.fetchone()
-    with server(path) as records:
-        cookie=setup_login(password(records,'database'))
+    limited_path=Path(work)/'limited.json'
+    with server(limited_path) as records:
+        cookie=change_admin(password(records,'database'))
         limited=dict(existing,setupUser='wizard_password',setupPassword=fallback_secret)
         checked=inspect(limited,cookie)
         for right in ('CREATEDB','CREATEROLE','superuser'):
             assert any(right in issue for issue in checked['issues'])
         call(url,400,initialize(limited,checked['plan']),auth=False,cookie=cookie)
-        assert not path.exists()
+        assert not limited_path.exists()
     with server(path) as records:
         page = call('/',200,auth=False)
         assert b'Welcome to oneQGIS' in page and b'Connect PostGIS' not in page and b'setupUser' not in page
@@ -109,6 +131,7 @@ with TemporaryDirectory() as work:
         subprocess.run(['xvfb-run','-a','python3','tests/browser_smoke.py',os.environ['PUBLIC_URL']+'/'],
                        input=json.dumps(dict(body,initial=initial,newAdmin=test_secret)),text=True,check=True,timeout=25,
                        env=dict(os.environ,QTWEBENGINE_DISABLE_SANDBOX='1'))
+        assert not Path(str(path)+'.admin-pending').exists()
         assert json.loads(path.read_text())==config and path.stat().st_mode & 0o777 == 0o600
         call(url,403,body,auth=False)
         assert not any(r['event']=='admin.setup_required' for r in records)
@@ -125,14 +148,13 @@ with TemporaryDirectory() as work:
         c.execute("GRANT CREATE ON DATABASE oneqgis_wizard TO wizard_password, wizard_trust")
     for invalid in ('missing','wrong_identity'):
         with server(Path(work)/(invalid+'.json'),invalid) as records:
-            cookie=setup_login(password(records,'database'))
+            cookie=change_admin(password(records,'database'))
             checked=inspect(existing,cookie)
             assert all(checked['plan'].values())
             call(url,400,initialize(existing,checked['plan']),auth=False,cookie=cookie)
     with server(Path(work)/'existing.json') as records:
         initial=password(records,'database')
-        cookie=setup_login(initial)
-        call('/admin/setup/login',403,dict(initial=initial),auth=False)
+        cookie=change_admin(initial, fallback_secret)
         page=call('/',200,auth=False,cookie=cookie)
         assert b'Connect PostGIS' in page and b'Mutual TLS' in page and b'id="initial"' not in page
         assert b'Welcome to oneQGIS' in call('/',200,auth=False)
@@ -141,9 +163,12 @@ with TemporaryDirectory() as work:
         # Even a correctly configured runtime login cannot skip the setup account.
         for invalid in (dict(config,action='check'), dict(config,provision=False), dict(existing,setupUser=''),
                         dict(existing,user='wizard_admin'), dict(existing,setupUser=config['user']), dict(existing,setupPassword=''),
-                        dict(existing,setupPassword='bad'),dict(existing,maintenance='no_such_database'),
                         dict(existing,password='wrong'),dict(existing,action='initialize')):
             call(url,400,invalid,auth=False,cookie=cookie)
+        for fields,hint in [(dict(setupPassword='bad'),b'Setup password'),
+                            (dict(maintenance='no_such_database'),b'Maintenance database')]:
+            failure=call(url,400,dict(existing,**fields),auth=False,cookie=cookie)
+            assert hint in failure and b'Advanced connection settings' not in failure
         # A matching PGPASSWORD and even a server-side trust rule must fail closed.
         for user in ('wizard_password','wizard_trust'):
             params=dict(existing,user=user)
@@ -151,24 +176,39 @@ with TemporaryDirectory() as work:
             call(url,400,initialize(params,checked['plan']),auth=False,cookie=cookie)
         checked=inspect(existing,cookie)
         assert all(checked['plan'].values()) and not checked['issues']
-        assert not inspect(initialize(existing,checked['plan']),cookie)['adminSetup']
+        assert inspect(initialize(existing,checked['plan']),cookie)['existingAdmin']
         call('/',401,auth=False,cookie=cookie)
         call('/admin/setup',403,dict(password='must-never-be-used'),auth=False,cookie=cookie)
         call('/admin/settings',200)
     # An accessible database other than postgres can also be the starting point.
-    with server(Path(work)/'alternate.json') as records:
-        cookie=setup_login(password(records,'database'))
+    alternate=Path(work)/'alternate.json'
+    pending=Path(str(alternate)+'.admin-pending')
+    with server(alternate) as records:
+        initial=password(records,'database')
+        old=change_admin(initial)
+        assert pending.stat().st_mode & 0o777 == 0o600
+        assert set(json.loads(pending.read_text()))=={'salt','verifier'}
+        assert test_secret not in pending.read_text()
+    with server(alternate) as records:
+        assert not any('setup_password' in r for r in records)
+        assert any(r['event']=='database.setup_resume' for r in records)
+        call(url,403,existing,auth=False,cookie=old)
+        call('/admin/setup/login',403,dict(initial=initial),auth=False)
+        cookie=setup_login(test_secret)
+        assert b'Connect PostGIS' in call('/',200,auth=False,cookie=cookie)
         create=dict(existing,database='oneqgis_second',maintenance=config['database'])
         checked=inspect(create,cookie)
         assert checked['plan']['roleExists'] and not checked['plan']['databaseExists']
         assert not checked['issues']
         call(url,400,initialize(create,dict(checked['plan'],databaseExists=True)),auth=False,cookie=cookie)
         assert inspect(create,cookie)==checked
-        assert inspect(initialize(create,checked['plan']),cookie)['adminSetup']
+        assert not inspect(initialize(create,checked['plan']),cookie)['existingAdmin']
+        assert not pending.exists()
+        call('/admin/settings',200)
         assert json.loads((Path(work)/'alternate.json').read_text())==dict(config,database='oneqgis_second')
     with psycopg2.connect(dbname=config['database']) as conn,conn.cursor() as c:
         c.execute("SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='oneqgis'")
         assert c.fetchone()==('wizard_app',)
         c.execute("SELECT evtname FROM pg_event_trigger WHERE evtname='oneqgis_schema_change'")
         assert c.fetchone()
-print('PASS: browser review, read-only discovery, certificate diagnostics, required setup login, existing and new databases, mTLS and restart')
+print('PASS: password before PostGIS, session rotation, restart, existing admin preservation, browser review and mTLS diagnostics')

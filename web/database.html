@@ -9,11 +9,10 @@ main{max-width:760px;margin:28px auto;padding:0 16px}
 fieldset{border:0;border-top:1px solid var(--line);margin:16px 0;padding:12px 0 0;min-width:0}
 legend{font-weight:500;font-size:18px;padding-right:12px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.server{grid-template-columns:3fr 1fr 2fr}
+.server{grid-template-columns:3fr 1fr}
 input{min-width:0}
-details{margin:0 0 12px}
-summary{cursor:pointer;color:var(--primary)}
-details label{margin-top:10px}
+small{display:block}
+code{overflow-wrap:anywhere}
 #review{border-left:4px solid var(--green);background:#f1f8f1;padding:16px}
 ul{padding-left:20px;margin:8px 0}
 #review p{margin-bottom:0}
@@ -29,23 +28,26 @@ ul{padding-left:20px;margin:8px 0}
 <div class="pair server">
 <label>Host name or IP address<input id="host" required maxlength="253" placeholder="postgis.example.org" spellcheck="false"></label>
 <label>Port<input id="port" type="number" required min="1" max="65535" value="5432"></label>
-<label>Database name<input id="database" maxlength="63" value="oneqgis" required></label>
 </div>
-<details><summary>Advanced connection settings</summary>
-<label>Maintenance database<input id="maintenance" value="postgres" placeholder="postgres" maxlength="63" spellcheck="false" aria-describedby="maintenanceHelp"></label>
-<small id="maintenanceHelp">Keep <strong>postgres</strong> unless the setup login needs a different existing database on this server. oneQGIS connects here to check the database name and to create the database if needed.</small>
-</details>
+<div class="pair">
+<label>Database name<input id="database" maxlength="63" value="oneqgis" required></label>
+<label>Maintenance database<input id="maintenance" value="postgres" maxlength="63" required spellcheck="false" aria-describedby="maintenanceHelp"></label>
+</div>
+<small id="maintenanceHelp">Keep <strong>postgres</strong> unless your setup login needs another existing database on this server. oneQGIS connects there first to check or create the database named above.</small>
 </fieldset>
 <fieldset><legend>Setup account</legend>
 <div class="pair">
 <label>Setup login<input id="setupUser" maxlength="63" required spellcheck="false"></label>
 <label>Setup password<input type="password" id="setupPassword" maxlength="512" required autocomplete="new-password"></label>
 </div>
-<small>Use a separate PostgreSQL account for setup. oneQGIS never saves these credentials.</small>
+<small>Use a separate PostgreSQL login with SCRAM-SHA-256 authentication. oneQGIS never saves these credentials.</small>
 </fieldset>
 <fieldset><legend>Certificate-only runtime account · Mutual TLS</legend>
 <label>PostgreSQL login role<input id="user" maxlength="63" value="oneqgis_app" required spellcheck="false"></label>
-<small>oneQGIS requires a client certificate for this login. Mount <code>client.crt</code> and <code>client.key</code> in <code>/run/oneqgis/postgis</code> and configure PostgreSQL to use certificate authentication.</small>
+<small>Mount <code>client.crt</code> and <code>client.key</code> using <code>ONEQGIS_POSTGIS_CERT_DIR</code> in Docker. PostgreSQL must authenticate this login by certificate.</small>
+</fieldset>
+<fieldset><legend>TLS settings · Configured in Docker</legend>
+<small>Both connections verify the server certificate and host name. For a private CA, place <code>ca.crt</code> in the mounted directory and set <code>PGSSLROOTCERT=/run/oneqgis/postgis/ca.crt</code> in the Compose environment. Recreate the app after changing its environment.</small>
 </fieldset>
 <section id="review" hidden aria-live="polite">
 <h2>Database preparation</h2>
@@ -103,7 +105,6 @@ form.onsubmit=async event=>{
  const body={action:plan?'initialize':'check'};
  if(plan)body.plan=plan;
  for(const name of ['host','port','database','user','setupUser','setupPassword','maintenance'])body[name]=$(name).value;
- if(!body.maintenance)body.maintenance='postgres';
  for(const field of form.querySelectorAll('fieldset'))field.disabled=true;
  submit.disabled=true;$('error').textContent='';
  $('status').textContent=plan?'Initializing PostGIS…':'Checking database and runtime requirements…';
@@ -113,13 +114,13 @@ form.onsubmit=async event=>{
   const result=await res.json();
   clearReview();
   if(!res.ok){
-   $('error').textContent=res.status===403?'Check database permissions. If the session expired, restart the app and sign in again.':
+   $('error').textContent=res.status===403?'Check database permissions. If the session expired, reload and sign in with your new admin password.':
      result.error||'Setup failed. Check database permissions and the app logs.';
    return;
   }
   if(body.action==='check'){review(body,result);return}
   form.reset();$('setup').hidden=true;$('success').hidden=false;
-  $('next').textContent=result.adminSetup?'Choose a permanent password for the admin account.':'Continue to sign in with the existing administrator account.';
+  $('next').textContent=result.existingAdmin?'This database already has an administrator. Sign in with its existing password.':'Sign in as admin with the password you just set.';
  }catch{clearReview();$('error').textContent='Connection interrupted. Check the database again before retrying.'}
  finally{
   for(const field of form.querySelectorAll('fieldset'))field.disabled=false;

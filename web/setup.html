@@ -8,7 +8,7 @@
 <main class="card account">
 <section id="setup">
 <h1>Set the admin password</h1>
-<p>Choose a permanent password for <strong>admin</strong>. You’ll use it to sign in to oneQGIS management.</p>
+<p>Replace the temporary password for the local <strong>admin</strong> account. You’ll use it to sign in to oneQGIS management.</p>
 <form method="post" action="/admin/setup">
 <label for="password">New admin password</label>
 <input id="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required aria-describedby="length">
@@ -16,7 +16,7 @@
 <label for="again">Confirm new password</label>
 <input id="again" type="password" autocomplete="new-password" required>
 <p role="alert" id="error"></p>
-<button class="primary" type="submit">Set password</button>
+<button class="primary" type="submit">Save password and continue</button>
 </form>
 <noscript>Enable JavaScript to complete setup.</noscript>
 </section>
@@ -51,6 +51,10 @@ form.addEventListener('submit',async event=>{
       error.textContent=(await response.json()).error||'Unable to save the password. Try again.';
     }else{
       form.reset();
+      if((await response.json()).databaseSetup){
+        location.replace('/');
+        return;
+      }
       document.querySelector('#setup').hidden=true;
       document.querySelector('#success').hidden=false;
       document.querySelector('#success a').focus();

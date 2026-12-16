@@ -79,6 +79,33 @@ void inspectClientFiles(Strings &issues) {
         issues.push_back("The PostGIS client certificate and private key do not match.");
 }
 
+// libpq connection errors have no structured SQLSTATE. Return only fixed guidance,
+// never the server's text (which may contain credentials or private host details).
+const char *setupFailure(PGconn *connection, bool maintenance) {
+    string message = connection ? PQerrorMessage(connection) : "";
+    auto has = [&](const char *part) { return message.find(part) != string::npos; };
+    if (has("could not translate host name"))
+        return "The app cannot resolve the host name. Enter a name reachable from the app container.";
+    if (has("Connection refused") || has("timeout expired") || has("Network is unreachable") || has("No route to host"))
+        return "Cannot reach PostgreSQL. Check Host name or IP address, Port and network access from the app container.";
+    if (has("does not match host name"))
+        return "The server certificate does not match the host. Enter the DNS name on the PostgreSQL certificate.";
+    if (has("certificate verify failed") || has("root certificate") || has("root certificates"))
+        return "Cannot verify the PostgreSQL server certificate. Check the server chain and PGSSLROOTCERT in the app container.";
+    if (has("does not support SSL"))
+        return "PostgreSQL must accept TLS connections. Check the port and enable SSL on the server.";
+    if (has("password authentication failed"))
+        return "PostgreSQL rejected the setup credentials. Check Setup login and Setup password.";
+    if (has("pg_hba.conf"))
+        return "PostgreSQL access rules rejected the setup connection. Check pg_hba.conf for the setup login, database and app network.";
+    if (has("authentication method") || has("authentication requirement"))
+        return "The setup login requires SCRAM-SHA-256. Check its authentication rule in pg_hba.conf.";
+    if (maintenance && (has("does not exist") || has("permission denied for database")))
+        return "Maintenance database is unavailable. Enter an existing database the setup login can connect to.";
+    return maintenance ? "Cannot connect to the maintenance database. Check the server address, setup login, TLS trust and access to the maintenance database."
+                       : "Database found. Check that the setup login can connect to it over TLS with SCRAM authentication.";
+}
+
 Connection openDatabase(const Json &config, const string &setupPassword, bool maintenance = false) {
     const bool runtime = setupPassword.empty();
     if (runtime) requireClientFiles();
@@ -94,10 +121,9 @@ Connection openDatabase(const Json &config, const string &setupPassword, bool ma
     // Certificate authentication completes without a password challenge.
     // require_auth=none rejects password requests even if libpq found a .pgpass.
     Connection c(PQconnectdbParams(keys, values, 0), PQfinish);
-    require(c && PQstatus(c.get()) == CONNECTION_OK && PQsslInUse(c.get()),
-            runtime ? "PostGIS mutual TLS failed. Check the certificate, key, host and PostgreSQL cert mapping."
-                    : maintenance ? "Cannot connect to the maintenance database. Check the host, TLS, setup credentials and database under Advanced connection settings."
-                                  : "Database found. Check that the setup login can connect to it over TLS with SCRAM authentication.");
+    if (!c || PQstatus(c.get()) != CONNECTION_OK || !PQsslInUse(c.get()))
+        throw std::invalid_argument(runtime ? "PostGIS mutual TLS failed. Check the certificate, key, host and PostgreSQL cert mapping."
+                                            : setupFailure(c.get(), maintenance));
     PQsetNoticeProcessor(c.get(), [](void *, const char *) {}, nullptr);
     if (runtime) {
         // A TLS server can request a certificate but still use a trust rule.
@@ -184,18 +210,19 @@ Json prepare(const Json &body, const Json &runtime, bool apply) {
     return {};
 }
 
-void save(const Json &config) {
+} // namespace
+
+void savePrivateConfig(const string &path, const Json &config) {
     auto data = config.dump();
-    string tmp = databaseFile + ".tmp.XXXXXX";
+    string tmp = path + ".tmp.XXXXXX";
     int fd = mkstemp(tmp.data());
     if (fd == -1) throw std::runtime_error("Configuration volume unavailable");
     bool ok = write(fd, data.data(), data.size()) == ssize_t(data.size()) && fsync(fd) == 0;
     ok = close(fd) == 0 && ok;
     // Publish only a complete file. A competing setup cannot overwrite it.
-    ok = ok && link(tmp.c_str(), databaseFile.c_str()) == 0;
+    ok = ok && link(tmp.c_str(), path.c_str()) == 0;
     unlink(tmp.c_str());
     if (!ok) throw std::runtime_error("Configuration save failed");
-}
 }
 
 Connection databaseConnection(const Json &config) {
@@ -224,7 +251,7 @@ void configureDatabase() {
 
 Json databaseWizard(const Request &request, const Json &body) {
     std::lock_guard lock(setupLock);
-    permit(databaseSetup && setupSignedIn(request));
+    permit(databaseSetup && hasPendingAdmin() && setupSignedIn(request));
     auto config = connectionFields(body);
     auto action = body.value("action", "");
     require(action == "check" || action == "initialize", "Check the database before initializing.");
@@ -239,13 +266,14 @@ Json databaseWizard(const Request &request, const Json &body) {
     require(db("SELECT has_database_privilege(current_database(),'CREATE')").at()=="t",
             "The runtime login needs CREATE on this database for oneQGIS schemas.");
     installSchema(db);
+    bool createdAdmin = installPendingAdmin(db);
     sql(candidate.get(),"COMMIT");
-    save(config);
+    savePrivateConfig(databaseFile, config);
     runtimeConfig = std::move(config);
     startAdmin();
     startEvents();
     databaseSetup = false;
     log("database.configured", {{"database",runtimeConfig.at("database")},{"role",runtimeConfig.at("user")}});
-    return {{"adminSetup", needsAdminSetup()}};
+    return {{"adminSetup", false}, {"existingAdmin", !createdAdmin}};
 }
 }

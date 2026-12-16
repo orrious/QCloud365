@@ -173,7 +173,7 @@ bool setupSignedIn(const Request &request);
 string setupCookie(const string &token);
 void startAdmin();
 bool needsAdminSetup();
-void finishAdminSetup(const Request &request, const string &payload);
+string finishAdminSetup(const Request &request, const string &payload);
 bool validAdmin(const string &header);
 void startEvents();
 void stopEvents();

@@ -85,7 +85,7 @@ code{display:block;font-size:13px;background:#f1f5f1;border-radius:5px;padding:9
 <section class="panel">
 <div class="eyebrow">Initial setup</div>
 <h1>Welcome to oneQGIS</h1>
-<p>Sign in as <strong>admin</strong> with the temporary password from your Docker logs.</p>
+<p id="intro">Sign in as <strong>admin</strong> with the temporary password from your Docker logs. You’ll set a new password before continuing.</p>
 <form method="post" action="/admin/setup/login">
 <label for="initial">Temporary password</label>
 <div class="field">
@@ -110,6 +110,13 @@ code{display:block;font-size:13px;background:#f1f5f1;border-radius:5px;padding:9
 <script>
 const form=document.querySelector('form'),field=document.querySelector('#initial'),reveal=document.querySelector('#reveal');
 const submit=form.querySelector('[type=submit]'),notice=document.querySelector('#error');
+const resume=/* RESUME */false;
+if(resume){
+ document.querySelector('#intro').textContent='Sign in as admin with the password you chose to resume database setup.';
+ document.querySelector('label[for=initial]').textContent='Admin password';
+ document.querySelector('details').hidden=true;
+ field.autocomplete='current-password';
+}
 reveal.onclick=()=>{
  const visible=field.type==='text';
  field.type=visible?'password':'text';
@@ -122,10 +129,10 @@ form.onsubmit=async event=>{
  submit.disabled=true;notice.textContent='';
  try{
   const response=await fetch('/admin/setup/login',{method:'POST',redirect:'error',cache:'no-store',
-   headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({initial:field.value.trim()})});
+   headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({initial:resume?field.value:field.value.trim()})});
   field.value='';
   if(response.ok){location.replace('/');return}
-  notice.textContent='Check the password in Docker logs. If it expired or was already used, restart the app container for a new one.';
+  notice.textContent=resume?'Check your admin password and try again.':'Check the password in Docker logs. If it expired or was already used, restart the app container for a new one.';
  }catch{notice.textContent='Unable to connect. Reload the page and try again.'}
  submit.disabled=false;field.focus();
 };

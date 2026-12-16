@@ -1,4 +1,4 @@
-#include "app.hpp"
+#include "database.hpp"
 #include <algorithm>
 #include <openssl/crypto.h>
 #include <openssl/rand.h>
@@ -10,6 +10,11 @@ using Clock = std::chrono::steady_clock;
 std::mutex adminLock;
 string temporaryDigest, sessionDigest, salt, verifier, accepted;
 Clock::time_point expires;
+bool adminPending = false;
+
+string pendingPath() {
+    return databaseFile + ".admin-pending";
+}
 
 string randomBytes() {
     string bytes(16, '\0');
@@ -29,6 +34,19 @@ string derive(const string &password, const string &seed) {
                           600000, EVP_sha256(), key.size(), reinterpret_cast<unsigned char *>(key.data())) != 1)
         throw std::runtime_error("Password hashing unavailable");
     return key;
+}
+
+bool claimAdmin(Transaction db, const string &seed, const string &key) {
+    return db(R"(INSERT INTO oneqgis.admin_password(salt,verifier)
+        VALUES (decode($1,'hex'),decode($2,'hex')) ON CONFLICT DO NOTHING RETURNING singleton)",
+        {hex(seed), hex(key)}).size() == 1;
+}
+
+string newSetupSession() {
+    auto token = hex(randomBytes()) + hex(randomBytes());
+    sessionDigest = hash(token);
+    expires = Clock::now() + 15min;
+    return setupCookie(token);
 }
 
 // A second instance may have completed the same first-run flow.
@@ -79,13 +97,40 @@ bool authorized(const Request &request) {
 
 void startDatabaseLogin() {
     std::lock_guard lock(adminLock);
-    issuePassword("database.setup_required");
+    if (!fs::exists(pendingPath())) {
+        issuePassword("database.setup_required");
+        return;
+    }
+    auto saved = Json::parse(file(pendingPath()));
+    salt = unhex(str(saved, "salt"));
+    verifier = unhex(str(saved, "verifier"));
+    require(salt.size() == 16 && verifier.size() == 32, "Invalid pending administrator");
+    adminPending = true;
+    log("database.setup_resume", {{"actor","admin"}});
+}
+
+bool hasPendingAdmin() {
+    std::lock_guard lock(adminLock);
+    return adminPending;
+}
+
+bool installPendingAdmin(Transaction db) {
+    std::lock_guard lock(adminLock);
+    permit(adminPending);
+    return claimAdmin(db, salt, verifier);
 }
 
 void startAdmin() {
     std::lock_guard lock(adminLock);
-    // Continue the existing setup session only for an unclaimed database.
-    if (!loadPassword() && temporaryDigest.empty()) issuePassword("admin.setup_required");
+    if (loadPassword()) {
+        adminPending = false;
+        // A restart between publishing connection.json and cleanup is safe.
+        if (!databaseFile.empty()) {
+            std::error_code error;
+            fs::remove(pendingPath(), error);
+            if (error) log("admin.pending_cleanup_failed", {}, true);
+        }
+    } else if (temporaryDigest.empty()) issuePassword("admin.setup_required");
 }
 
 string setupCookie(const string &token) {
@@ -96,12 +141,13 @@ string setupCookie(const string &token) {
 string loginSetup(const Json &body) {
     auto initial = str(body, "initial");
     std::lock_guard lock(adminLock);
-    permit(!temporaryDigest.empty() && sessionDigest.empty() && Clock::now() < expires &&
-           same(temporaryDigest, hash(initial)));
-    auto token = hex(randomBytes()) + hex(randomBytes());
-    sessionDigest = hash(token);
-    expires = Clock::now() + 15min;
-    return setupCookie(token);
+    if (adminPending) {
+        permit(initial.size() <= 256 && same(derive(initial, salt), verifier));
+    } else {
+        permit(!temporaryDigest.empty() && sessionDigest.empty() && Clock::now() < expires &&
+               same(temporaryDigest, hash(initial)));
+    }
+    return newSetupSession();
 }
 
 bool setupSignedIn(const Request &request) {
@@ -114,9 +160,9 @@ bool needsAdminSetup() {
     return !temporaryDigest.empty() && !loadPassword();
 }
 
-void finishAdminSetup(const Request &request, const string &payload) {
+string finishAdminSetup(const Request &request, const string &payload) {
     std::lock_guard lock(adminLock);
-    permit(authorized(request));
+    permit(!temporaryDigest.empty() && authorized(request));
     auto password = str(Json::parse(payload), "password");
     require(password.size() >= 12 && password.size() <= 256 && !same(hash(password), temporaryDigest) &&
                 password.find_first_not_of(' ') != string::npos &&
@@ -124,21 +170,26 @@ void finishAdminSetup(const Request &request, const string &payload) {
             "Choose a different password of 12 to 256 bytes without control characters.");
     auto seed = randomBytes();
     auto key = derive(password, seed);
-    Session session;
-    auto row = session.db()(R"(INSERT INTO oneqgis.admin_password(salt,verifier)
-        VALUES (decode($1,'hex'),decode($2,'hex')) ON CONFLICT DO NOTHING RETURNING singleton)",
-        {hex(seed), hex(key)});
-    session.commit();
-    permit(row.size() == 1);
+    if (databaseSetup) {
+        // No database exists yet. Persist only the salted verifier, then rotate
+        // the session so the temporary sign-in cannot reach database setup.
+        savePrivateConfig(pendingPath(), {{"salt", hex(seed)}, {"verifier", hex(key)}});
+        adminPending = true;
+    } else {
+        Session session;
+        permit(claimAdmin(session.db(), seed, key));
+        session.commit();
+    }
     salt = std::move(seed);
     verifier = std::move(key);
     temporaryDigest.clear();
     sessionDigest.clear();
+    return adminPending ? newSetupSession() : setupCookie("");
 }
 
 bool validAdmin(const string &header) {
     std::lock_guard lock(adminLock);
-    if (!temporaryDigest.empty() || verifier.empty())
+    if (adminPending || !temporaryDigest.empty() || verifier.empty())
         return false;
     if (!header.starts_with("Basic ") || header.size() > 360)
         return false;

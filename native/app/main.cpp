@@ -261,22 +261,24 @@ struct RequestContext {
                 route.setupCookie = loginSetup(Json::parse(payload));
                 log("admin.setup_login", audit);
             } else if (op == "database_setup") {
-                permit(databaseSetup && setupSignedIn(req));
+                permit(databaseSetup && hasPendingAdmin() && setupSignedIn(req));
                 auto result = databaseWizard(req, Json::parse(payload));
                 if (!result.value("adminSetup", true)) route.setupCookie = setupCookie("");
                 reply.json(result);
             } else {
-                permit(!databaseSetup);
-                finishAdminSetup(req, payload);
-                route.setupCookie = setupCookie("");
+                route.setupCookie = finishAdminSetup(req, payload);
+                if (databaseSetup) reply.json({{"databaseSetup", true}});
                 log("admin.password_changed", audit);
             }
             return;
         }
         if (op == "home" && (databaseSetup || needsAdminSetup())) {
             reply.type = "html";
-            reply.data = page(!setupSignedIn(req) ? "web/welcome.html" :
-                              databaseSetup ? "web/database.html" : "web/setup.html");
+            const bool resume = hasPendingAdmin();
+            if (!setupSignedIn(req))
+                reply.data = replace(page("web/welcome.html"), "/* RESUME */false", resume ? "true" : "false");
+            else
+                reply.data = page(resume ? "web/database.html" : "web/setup.html");
             return;
         }
         if (databaseSetup) {

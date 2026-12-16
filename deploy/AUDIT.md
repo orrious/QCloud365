@@ -17,9 +17,10 @@ actor label and device ID.
 | --- | --- |
 | `server.ready` | The HTTP listener is ready. |
 | `database.setup_required` | The PostGIS connection needs configuration. Contains a single-use `setup_password` and its lifetime in seconds. |
+| `database.setup_resume` | Setup resumed with the chosen local admin password. No new temporary password was issued. |
 | `admin.setup_required` | The connection is already configured and the administrator has no stored password. Contains a single-use `setup_password` and its lifetime in seconds. |
 | `admin.setup_login` | The administrator signed in to a 15-minute setup session. |
-| `admin.password_changed` | First-time setup committed the administrator password verifier. |
+| `admin.password_changed` | First-time setup saved a salted verifier on the configuration volume or in an already configured database. |
 | `http.request` | The server selected a response status. Includes a route template and method. The optional `held` flag identifies held commands. |
 | `admin.authenticated` | The administrator authenticated to the dashboard. Each Basic request is independently verified. |
 | `auth.failed`, `access.denied` | Authentication or authorization failed. An expired or revoked bearer credential is identified when presented. |

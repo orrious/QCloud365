@@ -57,12 +57,11 @@ docker compose logs --no-color app | grep setup_required | tail -1
 ```
 
 1. Open [oneQGIS setup](http://127.0.0.1:8765/). On the welcome screen, sign in as **admin** using the latest `setup_password` from the app logs. The password works once and expires after 15 minutes.
-2. Once signed in, enter the PostGIS host, database and runtime role. Enter a separate PostgreSQL setup login and password, even for an existing database. Select **Check database**, review which resources will be reused or created, then initialize. A preconfigured connection skips this screen.
-3. For a new installation, set the permanent **admin** password in the same browser and sign in with it. If the database already has an administrator, use its existing password.
+2. Replace the temporary password with a permanent local **admin** password. The PostGIS wizard opens automatically.
+3. Enter the PostGIS host, database and runtime role. Supply a separate PostgreSQL setup login and password. Keep **Maintenance database** set to `postgres` unless you need another existing database. Select **Check database**, review the changes and initialize. A preconfigured connection skips this screen.
+4. Sign in with the new password. If the database already has a oneQGIS administrator, its existing password remains in effect.
 
-The setup session lasts 15 minutes after sign-in. If you lose it or the temporary password expires, run `docker compose restart app` and check the logs for a fresh password.
-
-PostgreSQL stores the salted password verifier. Restarting or replacing the container with the same database preserves it. There is no administrator password setting in Compose. A database without a verifier requires first-time setup, including installations previously configured through the environment. Restrict log access and complete setup promptly.
+Before changing the password, restart the app for a new temporary password if needed. After the change, resume interrupted setup with your new password. Setup sessions last 15 minutes. The configuration volume holds a salted verifier until the connection is saved. After setup PostgreSQL holds the verifier. A database without a verifier requires first-time setup, including installations previously configured through the environment. Restrict log access and complete setup promptly.
 
 ## Manage the server
 
