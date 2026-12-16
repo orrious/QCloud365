@@ -17,7 +17,7 @@ struct Route {
 
     size_t bodyLimit() const {
         if (endpoint=="admin_project_import") return importBodyLimit;
-        if (body!=Body::settings || endpoint=="admin_projects") return 65536;
+        if (body!=Body::settings || endpoint=="admin_projects" || endpoint=="admin_layers") return 65536;
         return endpoint=="database_setup" ? 8192 : 2048;
     }
     size_t body_size(const Strings& lengths, bool transfer_encoded, const Strings& origins,

@@ -66,5 +66,21 @@ run_test -m unittest discover -s tests -p "test_outbox.py" -v
 for suite in plugin sync layer project catalog socket; do
     run_test "tests/${suite}_smoke.py"
 done
+run_test tests/sources_smoke.py prepare
+docker compose exec -T -u postgres db psql -X -v ON_ERROR_STOP=1 -d oneqgis <<'SQL'
+CREATE TABLE public.qgis_projects (name varchar PRIMARY KEY, metadata jsonb, content bytea);
+INSERT INTO public.qgis_projects SELECT 'Survey',metadata,content FROM survey_test.qgis_projects WHERE name='Source fixture';
+GRANT SELECT ON public.qgis_projects TO oneqgis_app;
+CREATE TABLE public.sites (id integer PRIMARY KEY, shape geometry(Point,4326));
+INSERT INTO public.sites VALUES (1, ST_SetSRID(ST_Point(1,2),4326));
+CREATE TABLE public.unselected (id integer PRIMARY KEY, shape geometry(Point,4326));
+CREATE TABLE public.restricted (id integer PRIMARY KEY, shape geometry(Point,4326));
+GRANT SELECT, TRIGGER ON public.sites,public.unselected TO oneqgis_app;
+GRANT SELECT ON public.restricted TO oneqgis_app;
+SQL
+run_test tests/sources_smoke.py
+docker compose stop checks app
+docker compose up --no-build --no-recreate --wait --wait-timeout 90 -d
+run_test tests/sources_smoke.py restart
 docker compose logs --no-color --no-log-prefix app | docker compose exec -T checks python3 tests/audit_smoke.py
 curl -fsS --noproxy 127.0.0.1 -H "Host: 127.0.0.1:8765" "http://$(docker compose port app 8765)/ready"

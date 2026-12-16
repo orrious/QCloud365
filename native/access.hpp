@@ -24,4 +24,7 @@ string catalog(uintptr_t conn, const Strings& schemas, std::optional<int64_t> de
 string resolve(uintptr_t conn, const Strings& schemas, int64_t device, const string& layer);
 void grant(uintptr_t conn, const Strings& schemas, int64_t device, const Strings& layers);
 Strings register_layers(uintptr_t conn, const Strings& schemas);
+Json layerSchemas(Transaction db,const Strings& configured);
+Json browseLayers(Transaction db,const string& schema);
+void approveLayers(Transaction db,const Json& body);
 }

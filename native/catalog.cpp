@@ -8,8 +8,7 @@ namespace qc {
 namespace {
 using Tables = std::map<string,Json>;
 
-Tables discover(const Transaction& db, const Strings& schemas, const string& oid = "") {
-    if (schemas.empty()) return {};
+Tables discover(const Transaction& db, const Strings& schemas, const string& oid = "", bool approved=true) {
     static const std::set<string> keys{"int2","int4","int8","text","varchar","uuid"};
     static const std::set<string> attributes{"float4","float8","numeric","bool","date","timestamp","timestamptz","jsonb"};
     static const std::set<string> shapes{"POINT","LINESTRING","POLYGON","MULTIPOINT","MULTILINESTRING","MULTIPOLYGON"};
@@ -22,7 +21,9 @@ Tables discover(const Transaction& db, const Strings& schemas, const string& oid
         JOIN pg_index i ON i.indrelid=t.oid AND i.indisprimary AND i.indnkeyatts=1
         JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum>0 AND NOT a.attisdropped
         JOIN pg_type ty ON ty.oid=a.atttypid
-        WHERE n.nspname IN (SELECT jsonb_array_elements_text($1::jsonb))
+        WHERE (n.nspname IN (SELECT jsonb_array_elements_text($1::jsonb)) OR ($4::boolean AND EXISTS (
+              SELECT FROM oneqgis.layer_source s WHERE s.namespace_id=n.oid AND s.schema_name=n.nspname
+                AND (s.relation=0 OR (s.relation=t.oid AND s.table_name=t.relname)))))
           AND ($2='' OR t.oid=nullif($2,'')::oid) AND t.relkind='r' AND NOT t.relispartition
           AND ($3::boolean OR NOT t.relrowsecurity)
           AND NOT EXISTS (SELECT FROM pg_inherits WHERE t.oid IN (inhparent,inhrelid))
@@ -32,7 +33,7 @@ Tables discover(const Transaction& db, const Strings& schemas, const string& oid
           AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(t.oid,'SELECT')
           AND has_table_privilege(t.oid,'TRIGGER')
         ORDER BY n.nspname,t.relname,a.attnum
-    )",{Json(schemas).dump(),oid,oidcEnabled()?"true":"false"});
+    )",{Json(schemas).dump(),oid,oidcEnabled()?"true":"false",approved?"true":"false"});
     Tables tables;
     std::set<string> invalid;
     for (int i=0; i<rows.size(); ++i) {
@@ -114,7 +115,10 @@ Json available(const Transaction& db, const Strings& schemas, std::optional<int6
 
 void install_table(const Transaction& db, const Strings& schemas, const string& oid, const Json& spec) {
     auto relation = table(db,spec);
-    db("LOCK TABLE "+relation+" IN SHARE ROW EXCLUSIVE MODE");
+    // SELECT is enough for this identity check. CREATE TRIGGER acquires the
+    // write-blocking lock before the baseline is read, without granting DML.
+    db("LOCK TABLE ONLY "+relation+" IN ACCESS SHARE MODE");
+    if (db("SELECT to_regclass($1)::oid=$2::oid",{relation,oid}).at()!="t") return;
     auto locked = discover(db,schemas,oid);
     if (!locked.contains(oid) || locked.at(oid)!=spec) return;
     auto id = db("INSERT INTO oneqgis.layer(relation,definition) VALUES ($1,$2) RETURNING id",
@@ -133,6 +137,81 @@ void install_table(const Transaction& db, const Strings& schemas, const string& 
 }
 }
 
+Json layerSchemas(Transaction db,const Strings& configured) {
+    auto rows=db(R"(SELECT n.nspname,coalesce(bool_or(s.relation=0),false),count(s.relation) FILTER (WHERE s.relation<>0)
+        FROM pg_namespace n LEFT JOIN oneqgis.layer_source s ON s.namespace_id=n.oid AND s.schema_name=n.nspname
+        WHERE n.nspname NOT IN ('oneqgis','information_schema') AND n.nspname !~ '^pg_'
+          AND has_schema_privilege(n.oid,'USAGE')
+        GROUP BY n.nspname ORDER BY n.nspname='public' DESC,n.nspname)");
+    Json items=Json::array();
+    std::set<string> missing(configured.begin(),configured.end());
+    for(int i=0;i<rows.size();++i) {
+        bool automatic=missing.erase(rows.at(i)) || rows.at(i,1)=="t";
+        items.push_back({{"name",rows.at(i)},{"automatic",automatic},{"selected",std::stoi(rows.at(i,2))}});
+    }
+    return {{"schemas",items},{"unavailable",missing}};
+}
+
+Json browseLayers(Transaction db,const string& schema) {
+    auto candidates=discover(db,{schema},"",false);
+    auto rows=db(R"(SELECT t.oid,t.relname,t.relkind='r' AND NOT t.relispartition,
+        has_table_privilege(t.oid,'SELECT'),has_table_privilege(t.oid,'TRIGGER'),t.relrowsecurity,
+        EXISTS (SELECT FROM pg_index WHERE indrelid=t.oid AND indisprimary AND indnkeyatts=1),
+        EXISTS (SELECT FROM oneqgis.layer WHERE relation=t.oid),
+        EXISTS (SELECT FROM oneqgis.layer_source WHERE namespace_id=n.oid AND schema_name=n.nspname
+                AND relation=t.oid AND table_name=t.relname)
+        FROM pg_class t JOIN pg_namespace n ON n.oid=t.relnamespace
+        WHERE n.nspname::text=$1 AND t.relkind IN ('r','p','v','m','f')
+          AND n.nspname NOT IN ('oneqgis','information_schema') AND n.nspname !~ '^pg_'
+          AND has_schema_privilege(n.oid,'USAGE') AND EXISTS (
+            SELECT FROM pg_attribute a JOIN pg_type ty ON ty.oid=a.atttypid
+            WHERE a.attrelid=t.oid AND a.attnum>0 AND NOT a.attisdropped
+              AND ty.typnamespace='public'::regnamespace AND ty.typname IN ('geometry','geography'))
+        ORDER BY t.relname)",{schema});
+    Json items=Json::array();
+    for(int i=0;i<rows.size();++i) {
+        auto oid=rows.at(i);
+        string reason;
+        if(rows.at(i,2)!="t") reason="Requires an ordinary, non-partitioned table";
+        else if(rows.at(i,3)!="t") reason="Missing SELECT permission";
+        else if(rows.at(i,4)!="t") reason="Missing TRIGGER permission";
+        else if(rows.at(i,5)=="t" && !oidcEnabled()) reason="Row-level security requires OpenID";
+        else if(rows.at(i,6)!="t") reason="Requires a single-column primary key";
+        else if(!candidates.contains(oid)) reason="Check the key, field types and single 2D geometry with a declared SRID";
+        else if(rows.at(i,7)=="t") reason="Already tracked";
+        items.push_back({{"table",rows.at(i,1)},{"oid",oid},{"reason",reason},{"selected",rows.at(i,8)=="t"}});
+    }
+    return {{"tables",items}};
+}
+
+void approveLayers(Transaction db,const Json& body) {
+    db("SELECT pg_advisory_xact_lock(365,3)");
+    auto schema=body.at("schema").get<string>();
+    auto ns=db(R"(SELECT oid FROM pg_namespace WHERE nspname::text=$1 AND nspname !~ '^pg_'
+         AND nspname NOT IN ('oneqgis','information_schema') AND has_schema_privilege(oid,'USAGE'))",{schema});
+    if(!ns.size()) throw Forbidden("Unavailable schema");
+    auto approve=[&](const string& oid,const string& name) {
+        db("INSERT INTO oneqgis.layer_source(namespace_id,schema_name,relation,table_name) "
+           "VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",{ns.at(),schema,oid,name});
+    };
+    auto& tables=body.at("tables");
+    bool automatic=body.at("automatic").get<bool>();
+    require(tables.is_array() && automatic==tables.empty(),"Select tables or approve the schema.");
+    if(automatic) {
+        approve("0","");
+    } else {
+        auto candidates=discover(db,{schema},"",false);
+        for(auto& item:tables) {
+            auto oid=item.at("oid").get<string>();
+            auto name=item.at("table").get<string>();
+            require(candidates.contains(oid) && candidates.at(oid).at("table")==name,
+                    "A table changed or is ineligible. Refresh the table list.");
+            approve(oid,name);
+        }
+    }
+    db("SELECT pg_notify('oneqgis','catalog')");
+}
+
 Strings register_layers(uintptr_t conn, const Strings& schemas) {
     Transaction db(conn);
     db("SELECT pg_advisory_xact_lock(365,3)");
@@ -146,7 +225,8 @@ Strings register_layers(uintptr_t conn, const Strings& schemas) {
             install_table(db,schemas,oid,spec);
         } catch (const DatabaseError& error) {
             db("ROLLBACK TO SAVEPOINT one_layer");
-            skipped.push_back(oid+" ("+error.state+")");
+            skipped.push_back(spec.at("schema").get<string>()+"."+spec.at("table").get<string>()+
+                              " (SQLSTATE "+error.state+")");
         }
         db("RELEASE SAVEPOINT one_layer");
     }

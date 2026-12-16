@@ -240,6 +240,27 @@ Node element(Node parent, const char *name) {
     auto n=parent.child(name);
     return n ? n : parent.append_child(name);
 }
+// Read-only import sources never become managed destinations or acquire
+// project tracking triggers. Only use compatible, readable native tables.
+Strings readableProjects(Transaction db) {
+    auto rows=db(R"(SELECT n.nspname FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relname='qgis_projects' AND c.relkind='r' AND NOT c.relrowsecurity
+          AND n.nspname NOT IN ('oneqgis','information_schema') AND n.nspname !~ '^pg_'
+          AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT')
+          AND EXISTS (SELECT FROM pg_attribute WHERE attrelid=c.oid AND attname='name'
+                      AND atttypid IN ('text'::regtype,'varchar'::regtype) AND NOT attisdropped)
+          AND EXISTS (SELECT FROM pg_attribute WHERE attrelid=c.oid AND attname='content'
+                      AND atttypid='bytea'::regtype AND NOT attisdropped)
+        ORDER BY n.nspname='public' DESC,n.nspname)");
+    Strings names;
+    for(int i=0;i<rows.size();++i) names.push_back(rows.at(i));
+    return names;
+}
+string importTable(Transaction db,const string &schema) {
+    permit(includes(readableProjects(db),schema));
+    return db.quote(schema)+".qgis_projects";
+}
 // Validate a copy using the same mapping as a client download. Persist the
 // original PostGIS references, never the generated offline paths or journals.
 Files readImport(Transaction db,const Json &body,std::string_view upload) {
@@ -247,9 +268,8 @@ Files readImport(Transaction db,const Json &body,std::string_view upload) {
     if(upload.empty()) {
         require(body.contains("source"),"Select a QGIS file or saved project.");
         const auto &source=body.at("source");
-        auto table=storageTable(db,str(source,"schema"));
-        permit(!capabilities(db,table).empty());
-        auto result=db("SELECT encode(content,'hex') FROM "+table+
+        auto table=importTable(db,str(source,"schema"));
+        auto result=db("SELECT encode(content,'hex') FROM ONLY "+table+
                        " WHERE name=$1 AND xmin::text=$2 AND octet_length(content)<=33554432",
                        {str(source,"name"),str(source,"revision")});
         check(result.size()==1);
@@ -329,6 +349,18 @@ void attachLayers(Transaction db, Node root, const Strings &ids) {
     }
 }
 } // namespace
+
+Json projectSources(Transaction db,const Json &body) {
+    if (!body.contains("schema")) return {{"schemas",readableProjects(db)}};
+    auto schema=str(body,"schema");
+    auto table=importTable(db,schema);
+    auto rows=db("SELECT name,xmin::text FROM ONLY "+table+
+                 " WHERE name IS NOT NULL AND content IS NOT NULL ORDER BY name");
+    Json projects=Json::array();
+    for (int i=0;i<rows.size();++i)
+        projects.push_back({{"name",rows.at(i)},{"revision",rows.at(i,1)},{"schema",schema}});
+    return {{"projects",projects}};
+}
 
 Json projectInventory(Transaction db) {
     auto database=db("SELECT current_database()").at();

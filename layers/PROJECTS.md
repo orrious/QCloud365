@@ -8,7 +8,9 @@ Open **Projects → Create project**. The default installation creates the nativ
 
 Choose **Create a new project** to start empty or add registered layers. You can change these layers later through **Edit**.
 
-Choose **Import an existing project** to upload a trusted `.qgz` or `.qgs` file or copy a project listed in the PostGIS catalog. Choose a destination schema and unused name. The copy starts its own project history and shares the registered source tables. Editing features affects all projects referencing those tables. Manage the imported layer structure in QGIS.
+Choose **Import an existing project** to upload a trusted `.qgz` or `.qgs` file or choose **Project in PostGIS**. Choose a **Source schema** such as `public`, then an **Existing project**. The service looks for ordinary `qgis_projects` tables without row-level security in the connected database. It needs schema USAGE and table SELECT. Reading a source leaves its table and triggers unchanged. Only include a schema in `ONEQGIS_PROJECT_SCHEMAS` if you want oneQGIS to manage projects there.
+
+Choose a destination schema and unused name. The copy starts its own project history and shares the registered source tables. Editing features affects all projects referencing those tables. Manage the imported layer structure in QGIS.
 
 Register each PostGIS layer first. Use direct connections to this database, configure any host aliases below, and remove saved passwords, authentication references, duplicate layer sources and SQL filters. Imports strip project macros and form initialization code. Only use trusted projects because expressions, actions and other references may remain. File uploads and expanded content each have a 32 MiB limit. For Nginx, allow 33 MiB on `/admin/projects/import` for the upload and metadata as in [the example](../deploy/nginx.conf).
 

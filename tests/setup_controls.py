@@ -123,12 +123,40 @@ assert js("""(() => {
  const file=fields.querySelector('[type=file]');
  if(!editor.open || !file || file.disabled || file.accept!=='.qgz,.qgs')return false;
  editor.close();
- data.catalog.projects=[{schema:'projects',name:'Routes',revision:'1'}];
+ window.api=async(path,body)=>{
+  if(path==='projects/sources')return body.schema?
+    {projects:body.schema==='public'?[{schema:'public',name:'Routes',revision:'1'}]:[]}:
+    {schemas:['projects','public']};
+  if(path==='layers'&&body.action==='browse')return {tables:[
+   {table:'roads',oid:'21',reason:''},{table:'locked',oid:'22',reason:'Missing TRIGGER permission'}]};
+  window.submitted=body;
+  throw Error('Stop before save');
+ };
  el('newProject').click();
  el('startImport').click();
  const select=fields.querySelector('select');
  select.value='database';select.dispatchEvent(new Event('change'));
- return fields.querySelector('[type=file]').disabled &&
-        fields.querySelector('input[type=text]').value==='Routes copy';
+ return fields.querySelector('[type=file]').disabled;
 })()""")
-print('PASS: both project launchers, cancellation, new project, file and PostGIS choices')
+assert js("""(() => {
+ const [,from,project,destination]=fields.querySelectorAll('select');
+ if(!project.disabled || destination.value!=='projects')return false;
+ from.value='public';from.dispatchEvent(new Event('change'));
+ return from.value==='public';
+})()""")
+assert js("""(() => {
+ if(fields.querySelector('input[type=text]').value!=='Routes copy')return false;
+ el('confirm').click();
+ return submitted.source.schema==='public' && submitted.source.name==='Routes' && submitted.schema==='projects';
+})()""")
+print('PASS: project launchers, file and independent PostGIS source and destination schemas')
+js("""editor.close();data.layerSources={schemas:[{name:'public',automatic:false}],unavailable:[]};
+el('addLayers').click()""")
+assert js("""(() => {
+ const [roads,locked,automatic]=fields.querySelectorAll('input');
+ if(roads.disabled||!locked.disabled||automatic.checked)return false;
+ roads.click();el('confirm').click();
+ return submitted.action==='add'&&!submitted.automatic&&submitted.schema==='public'&&
+        submitted.tables.length===1&&submitted.tables[0].table==='roads';
+})()""")
+print('PASS: layer browser keeps automatic registration opt-in and disables ineligible tables')

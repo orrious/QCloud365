@@ -78,9 +78,9 @@ Session::~Session() {
         --opened;
     cv.notify_one();
 }
-void scan(Transaction db) {
+Strings scan(Transaction db) {
     db("SELECT pg_advisory_xact_lock(365,3)");
-    register_layers(reinterpret_cast<uintptr_t>(db.conn), schemas);
+    auto skipped=register_layers(reinterpret_cast<uintptr_t>(db.conn), schemas);
     for (auto &schema : projectSchemas) {
         auto table = db.quote(schema) + ".qgis_projects";
         auto row = db(R"(SELECT t.oid FROM pg_class t WHERE t.oid=to_regclass($1) AND t.relkind='r'
@@ -98,6 +98,7 @@ void scan(Transaction db) {
                table,
            {schema});
     }
+    return skipped;
 }
 void install() {
     require(capacity() > 0 && capacity() <= 256, "Invalid pool size");

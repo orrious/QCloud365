@@ -37,6 +37,10 @@ struct RequestContext {
             reply.data = page("web/index.html");
             return;
         }
+        if (op == "admin_project_sources") {
+            reply.json(projectSources(db,Json::parse(payload)));
+            return;
+        }
         if (op == "admin_project_import") {
             auto split=payload.find('\n');
             require(split<2048 && payload.size()>split+1,"Provide project metadata and a QGIS file.");
@@ -92,10 +96,37 @@ struct RequestContext {
                 return;
             }
             if (op == "admin_layers") {
-                require(body == Json{{"action", "scan"}}, "Invalid scan");
-                scan(db);
-                event = "layers.scanned";
-                reply.json({{"layers", Json::parse(catalog(ptr, schemas, std::nullopt))},
+                if (body.at("action")=="browse") {
+                    reply.json(browseLayers(db,str(body,"schema")));
+                    return;
+                }
+                if (body.at("action")=="add") {
+                    approveLayers(db,body);
+                    event="layers.approved";
+                    change={{"schema",body.at("schema")},{"automatic",body.at("automatic")},{"tables",body.at("tables")}};
+                } else {
+                    require(body == Json{{"action", "scan"}}, "Invalid scan");
+                    event="layers.scanned";
+                }
+                auto skipped=scan(db);
+                auto sources=layerSchemas(db,schemas);
+                auto layers=Json::parse(catalog(ptr, schemas, std::nullopt));
+                std::set<std::pair<string,string>> live;
+                for(auto& layer:layers) live.emplace(str(layer,"schema"),str(layer,"table"));
+                for(auto& s:sources["schemas"]) {
+                    bool automatic=s.at("automatic");
+                    if(!automatic && s.at("selected")==0) continue;
+                    auto name=str(s,"name");
+                    auto report=browseLayers(db,name);
+                    for(auto& item:report.at("tables")) {
+                        if(!automatic && !item.at("selected").get<bool>()) continue;
+                        if(live.contains({name,str(item,"table")})) continue;
+                        auto reason=str(item,"reason");
+                        if(reason=="Already tracked") reason="Tracking definition or triggers changed";
+                        if(!reason.empty()) skipped.push_back(name+"."+str(item,"table")+" · "+reason);
+                    }
+                }
+                reply.json({{"layers",layers},{"sources",sources},{"skipped",skipped},
                             {"rowSecuredLayers", rowSecuredLayers(db, schemas)}});
                 return;
             }
@@ -115,6 +146,7 @@ struct RequestContext {
             return;
         }
         auto data = Json::parse(dashboard(ptr, schemas));
+        data["layerSources"]=layerSchemas(db,schemas);
         data["plugins"] = pluginCatalog(db);
         data["connected"] = connected();
         data["oidc"] = oidcEnabled();

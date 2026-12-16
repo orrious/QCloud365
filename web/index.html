@@ -73,8 +73,8 @@ fieldset{border:1px solid var(--line);border-radius:4px;max-height:174px;min-wid
 <h2>No projects yet</h2>
 <p id="emptyText"></p><button id="firstProject" class="primary">＋ Create project</button>
 </div></section>
-<section hidden id="sources"><div class="row"><h1>PostGIS layers</h1><button id="rescan" class="primary">Scan approved schemas</button></div>
-<div class="card"><div id="layers"></div>
+<section hidden id="sources"><div class="row"><h1>PostGIS layers</h1><div class="actions"><button id="rescan">Scan approved schemas</button><button class="primary" id="addLayers">＋ Add layers</button></div></div>
+<div class="card"><p id="approvedSchemas"></p><div id="scanReport" role="status"></div><div id="layers"></div>
 <details id="restricted" hidden><summary id="restrictedTitle"></summary>
 <p>OpenID sessions use current PostgreSQL row visibility. Device tokens cannot access these layers.</p>
 <ul id="restrictedLayers"></ul></details></div></section>
@@ -192,7 +192,8 @@ function edit(path,heading,button,makeBody,danger=false){
   try{
    const body=makeBody()
    const target=body instanceof Blob?'projects/import':path
-   await api(target,body);editor.close()
+   const result=await api(target,body);editor.close()
+   if(path==='layers')scanReport(result)
    el('accessMsg').textContent=''
    if(path==='users')el('hide').click()
    if((path==='projects'&&['create','import'].includes(body.action))||target==='projects/import')el('search').value=''
@@ -227,30 +228,60 @@ function editProject(p){
 }
 function importProject(){
  fields.replaceChildren()
- const available=data.catalog.projects.slice()
+ let available=[],request=0
  const source=input('Import from','','select')
  source.add(new Option('QGIS project file (.qgz or .qgs)','file'))
- const existing=new Option('Project in PostGIS','database')
- existing.disabled=!available.length
- source.add(existing)
+ source.add(new Option('Project in PostGIS','database'))
  const file=input('QGIS project file','','file')
  file.accept='.qgz,.qgs'
+ const from=input('Source schema','','select')
  const project=input('Existing project','','select')
- for(const [i,p] of available.entries())project.add(new Option(p.schema+'.'+p.name,String(i)))
+ const status=node('small')
+ status.setAttribute('role','status')
+ fields.append(status)
  const schema=input('Destination schema','','select')
  for(const s of data.catalog.schemas)schema.add(new Option(s,s))
  const name=input('New project name')
  fields.append(node('p','A new project will reference the same registered PostGIS layers. The original stays unchanged. Use trusted projects without saved credentials. Macros and form initialization code are removed.'))
  const suggest=()=>{
-  const local=source.value==='file'
-  file.disabled=file.closest('label').hidden=!local
-  project.disabled=project.closest('label').hidden=local
   if(name.dataset.custom)return
-  name.value=local?(file.files[0]?.name||'').replace(/\.qg[sz]$/i,''):available[project.selectedIndex].name+' copy'
+  const p=available[project.selectedIndex]
+  name.value=source.value==='file'?(file.files[0]?.name||'').replace(/\.qg[sz]$/i,''):p?p.name+' copy':''
+ }
+ const browse=async reload=>{
+  const ticket=++request,local=source.value==='file'
+  file.disabled=file.closest('label').hidden=!local
+  from.closest('label').hidden=project.closest('label').hidden=local
+  from.disabled=local||reload
+  project.disabled=true
+  available=[];project.replaceChildren();suggest()
+  status.textContent=''
+  if(local)return
+  try{
+   if(reload){
+    from.replaceChildren()
+    status.textContent='Looking for QGIS project tables…'
+    const result=await api('projects/sources',{})
+    if(ticket!==request)return
+    for(const s of result.schemas)from.add(new Option(s,s))
+    if(!from.length){status.textContent='No readable qgis_projects tables. Check schema USAGE and table SELECT for the service account.';return}
+    from.disabled=false
+   }
+   status.textContent='Loading projects…'
+   const result=await api('projects/sources',{schema:from.value})
+   if(ticket!==request)return
+   available=result.projects
+   for(const [i,p] of available.entries())project.add(new Option(p.name,String(i)))
+   project.disabled=!available.length
+   status.textContent=available.length?'':'No projects found in '+from.value+'.'
+   suggest()
+  }catch(e){if(ticket===request)status.textContent=e.message}
  }
  name.oninput=()=>{name.dataset.custom='1'}
- file.onchange=project.onchange=source.onchange=suggest
- suggest()
+ file.onchange=project.onchange=suggest
+ source.onchange=()=>browse(true)
+ from.onchange=()=>browse(false)
+ browse(true)
  edit('projects','Import an existing project','Import project',()=>{
   const body={action:'import',schema:schema.value,name:name.value.trim()}
   if(!body.name)throw Error('Enter a new project name.')
@@ -372,7 +403,76 @@ el('issue').onsubmit=e=>{
  manage({action:'issue',layers:checked('grants'),actor:el('actor').value,editable:el('editable').checked})
 }
 el('hide').onclick=()=>{el('secret').value='';el('issued').hidden=true}
+function approved(sources){
+ return sources.schemas.filter(s=>s.automatic||s.selected).map(s=>s.name+(s.automatic?' (all eligible tables)':' (selected tables)'))
+}
+function sourceSummary(sources){
+ const names=approved(sources)
+ const missing=sources.unavailable
+ return (names.length?'Approved schemas — '+names.join(', '):'No schemas approved. Choose Add layers to browse PostGIS.')+
+        (missing.length?' Missing or inaccessible — '+missing.join(', ')+'. Check USAGE.':'')
+}
+function scanReport(result){
+ const box=el('scanReport')
+ const names=approved(result.sources)
+ box.replaceChildren(node('p',names.length?
+  'Scanned '+names.join(', ')+'. '+result.layers.length+' registered · '+result.skipped.length+' skipped.':
+  'No schemas scanned. Choose Add layers to select a schema and tables.'))
+ if(result.skipped.length){
+  const details=node('details'),list=node('ul')
+  details.append(node('summary','Why tables were skipped'),list)
+  for(const item of result.skipped)list.append(node('li',item))
+  box.append(details)
+ }
+}
+el('addLayers').onclick=()=>{
+ fields.replaceChildren()
+ const schema=input('Source schema','','select')
+ const sources=data.layerSources.schemas
+ for(const s of sources)schema.add(new Option(s.name,s.name))
+ const tables=node('fieldset'),note=node('p')
+ fields.append(tables,note)
+ const automatic=input('Automatically register all eligible tables in this schema, including future tables',false,'checkbox')
+ fields.append(node('small','Only approve trusted tables. Registration installs tracking triggers and briefly blocks writes while copying existing rows into history.'))
+ let request=0,available=[]
+ const choose=()=>{
+  tables.disabled=automatic.checked
+  note.textContent=automatic.checked?'All eligible tables will be tracked, including new tables.':''
+ }
+ automatic.onchange=choose
+ const browse=async()=>{
+  const ticket=++request,s=sources[schema.selectedIndex]
+  available=[]
+  tables.replaceChildren(node('legend','Spatial tables'))
+  automatic.checked=false;automatic.disabled=true
+  choose()
+  if(!s){note.textContent='No accessible schemas. Check USAGE for the service account.';return}
+  note.textContent='Looking for spatial tables…'
+  try{
+   const result=await api('layers',{action:'browse',schema:s.name})
+   if(ticket!==request)return
+   automatic.disabled=s.automatic
+   note.textContent=s.automatic?'Automatic registration is already enabled for this schema.':''
+   if(!result.tables.length)tables.append(node('small','No spatial tables found in '+s.name+'.'))
+   for(const item of result.tables){
+    const label=node('label'),box=node('input')
+    box.type='checkbox';box.disabled=!!item.reason
+    label.append(box,document.createTextNode(item.table+(item.reason?' · '+item.reason:'')))
+    tables.append(label)
+    if(!item.reason)available.push({box,item})
+   }
+  }catch(e){if(ticket===request)note.textContent=e.message}
+ }
+ schema.onchange=browse
+ browse()
+ edit('layers','Add PostGIS layers','Add layers',()=>{
+  const selected=automatic.checked?[]:available.filter(x=>x.box.checked).map(({item})=>({oid:item.oid,table:item.table}))
+  if(!automatic.checked&&!selected.length)throw Error('Select at least one eligible table.')
+  return {action:'add',schema:schema.value,automatic:automatic.checked,tables:selected}
+ })
+}
 function showLayers(items,restricted=[]){
+ el('approvedSchemas').textContent=sourceSummary(data.layerSources)
  el('restricted').hidden=!restricted.length
  el('restrictedTitle').textContent='Row-level security · '+restricted.length+' detected'
  el('restrictedLayers').replaceChildren()
@@ -383,7 +483,7 @@ function showLayers(items,restricted=[]){
  }
  const list=el('layers')
  const expanded=new Set(Array.from(list.querySelectorAll('details[open]'),x=>x.dataset.id))
- list.textContent=items.length?'':'No eligible tables found. Configure ONEQGIS_SCHEMAS in Compose.'
+ list.textContent=items.length?'':'No registered layers.'
  for(const item of items){
   const label=document.createElement('label')
   label.textContent=item.schema+'.'+item.table+' · '+item.shape+' · SRID '+item.srid+' · key '+item.key
@@ -402,12 +502,14 @@ function showLayers(items,restricted=[]){
  }
 }
 el('rescan').onclick=async()=>{
+ el('rescan').disabled=true
+ el('scanReport').textContent='Scanning…'
  try{
-  const res=await fetch('/admin/layers',{method:'POST',headers:{'Content-Type':'application/json','X-oneQGIS':'admin'},body:JSON.stringify({action:'scan'})})
-  if(!res.ok)throw Error('Scan failed')
+  const result=await api('layers',{action:'scan'})
+  scanReport(result)
   await load()
-  el('accessMsg').textContent='Schema scan complete'
- }catch(e){el('accessMsg').textContent=e.message}
+ }catch(e){el('scanReport').textContent=e.message}
+ finally{el('rescan').disabled=false}
 }
 function showDevices(devices,connected){
  el('devices').textContent=devices.length?'':'No active sessions.'

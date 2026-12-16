@@ -3,6 +3,15 @@ CREATE TABLE IF NOT EXISTS oneqgis.layer (
     relation oid NOT NULL UNIQUE,
     definition jsonb NOT NULL
 );
+-- Dashboard approval is tied to the original schema and optional table.
+-- A zero relation means the administrator opted in to future tables too.
+CREATE TABLE IF NOT EXISTS oneqgis.layer_source (
+    namespace_id oid NOT NULL,
+    schema_name text NOT NULL,
+    relation oid NOT NULL,
+    table_name text NOT NULL,
+    PRIMARY KEY (namespace_id,relation)
+);
 -- A write-only submission proof is bound to an author and layer. It grants
 -- neither read access nor permission to mutate a source table.
 ALTER TABLE oneqgis.layer ADD COLUMN IF NOT EXISTS review_secret uuid NOT NULL DEFAULT gen_random_uuid();
