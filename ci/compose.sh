@@ -32,6 +32,15 @@ cleanup() {
 }
 trap cleanup EXIT
 docker compose up --build --wait --wait-timeout 180 -d
+# Compare both resolvers with the actual PostGIS address on the isolated CI network.
+db_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q db)")
+[[ -n "$db_ip" ]]
+docker compose exec -T app getent ahostsv4 db | awk '{print $1}' | grep -Fx "$db_ip" >/dev/null
+docker compose exec -T app dig +short db A | grep -Fx "$db_ip" >/dev/null
+docker compose exec -T app ip route get "$db_ip"
+docker compose exec -T app ping -c 1 -W 3 db
+docker compose exec -T app pg_isready -h db -p 5432 -d oneqgis -U oneqgis_app -t 5
+echo 'PASS: app resolver, DNS, routing, unprivileged ping and PostgreSQL readiness'
 docker compose exec -T -u postgres db psql -X -v ON_ERROR_STOP=1 -d oneqgis <ci/check-db-mtls.sql
 echo 'PASS: passwordless service role and active client certificates'
 run_test() {

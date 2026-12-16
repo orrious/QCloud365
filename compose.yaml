@@ -20,6 +20,9 @@ services:
       - "127.0.0.1:${HOST_PORT:-8765}:8765"
     read_only: true
     cap_drop: [ALL]
+    # Permit unprivileged ICMP echo only for the app group in this network namespace.
+    sysctls:
+      net.ipv4.ping_group_range: "10001 10001"
     healthcheck:
       test: ["CMD", "/app/oneqgis-server", "--health"]
       interval: 5s

@@ -24,7 +24,11 @@ CMD ["sleep","infinity"]
 
 FROM ubuntu:26.04 AS runtime
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends libpq5 libsqlite3-0 libzip5 libpugixml1v5 libcurl4t64 libwslay1 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libpq5 libsqlite3-0 libzip5 libpugixml1v5 libcurl4t64 libwslay1 ca-certificates \
+    iproute2 iputils-ping bind9-dnsutils postgresql-client-18 && rm -rf /var/lib/apt/lists/*
+# The distribution ping requests CAP_NET_RAW at exec time. Strip its file
+# capabilities so the app can use an unprivileged ICMP datagram socket.
+RUN install -m 0755 /usr/bin/ping /usr/bin/ping.unprivileged && mv /usr/bin/ping.unprivileged /usr/bin/ping
 RUN --mount=type=bind,target=/source --mount=from=compiler,source=/src,target=/build \
     install -d -m 0700 -o 10001 -g 10001 /var/lib/oneqgis && \
     cp /build/oneqgis-server /source/schema.sql /source/ci/ddl.sql . && \

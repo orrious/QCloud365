@@ -35,6 +35,38 @@ docker compose exec app sh -c '
 
 Compose defaults to `./postgis-tls`. If you changed `ONEQGIS_POSTGIS_CERT_DIR` or `PGSSLROOTCERT`, recreate the app with `docker compose up -d --force-recreate app` and resume with your chosen admin password. If you have yet to change the temporary password, use the latest one from the logs. If only the files or permissions in the mounted directory changed, run **Check database** again.
 
+## Check the PostGIS connection from oneQGIS
+
+Run these on the Docker host. List containers to find the oneQGIS and PostGIS names. Use the oneQGIS container as the source and the exact hostname from the wizard as the destination. Replace all three example values below. The repository calls its Compose service `app`, but installations can rename it. `docker exec` works with the running container name regardless of the Compose project.
+
+```sh
+docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Networks}}'
+APP=docker-oneqgis-1
+DB=docker-postgis-1
+HOST=postgis
+docker exec "$APP" getent ahostsv4 "$HOST"
+docker inspect -f '{{.Name}} {{range $name, $net := .NetworkSettings.Networks}}{{println $name $net.IPAddress}}{{end}}' "$APP" "$DB"
+```
+
+For two containers on the same Docker bridge, compare the first column from `getent` with the database address on the shared network. Repeated addresses for different socket types are normal. If the containers belong to different Compose projects, join both services to the same external Docker network and use the database service name or a network alias covered by its TLS certificate. Use the database's internal port on that network. For IPv6, use `getent ahosts` and inspect `GlobalIPv6Address`.
+
+```sh
+docker exec "$APP" dig +short "$HOST" A
+docker exec "$APP" ip route
+docker exec "$APP" ping -c 2 -W 2 "$HOST"
+docker exec "$APP" pg_isready -h "$HOST" -p 5432 -U oneqgis_app -d oneqgis -t 5
+```
+
+`getent` includes host-file overrides. `dig` checks DNS directly. ICMP can be blocked even when PostgreSQL works. Compose enables unprivileged echo requests for group 10001 only. A custom deployment can set `net.ipv4.ping_group_range` to `10001 10001` in the service's `sysctls` if needed. Keep all capabilities dropped.
+
+Use your configured port, runtime role and database. `pg_isready` checks whether a server is accepting connections. It can succeed with invalid credentials. To verify the certificate login after initialization, run the read-only query below. Expect a `cert:` identity.
+
+```sh
+docker exec -e PGSSLMODE=verify-full -e PGSSLCERTMODE=require -e PGREQUIREAUTH=none "$APP" \
+  psql -X -w -h "$HOST" -p 5432 -U oneqgis_app -d oneqgis \
+  -c 'SELECT inet_server_addr(), current_database(), current_user, system_user'
+```
+
 ## Wizard
 
 1. From a trusted terminal, run `docker compose logs --no-color app | grep database.setup_required | tail -1` using the site's Compose project and files. Open the oneQGIS root URL and sign in on the welcome screen before configuring PostGIS. The temporary password expires after 15 minutes. It works once and starts a 15-minute setup session in that browser. Replace it with a permanent local **admin** password before entering the database wizard. If the temporary password expires before this change, restart the app. Once changed, use your new password to resume after a restart or session timeout. Restrict access to Docker logs and redact `setup_password` before forwarding logs.
