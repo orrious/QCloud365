@@ -194,6 +194,7 @@ Json describe(Json spec, bool editable) {
     return spec;
 }
 string generate(Transaction pg, const Json &spec, bool native, const string &at) {
+    pg=layerDatabase(pg,spec);
     auto srid = spec.at("srid").dump();
     auto crs =
         pg("SELECT srtext FROM public.spatial_ref_sys WHERE srid=$1 AND auth_srid=srid AND auth_name='EPSG'",

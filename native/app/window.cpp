@@ -88,7 +88,8 @@ Json offlineWindow(Transaction db, const User &user, const Project &p, const Jso
     }
     int left = 10000;
     for (auto &s : layers) {
-        auto rows = db(R"(
+        auto source=layerDatabase(db,s);
+        auto rows = source(R"(
           WITH states AS (
             SELECT DISTINCT ON (uid,stamp) uid,stamp,rev,operation,actor,value
             FROM oneqgis.feature_history h JOIN oneqgis.boundary b ON h.transaction_id=b.xid
@@ -114,7 +115,7 @@ Json offlineWindow(Transaction db, const User &user, const Project &p, const Jso
             CASE WHEN inside THEN value::text END
           FROM transitions WHERE inside OR was_inside ORDER BY stamp,uid LIMIT $7)",
             {s.at("id"), since, end, s.at("geometry"), bounds.dump(), s.at("srid").dump(),
-             to_string(left + 1), visibleKeys(db,s)});
+             to_string(left + 1), visibleKeys(source,s)});
         left -= rows.size();
         require(left >= 0, "Select a smaller area or time range");
         Json events = Json::array();

@@ -117,7 +117,8 @@ const char *setupFailure(PGconn *connection, bool maintenance) {
                        : "Database found. Check that the setup login can connect to it over TLS with SCRAM authentication.";
 }
 
-Connection openDatabase(const Json &config, const string &setupPassword, bool maintenance = false) {
+Connection openDatabase(const Json &config, const string &setupPassword, bool maintenance = false,
+                        const string &target = "") {
     const bool runtime = setupPassword.empty();
     const auto mode = config.value("auth","mounted");
     const bool cert = runtime && (mode=="managed" || mode=="restart" || mode=="mounted");
@@ -136,7 +137,7 @@ Connection openDatabase(const Json &config, const string &setupPassword, bool ma
                           "client_encoding","keepalives_idle","keepalives_interval","keepalives_count",
                           "sslcertmode","sslcert","sslkey","require_auth","gssencmode",nullptr};
     auto value = [&](const char *key) { return config.at(key).get_ref<const string &>().c_str(); };
-    const char *values[] = {value("host"),value("port"),value("database"),value("user"),
+    const char *values[] = {value("host"),value("port"),target.empty()?value("database"):target.c_str(),value("user"),
                             cert ? nullptr : password.c_str(), "verify-full","4","UTF8","30","10","3",
                             cert ? "require" : "disable", cert ? crt.c_str() : nullptr,
                             cert ? key.c_str() : nullptr, cert ? "none" : "scram-sha-256",
@@ -304,6 +305,26 @@ void savePrivateBytes(const string &path, const string &data) {
 
 Connection databaseConnection(const Json &config) {
     return openDatabase(config, "");
+}
+
+Connection sourceConnection(const string &database) {
+#ifdef ONEQGIS_REPLAY
+    if (runtimeConfig.is_null()) {
+        const char *keys[]={"dbname","connect_timeout",nullptr};
+        const char *values[]={database.c_str(),"4",nullptr};
+        Connection peer(PQconnectdbParams(keys,values,0),PQfinish);
+        if (!peer || PQstatus(peer.get())!=CONNECTION_OK) throw DatabaseError(nullptr);
+        return peer;
+    }
+#endif
+    // The credential path is bound to the original setup configuration.
+    // Only the literal libpq dbname changes, never host, user or TLS policy.
+    try {
+        return openDatabase(runtimeConfig,"",false,database);
+    } catch(const std::invalid_argument &) {
+        throw std::invalid_argument("Cannot connect to this database with the oneQGIS runtime login. "
+            "Check CONNECT, the pg_hba.conf rule for this database, and the existing TLS and authentication settings.");
+    }
 }
 
 void configureDatabase() {

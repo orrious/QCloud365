@@ -86,7 +86,7 @@ class Projects(QgsDataCollectionItem):
             for spec in registered.choices(self.source.cache,self.source.credential,fetch):
                 path = registered.registry(self.source.cache)/spec['id']/registered.project_name(spec)
                 if path.exists():
-                    items.append(QgsProjectItem(self,spec['schema']+'.'+spec['table'],str(path),'oneqgis'))
+                    items.append(QgsProjectItem(self,registered.layer_name(spec),str(path),'oneqgis'))
                 else:
                     group = registered.LayerItem(self,self.source,spec,fetch)
                     self.source.groups.append(group)
@@ -451,7 +451,7 @@ class OneQGIS:
             if not specs:
                 self.report('Sign in with a token that grants layer access.')
                 return
-            names = [item['schema']+'.'+item['table']+' · '+item['shape'] for item in specs]
+            names = [registered.layer_name(item)+' · '+item['shape'] for item in specs]
             name,ok = QInputDialog.getItem(self.iface.mainWindow(),'oneQGIS','Registered layer',names,0,False)
             if ok:
                 path = self.open_copy(specs[names.index(name)])

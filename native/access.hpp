@@ -25,6 +25,9 @@ string resolve(uintptr_t conn, const Strings& schemas, int64_t device, const str
 void grant(uintptr_t conn, const Strings& schemas, int64_t device, const Strings& layers);
 Strings register_layers(uintptr_t conn, const Strings& schemas);
 Json layerSchemas(Transaction db,const Strings& configured);
-Json browseLayers(Transaction db,const string& schema);
+Json browseLayers(Transaction db,const string& schema,bool external=false);
+Transaction layerDatabase(Transaction db,const Json& spec);
+Json linkedLayers(Transaction db,std::optional<int64_t> device,const OptionalText& wanted);
+Json verifySource(Transaction db,const Json& spec,const string& role);
 void approveLayers(Transaction db,const Json& body);
 }

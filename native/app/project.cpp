@@ -70,7 +70,7 @@ using Sources = std::map<Strings, Json>;
 Sources allowed(Transaction db, const User &user) {
     Sources result;
     for (auto &s : Json::parse(catalog(reinterpret_cast<uintptr_t>(db.conn), schemas, user.device)))
-        result[{s.at("schema"), s.at("table"), s.at("geometry")}] = describe(s, user.editable);
+        result[{s.value("database",string(PQdb(db.conn))),s.at("schema"), s.at("table"), s.at("geometry")}] = describe(s, user.editable);
     return result;
 }
 Json rewrite(Node root, const Sources &sources, const string &database, bool importing=false) {
@@ -90,11 +90,12 @@ Json rewrite(Node root, const Sources &sources, const string &database, bool imp
         require(uri.size() < 16384 && std::regex_search(uri, match, table), "Unsupported source");
         for (std::sregex_iterator i(uri.begin(), uri.end(), param), end; i != end; ++i)
             params[(*i)[1]] = (*i)[2].matched ? (*i)[2] : (*i)[3];
-        require(params["dbname"] == database && !params.contains("service") &&
+        require(!params["dbname"].empty() && !params.contains("service") &&
                     (params["host"].empty() || includes(hosts, params["host"])),
                 "Unsupported database");
-        Strings key = {match[1], match[2], match[3]};
+        Strings key = {params["dbname"],match[1], match[2], match[3]};
         if (!sources.contains(key)) {
+            require(params["dbname"]==database || !importing,"Register the layer in its original database before importing.");
             require(!importing,"Register all referenced PostGIS layers before importing this project.");
             permit(oidcEnabled());
             ++restricted;
@@ -268,8 +269,9 @@ Files readImport(Transaction db,const Json &body,std::string_view upload) {
     if(upload.empty()) {
         require(body.contains("source"),"Select a QGIS file or saved project.");
         const auto &source=body.at("source");
-        auto table=importTable(db,str(source,"schema"));
-        auto result=db("SELECT encode(content,'hex') FROM ONLY "+table+
+        auto from=sourceDatabase(db,source.value("database",""));
+        auto table=importTable(from,str(source,"schema"));
+        auto result=from("SELECT encode(content,'hex') FROM ONLY "+table+
                        " WHERE name=$1 AND xmin::text=$2 AND octet_length(content)<=33554432",
                        {str(source,"name"),str(source,"revision")});
         check(result.size()==1);
@@ -300,20 +302,20 @@ void validateImport(Transaction db,Doc &doc,const Files &entries) {
     });
     Sources registered;
     for(auto &spec:Json::parse(catalog(reinterpret_cast<uintptr_t>(db.conn),schemas,std::nullopt)))
-        registered[{spec.at("schema"),spec.at("table"),spec.at("geometry")}]=describe(spec,true);
+        registered[{spec.value("database",string(PQdb(db.conn))),spec.at("schema"),spec.at("table"),spec.at("geometry")}]=describe(spec,true);
     Doc preview;
     preview.reset(doc);
     rewrite(preview.child("qgis"),registered,db("SELECT current_database()").at(),true);
 }
 void attachLayers(Transaction db, Node root, const Strings &ids) {
     auto available=Json::parse(catalog(reinterpret_cast<uintptr_t>(db.conn),schemas,std::nullopt));
-    auto database=db("SELECT current_database()").at();
     auto tree=element(root,"layer-tree-group"), layers=element(root,"projectlayers");
     Set keep;
     for (auto &id:ids) {
         auto found=std::find_if(available.begin(),available.end(),[&](const auto &s){return s.at("id")==id;});
         require(found!=available.end() && keep.insert(id).second,"Select distinct registered layers");
         const auto &s=*found;
+        auto database=s.value("database",string(PQdb(db.conn)));
         string mid="oq_"+replace(id,"-","");
         if (layers.find_child_by_attribute("maplayer","oneqgis",id.c_str())) continue;
         string schema=s.at("schema"), table=s.at("table"), geom=s.at("geometry"), key=s.at("key");
@@ -328,10 +330,11 @@ void attachLayers(Transaction db, Node root, const Strings &ids) {
         n.append_child("id").text().set(mid.c_str());
         n.append_child("datasource").text().set(uri.c_str());
         n.append_child("provider").text().set("postgres");
-        n.append_child("layername").text().set(table.c_str());
+        auto label=s.contains("database")?database+"."+schema+"."+table:table;
+        n.append_child("layername").text().set(label.c_str());
         auto item=tree.append_child("layer-tree-layer");
         set(item,"id",mid);
-        set(item,"name",table);
+        set(item,"name",label);
         set(item,"checked","Qt::Checked");
         set(item,"providerKey","postgres");
         set(item,"source",uri);

@@ -2,6 +2,29 @@
 
 oneQGIS can track tables in additional schemas of its connected PostgreSQL database. Registration leaves the table and its application columns in place. Plugin version 0.3 lets each device choose which registered layers to download. Only explicitly granted layers appear in the online catalog.
 
+## Use additional databases on the same PostgreSQL server
+
+Open **PostGIS layers → Add layers** and select **Source database** before selecting **Source schema**. Each database has its own `public` schema. The picker uses PostgreSQL's database list and the runtime login's CONNECT privilege. A listed database still needs to accept that login through its own matching `pg_hba.conf` rule and have PostGIS installed in `public`. The server uses the configured host, port, login, TLS verification and certificate or SCRAM credentials. No setup password is retained.
+
+For example, to use both `Fellsmere.public.roads` and `Appenine.public.roads`, select and add each table separately. Then choose both in **Projects → Create project** or **Edit**. The project definition lives in the managed destination database. Edits and direct SQL writes stay in the original databases. Each source owns the triggers, history, notifications and retry receipts for its layers. A command is atomic within its source database. A project download reads each source separately and cannot guarantee a single instant across databases.
+
+### Database administrator checklist
+
+1. Check CONNECT for the service login and any mapped PostgreSQL roles. If a certificate rule is limited to the oneQGIS database, add matching rules for the source databases with the same client network restrictions and authentication method. Reload the configuration. Do not change the authentication method for unrelated clients.
+2. Allow USAGE on the source schema and SELECT and TRIGGER on each table for the service. For edits, grant the relevant table and sequence privileges to the writing role. The role used for OpenID access also needs CONNECT, USAGE and SELECT. The service checks grants on each source.
+3. The first link requires a private `oneqgis` schema for history. The DBA can create an empty schema owned by the service login in each source, avoiding a database-wide CREATE grant. If the service already has CREATE it can create this schema during registration. Do not share an existing installation's schema.
+
+Example for a DBA connected to **one** source database, assuming the runtime role is `oneqgis_app`, the database is named `Fellsmere` and the table is `public.roads`. Adjust for the actual names and grants.
+
+```sql
+GRANT CONNECT ON DATABASE "Fellsmere" TO oneqgis_app;
+CREATE SCHEMA oneqgis AUTHORIZATION oneqgis_app;
+GRANT USAGE ON SCHEMA public TO oneqgis_app;
+GRANT SELECT, TRIGGER ON public.roads TO oneqgis_app;
+```
+
+Browsing never installs tracking objects. Linking individual tables records a baseline and installs tracking triggers. If the source commits and the catalog connection drops, select the same table and retry to reuse its UUID. Whole-schema automatic registration is limited to the main database. The service opens a separate listener for each linked database and uses one connection per source per active request. Budget PostgreSQL connections accordingly.
+
 ## Enable discovery
 
 1. The service needs USAGE on the schema and SELECT and TRIGGER on the table. Grant the necessary source-table write privileges and sequence permissions for editing. Keep the database on the private network.

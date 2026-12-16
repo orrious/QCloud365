@@ -79,8 +79,22 @@ GRANT SELECT, TRIGGER ON public.sites,public.unselected TO oneqgis_app;
 GRANT SELECT ON public.restricted TO oneqgis_app;
 SQL
 run_test tests/sources_smoke.py
+for source in Fellsmere Appenine; do
+    docker compose exec -T -u postgres db createdb "$source"
+    docker compose exec -T -u postgres db psql -X -v ON_ERROR_STOP=1 -d "$source" <<'SQL'
+CREATE EXTENSION postgis;
+CREATE SCHEMA oneqgis AUTHORIZATION oneqgis_app;
+CREATE TABLE public.roads (id int PRIMARY KEY, name text, shape geometry(Point,4326));
+INSERT INTO public.roads VALUES (1,current_database(),ST_SetSRID(ST_Point(1,2),4326));
+GRANT SELECT,UPDATE,TRIGGER ON public.roads TO oneqgis_app;
+CREATE TABLE public.qgis_projects (name text PRIMARY KEY, metadata jsonb, content bytea);
+GRANT SELECT,INSERT ON public.qgis_projects TO oneqgis_app;
+SQL
+done
+run_test tests/multidb_smoke.py
 docker compose stop checks app
 docker compose up --no-build --no-recreate --wait --wait-timeout 90 -d
 run_test tests/sources_smoke.py restart
+run_test tests/multidb_smoke.py restart
 docker compose logs --no-color --no-log-prefix app | docker compose exec -T checks python3 tests/audit_smoke.py
 curl -fsS --noproxy 127.0.0.1 -H "Host: 127.0.0.1:8765" "http://$(docker compose port app 8765)/ready"

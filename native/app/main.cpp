@@ -38,7 +38,8 @@ struct RequestContext {
             return;
         }
         if (op == "admin_project_sources") {
-            reply.json(projectSources(db,Json::parse(payload)));
+            auto body=Json::parse(payload);
+            reply.json(projectSources(sourceDatabase(db,body.value("database","")),body));
             return;
         }
         if (op == "admin_project_import") {
@@ -96,11 +97,34 @@ struct RequestContext {
                 return;
             }
             if (op == "admin_layers") {
+                auto database=body.value("database",string(PQdb(db.conn)));
+                bool external=database!=PQdb(db.conn);
+                if(body.at("action")=="schemas") {
+                    reply.json(sourceSchemas(sourceDatabase(db,database)));
+                    return;
+                }
                 if (body.at("action")=="browse") {
-                    reply.json(browseLayers(db,str(body,"schema")));
+                    auto report=browseLayers(sourceDatabase(db,database),str(body,"schema"),external);
+                    if(external) {
+                        auto links=db("SELECT definition->>'sourceOid' FROM oneqgis.layer WHERE relation IS NULL "
+                                      "AND definition->>'database'=$1",{database});
+                        Set registered;
+                        for(int i=0;i<links.size();++i) registered.insert(links.at(i));
+                        for(auto& item:report["tables"])
+                            if(registered.contains(str(item,"oid"))) item["reason"]="Already linked";
+                    }
+                    reply.json(report);
                     return;
                 }
                 if (body.at("action")=="add") {
+                    if(external) {
+                        auto result=registerSource(db,body);
+                        change=result;
+                        change["schema"]=body.at("schema");
+                        event="layers.linked";
+                        reply.json(result);
+                        return;
+                    }
                     approveLayers(db,body);
                     event="layers.approved";
                     change={{"schema",body.at("schema")},{"automatic",body.at("automatic")},{"tables",body.at("tables")}};
@@ -112,7 +136,7 @@ struct RequestContext {
                 auto sources=layerSchemas(db,schemas);
                 auto layers=Json::parse(catalog(ptr, schemas, std::nullopt));
                 std::set<std::pair<string,string>> live;
-                for(auto& layer:layers) live.emplace(str(layer,"schema"),str(layer,"table"));
+                for(auto& layer:layers) if(!layer.contains("database")) live.emplace(str(layer,"schema"),str(layer,"table"));
                 for(auto& s:sources["schemas"]) {
                     bool automatic=s.at("automatic");
                     if(!automatic && s.at("selected")==0) continue;
@@ -147,6 +171,15 @@ struct RequestContext {
         }
         auto data = Json::parse(dashboard(ptr, schemas));
         data["layerSources"]=layerSchemas(db,schemas);
+        data["databases"]=databaseChoices(db);
+        auto linked=db("SELECT id,definition->>'database',definition->>'schema',definition->>'table' "
+                       "FROM oneqgis.layer WHERE relation IS NULL");
+        Set visible;
+        for(auto &item:data.at("layers")) visible.insert(str(item,"id"));
+        Strings unavailable;
+        for(int i=0;i<linked.size();++i)
+            if(!visible.contains(linked.at(i))) unavailable.push_back(linked.at(i,1)+"."+linked.at(i,2)+"."+linked.at(i,3));
+        data["unavailableLinks"]=unavailable;
         data["plugins"] = pluginCatalog(db);
         data["connected"] = connected();
         data["oidc"] = oidcEnabled();
@@ -230,7 +263,7 @@ struct RequestContext {
             auto body=Json::parse(payload);
             auto spec=reviewLayer(db,user,ref,str(body,"proof"));
             body.erase("proof");
-            reply.data=holdOffline(ptr,spec.dump(),body.dump(),actor);
+            reply.data=holdOffline(reinterpret_cast<uintptr_t>(layerDatabase(db,spec).conn),spec.dump(),body.dump(),actor);
             event="offline.submitted";
         } else if (op == "projects") {
             Json items = Json::array();
@@ -263,8 +296,11 @@ struct RequestContext {
             for (auto &s : items)
                 s = describe(s, editable);
             reply.json({{"layers", items}});
-        } else if (op == "layer_sync")
-            reply.data = exchange(ptr, resolve(ptr, schemas, device, ref), payload, actor, editable);
+        } else if (op == "layer_sync") {
+            auto spec=resolve(ptr,schemas,device,ref);
+            auto source=layerDatabase(db,Json::parse(spec));
+            reply.data = exchange(reinterpret_cast<uintptr_t>(source.conn),spec,payload,actor,editable);
+        }
         else if (op == "layer_copy") {
             if (oidcEnabled()) allowCopy("");
             reply.binary(generate(db, describe(Json::parse(resolve(ptr, schemas, device, ref)), editable)));

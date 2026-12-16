@@ -16,7 +16,7 @@ string pending(uintptr_t conn, const Strings& projects, const string& actor) {
         {Json(projects).dump(),actor}).at();
 }
 
-string history(uintptr_t conn, const Strings& topics, const string& before, const string& visibility) {
+string history(uintptr_t conn, const Strings& topics, const string& before, const string& visibility,const string& start) {
     Transaction db(conn);
     require(!topics.empty(),"Missing project topic");
     // Keep complete transactions on one page even if the last one crosses the limit.
@@ -30,11 +30,9 @@ string history(uintptr_t conn, const Strings& topics, const string& before, cons
                      JOIN oneqgis.boundary deleted ON deleted.xid=gone.transaction_id
                      WHERE 'layer:'||gone.layer=topic AND gone.uid=ref AND gone.operation='DELETE'
                      AND deleted.stamp>=boundary.stamp)))
-        AND stamp<$2 AND stamp>=(
-            SELECT min(stamp) FROM oneqgis.timeline JOIN oneqgis.boundary USING(xid)
-            WHERE topic=$3 AND kind='project')
+        AND stamp<$2 AND stamp>=$3
         ORDER BY stamp DESC FETCH FIRST 200 ROWS WITH TIES) page)",
-        {Json(topics).dump(),before,topics.front(),visibility}).at();
+        {Json(topics).dump(),before,start,visibility}).at();
 }
 
 string preview(uintptr_t conn, const Json& spec, const string& at) {

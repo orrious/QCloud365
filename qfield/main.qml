@@ -908,7 +908,7 @@ Item {
                     height: 48
                     text: modelData.version
                         ? modelData.name
-                        : modelData.schema+"."+modelData.table+(root.copies[modelData.id]?" · cached":"")
+                        : (modelData.database ? modelData.database+"." : "")+modelData.schema+"."+modelData.table+(root.copies[modelData.id]?" · cached":"")
                     onClicked: modelData.version ? root.openProject(modelData) : root.openLayer(modelData)
                 }
             }

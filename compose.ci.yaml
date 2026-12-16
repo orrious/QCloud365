@@ -1,4 +1,7 @@
 services:
+  db:
+    volumes:
+      - ./ci/multidb-hba.conf:/etc/oneqgis-hba.conf:ro
   checks:
     build:
       context: .

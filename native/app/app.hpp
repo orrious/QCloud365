@@ -106,11 +106,17 @@ inline std::atomic<bool> running{true}, listening{false};
 void log(const string &event, Json fields = Json::object(), bool warning = false);
 using Connection = std::unique_ptr<PGconn, decltype(&PQfinish)>;
 Connection connect();
+Connection sourceConnection(const string &database);
+Json databaseChoices(Transaction db);
+Transaction sourceDatabase(Transaction db,const string &database);
+Json sourceSchemas(Transaction db);
+Json registerSource(Transaction db,const Json &body);
 inline void sql(PGconn *c, const string &query) {
     Rows result(PQexec(c, query.c_str()));
 }
 struct Session {
     Connection connection{nullptr, PQfinish};
+    std::map<string,Connection> sources;
     uintptr_t ptr;
     Session();
     ~Session();

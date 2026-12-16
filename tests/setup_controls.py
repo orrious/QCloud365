@@ -107,7 +107,7 @@ assert js("""(() => {
 })()""")
 print('PASS: new local and OpenID accounts default to enabled and editing preserves disabled accounts')
 assert js("""(() => {
- data={catalog:{schemas:['projects'],projects:[]},layers:[]};
+ data={catalog:{schemas:['projects'],projects:[]},layers:[],databases:{current:'oneqgis',names:['oneqgis','Fellsmere','Appenine']}};
  for(const id of ['firstProject','newProject']){
   el(id).click();
   if(!projectStart.open || editor.open)return false;
@@ -127,7 +127,8 @@ assert js("""(() => {
   if(path==='projects/sources')return body.schema?
     {projects:body.schema==='public'?[{schema:'public',name:'Routes',revision:'1'}]:[]}:
     {schemas:['projects','public']};
-  if(path==='layers'&&body.action==='browse')return {tables:[
+  if(path==='layers'&&body.action==='schemas')return {schemas:[{name:'public'}]};
+  if(path==='layers'&&body.action==='browse')return {tables:body.database==='oneqgis'?[]:[
    {table:'roads',oid:'21',reason:''},{table:'locked',oid:'22',reason:'Missing TRIGGER permission'}]};
   window.submitted=body;
   throw Error('Stop before save');
@@ -139,24 +140,35 @@ assert js("""(() => {
  return fields.querySelector('[type=file]').disabled;
 })()""")
 assert js("""(() => {
- const [,from,project,destination]=fields.querySelectorAll('select');
+ const [,database,from,project,destination]=fields.querySelectorAll('select');
  if(!project.disabled || destination.value!=='projects')return false;
+ database.value='Fellsmere';database.dispatchEvent(new Event('change'));
+ return true;
+})()""")
+assert js("""(() => {
+ const [,,from]=fields.querySelectorAll('select');
  from.value='public';from.dispatchEvent(new Event('change'));
  return from.value==='public';
 })()""")
 assert js("""(() => {
  if(fields.querySelector('input[type=text]').value!=='Routes copy')return false;
  el('confirm').click();
- return submitted.source.schema==='public' && submitted.source.name==='Routes' && submitted.schema==='projects';
+ return submitted.source.database==='Fellsmere' && submitted.source.schema==='public' && submitted.source.name==='Routes' && submitted.schema==='projects';
 })()""")
 print('PASS: project launchers, file and independent PostGIS source and destination schemas')
 js("""editor.close();data.layerSources={schemas:[{name:'public',automatic:false}],unavailable:[]};
 el('addLayers').click()""")
 assert js("""(() => {
+ if(!fields.textContent.includes('oneqgis.public'))return false;
+ const database=fields.querySelector('select');
+ database.value='Appenine';database.dispatchEvent(new Event('change'));
+ return true;
+})()""")
+assert js("""(() => {
  const [roads,locked,automatic]=fields.querySelectorAll('input');
  if(roads.disabled||!locked.disabled||automatic.checked)return false;
  roads.click();el('confirm').click();
- return submitted.action==='add'&&!submitted.automatic&&submitted.schema==='public'&&
+ return submitted.action==='add'&&submitted.database==='Appenine'&&!submitted.automatic&&submitted.schema==='public'&&
         submitted.tables.length===1&&submitted.tables[0].table==='roads';
 })()""")
 print('PASS: layer browser keeps automatic registration opt-in and disables ineligible tables')

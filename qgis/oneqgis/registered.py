@@ -11,6 +11,9 @@ from qgis.core import (QgsDataCollectionItem, QgsErrorItem, QgsFeature, QgsGeome
 from .outbox import Outbox
 
 
+def layer_name(spec):
+    return '.'.join(spec[key] for key in ('database', 'schema', 'table') if key in spec)
+
 def project_name(spec):
     return 'QC-'+str(uuid.UUID(spec['id']))+'.qgs'
 
@@ -55,7 +58,7 @@ def checkout(cache, spec, token, fetch):
 
 class LayerItem(QgsDataCollectionItem):
     def __init__(self,parent,provider,spec,fetch):
-        title = spec['schema']+'.'+spec['table']
+        title = layer_name(spec)
         super().__init__(parent,title,'oneqgis:/'+spec['id'],'oneqgis')
         self.spec,self.source,self.fetch = spec,provider,fetch
         self.setIconName('mIconDbSchema.svg')

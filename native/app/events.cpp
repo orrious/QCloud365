@@ -89,7 +89,7 @@ struct Client {
             refresh(db);
         } else if (auth.contains("layer")) {
             auto s = Json::parse(resolve(session.ptr, schemas, user.device, str(auth, "layer")));
-            name = str(s, "schema") + "." + str(s, "table");
+            name = s.value("database",string(PQdb(db.conn)))+"."+str(s, "schema") + "." + str(s, "table");
             topics.insert("layer:" + str(s, "id"));
         } else {
             permit(!oidcEnabled() && auth.contains("demo") && auth.at("demo") == true);
@@ -119,16 +119,58 @@ void broadcast(const string &topic) {
             }
         }
 }
+// Each PostgreSQL LISTEN is database-local. Forward only notifications for
+// layers actually registered from this database, never admin/session topics.
+void watchSource(std::stop_token stop,string name,Set topics) {
+    while(running && !stop.stop_requested()) {
+        try {
+            auto c=sourceConnection(name);
+            sql(c.get(),"LISTEN oneqgis");
+            // Catch up writes during a disconnect or the initial subscription.
+            for(auto &topic:topics) broadcast(topic);
+            while(running && !stop.stop_requested()) {
+                pollfd item{PQsocket(c.get()),POLLIN,0};
+                int n=poll(&item,1,500);
+                if(!n || (n<0 && errno==EINTR)) continue;
+                if(n<0 || !PQconsumeInput(c.get())) throw DatabaseError(nullptr);
+                Set messages;
+                while(auto msg=PQnotifies(c.get())) {
+                    if(topics.contains(msg->extra)) messages.insert(msg->extra);
+                    if(string(msg->extra)=="ddl") messages.insert("catalog");
+                    PQfreemem(msg);
+                }
+                for(auto &topic:messages) broadcast(topic);
+            }
+        } catch(...) {
+            log("source.listener_reconnect",{{"database",name}},true);
+            for(int i=0;i<20 && running && !stop.stop_requested();++i) std::this_thread::sleep_for(250ms);
+        }
+    }
+}
 void listenLoop() {
     while (running) {
         try {
             auto c = connect();
             sql(c.get(), "LISTEN oneqgis");
+            std::map<string,Set> linked;
+            std::map<string,std::jthread> watchers;
+            auto refresh=[&] {
+                Rows rows(PQexec(c.get(),"SELECT definition->>'database',id FROM oneqgis.layer WHERE relation IS NULL"));
+                std::map<string,Set> next;
+                for(int i=0;i<rows.size();++i) next[rows.at(i)].insert("layer:"+rows.at(i,1));
+                std::erase_if(watchers,[&](auto &pair){
+                    return !next.contains(pair.first) || next.at(pair.first)!=linked.at(pair.first);
+                });
+                for(auto &[name,topics]:next)
+                    if(!watchers.contains(name)) watchers.try_emplace(name,watchSource,name,topics);
+                linked=std::move(next);
+            };
             {
                 Session s;
                 scan(s.db());
                 s.commit();
             }
+            refresh();
             listening = true;
             wakePlugins();
             while (running) {
@@ -149,6 +191,7 @@ void listenLoop() {
                     s.commit();
                     messages.insert("catalog");
                 }
+                if(messages.contains("catalog")) refresh();
                 for (auto &topic : messages) {
                     if (topic == "jobs" || topic == "settings")
                         wakePlugins();

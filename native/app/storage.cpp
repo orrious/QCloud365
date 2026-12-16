@@ -8,6 +8,9 @@ namespace {
 std::mutex mutex, output;
 std::condition_variable cv;
 std::vector<Connection> idle;
+// A request borrows at most one transaction per source and never shares its
+// role settings or snapshots with another request.
+thread_local std::map<PGconn*,Session*> sessions;
 int opened = 0;
 int capacity() {
     static int value = std::stoi(env("ONEQGIS_POOL_SIZE", "12"));
@@ -51,6 +54,7 @@ Session::Session() {
             connection = connect();
         ptr = reinterpret_cast<uintptr_t>(connection.get());
         sql(connection.get(), "BEGIN;SET LOCAL statement_timeout='10s';SET LOCAL lock_timeout='3s'");
+        sessions.emplace(connection.get(),this);
     } catch (...) {
         lock.lock();
         --opened;
@@ -61,9 +65,15 @@ Session::Session() {
 void Session::commit() {
     if (PQtransactionStatus(connection.get()) != PQTRANS_INTRANS)
         throw DatabaseError(nullptr);
+    for(auto &[name,c]:sources) {
+        if(PQtransactionStatus(c.get())!=PQTRANS_INTRANS) throw DatabaseError(nullptr);
+        sql(c.get(),"COMMIT");
+    }
     sql(connection.get(), "COMMIT");
 }
 Session::~Session() {
+    sessions.erase(connection.get());
+    sources.clear();
     try {
         if (PQtransactionStatus(connection.get()) != PQTRANS_IDLE)
             sql(connection.get(), "ROLLBACK");
@@ -77,6 +87,27 @@ Session::~Session() {
     else
         --opened;
     cv.notify_one();
+}
+Transaction sourceDatabase(Transaction db,const string &database) {
+    if(database.empty() || database==PQdb(db.conn)) return db;
+    auto &sources=sessions.at(db.conn)->sources;
+    if(!sources.contains(database)) {
+        permit(db(R"(SELECT 1 FROM pg_catalog.pg_database WHERE datname::text=$1
+            AND NOT datistemplate AND datallowconn AND has_database_privilege(oid,'CONNECT'))",{database}).size());
+        Connection c=sourceConnection(database);
+        sql(c.get(),"BEGIN;SET LOCAL statement_timeout='10s';SET LOCAL lock_timeout='3s';"
+                    "SET LOCAL search_path=pg_catalog,public");
+        Transaction source(reinterpret_cast<uintptr_t>(c.get()));
+        require(source("SELECT current_database()=$1 AND current_user=$2",
+                       {database,PQuser(db.conn)}).at()=="t","Unexpected database or service login.");
+        require(source("SELECT 1 FROM pg_extension WHERE extname='postgis' AND extnamespace='public'::regnamespace").size(),
+                "This database requires PostGIS in the public schema.");
+        sources.emplace(database,std::move(c));
+    }
+    return Transaction(reinterpret_cast<uintptr_t>(sources.at(database).get()));
+}
+Transaction layerDatabase(Transaction db,const Json &spec) {
+    return sourceDatabase(db,spec.value("database",""));
 }
 Strings scan(Transaction db) {
     db("SELECT pg_advisory_xact_lock(365,3)");
@@ -117,6 +148,11 @@ void installSchema(Transaction db) {
     for (string path : {"layers/setup.sql", "layers/schema.sql", "layers/design.sql", "layers/timeline.sql",
                         "integrations/schema.sql"})
         sql(db.conn, file(path));
+    // Linked tables have no relation OID in this database.
+    db("ALTER TABLE oneqgis.layer ALTER COLUMN relation DROP NOT NULL");
+    db("CREATE TABLE IF NOT EXISTS oneqgis.layer_access ("
+       "device bigint REFERENCES oneqgis.device ON DELETE CASCADE,"
+       "layer uuid REFERENCES oneqgis.layer,PRIMARY KEY(device,layer))");
     pluginsInstall(db);
     sql(db.conn, file("layers/events.sql"));
     if (includes(projectSchemas,"oneqgis_projects")) {

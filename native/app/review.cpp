@@ -6,7 +6,7 @@ namespace qc {
 namespace {
 // Page by seven active UTC dates. Summarize dense quarters without transferring
 // their feature IDs. The ordinary history cursor still keeps transactions intact.
-Json calendar(Transaction db, const Strings &topics, const string &before,const string &visibility) {
+Json calendar(Transaction db, const Strings &topics, const string &before,const string &visibility,const string &start) {
     auto result = db(R"(
         WITH visible AS NOT MATERIALIZED (
             SELECT stamp,kind,actor,topic,ref, (stamp AT TIME ZONE 'UTC')::date AS day
@@ -18,8 +18,7 @@ Json calendar(Transaction db, const Strings &topics, const string &before,const 
                      JOIN oneqgis.boundary deleted ON deleted.xid=gone.transaction_id
                      WHERE 'layer:'||gone.layer=topic AND gone.uid=ref AND gone.operation='DELETE'
                      AND deleted.stamp>=boundary.stamp)))
-            AND stamp<$2 AND stamp>=(SELECT min(stamp) FROM oneqgis.timeline
-              JOIN oneqgis.boundary USING(xid) WHERE topic=$3 AND kind='project')
+            AND stamp<$2 AND stamp>=$3
         ), days AS (
             SELECT DISTINCT day FROM visible ORDER BY day DESC LIMIT 8
         ), page AS (
@@ -43,18 +42,19 @@ Json calendar(Transaction db, const Strings &topics, const string &before,const 
         SELECT coalesce(json_agg(item ORDER BY stamp DESC),'[]'),
           CASE WHEN (SELECT count(*) FROM days)>7 THEN
             to_char((SELECT min(day) FROM page),'YYYY-MM-DD')||'T00:00:00Z' ELSE '' END
-        FROM items)", {Json(topics).dump(), before, topics.front(),visibility});
+        FROM items)", {Json(topics).dump(), before, start,visibility});
     return {{"events", Json::parse(result.at())}, {"before", result.at(0, 1)}};
 }
 Json reviews(Transaction db, const User &u, const Project &p, const string &only = "") {
-    auto ptr = reinterpret_cast<uintptr_t>(db.conn);
-    Strings ids;
+    std::map<PGconn*,Strings> byDatabase;
+    byDatabase[db.conn]={};
     Json specs, issues = Json::array();
     for (auto &s : p.meta.at("layers")) {
-        ids.push_back(s.at("id"));
-        specs[ids.back()] = s;
+        byDatabase[layerDatabase(db,s).conn].push_back(s.at("id"));
+        specs[str(s,"id")] = s;
     }
-    for (auto issue : Json::parse(proposals(ptr, p.meta.at("id"), ids, only))) {
+    for (auto &[connection,ids]:byDatabase)
+    for (auto issue : Json::parse(proposals(reinterpret_cast<uintptr_t>(connection), p.meta.at("id"), ids, only))) {
         auto req = issue.at("request");
         issue.erase("request");
         if (req.contains("edit")) {
@@ -72,8 +72,9 @@ Json reviews(Transaction db, const User &u, const Project &p, const string &only
             auto spec = specs.at(str(req, "layer"));
             if (req.value("offline",false) && !spec.value("editable",false)) continue;
             // Never split an atomic proposal or disclose a hidden member to a reviewer.
-            if (spec.value("rls",false) && !canReview(db,spec,req.at("edits"))) continue;
-            auto rows = Json::parse(feature_state(ptr, spec.dump(), req.at("edits").dump(), !only.empty()));
+            auto source=layerDatabase(db,spec);
+            if (spec.value("rls",false) && !canReview(source,spec,req.at("edits"))) continue;
+            auto rows = Json::parse(feature_state(reinterpret_cast<uintptr_t>(source.conn), spec.dump(), req.at("edits").dump(), !only.empty()));
             Json version = Json::array();
             for (auto &row : rows)
                 version.push_back(row.at("rev"));
@@ -95,6 +96,15 @@ Json decide(Transaction db, const User &user, const Project &p, const Json &body
                 (choice == "proposal" || choice == "current"),
             "Invalid decision");
     auto request = Json{{"project", pid}, {"resolution", body}}.dump();
+    for(auto &spec:p.meta.at("layers")) {
+        if(!spec.contains("database")) continue;
+        auto source=layerDatabase(db,spec);
+        if(source("SELECT 1 FROM oneqgis.feature_conflict WHERE layer=$1 AND proposal->>'id'=$2",
+                  {spec.at("id"),proposal}).size()) {
+            ptr=reinterpret_cast<uintptr_t>(source.conn);
+            break;
+        }
+    }
     auto prior = begin_review(ptr, user.actor, request).first;
     if (!prior.empty())
         return Json::parse(prior);
@@ -143,7 +153,6 @@ string readOnlySnapshot(Transaction db, const Json &layers, const string &xml, c
 }
 
 void timeline(Transaction db, const User &u, const Route &route, const Json &body, Reply &reply) {
-    auto ptr = reinterpret_cast<uintptr_t>(db.conn);
     bool deciding = route.endpoint == "project_resolve";
     auto p = project(db, u, route.ref, deciding);
     if (deciding) {
@@ -179,26 +188,50 @@ void timeline(Transaction db, const User &u, const Route &route, const Json &bod
         entries[keys.back()] = Json::parse(actions.at(i, 1));
     }
     if (!body.contains("at")) {
-        Strings topics = {p.topic, "review:" + route.ref};
+        std::map<PGconn*,Strings> groups;
+        groups[db.conn]={p.topic, "review:" + route.ref};
         for (auto &s : p.meta.at("layers"))
-            topics.push_back("layer:" + str(s, "id"));
+            groups[layerDatabase(db,s).conn].push_back("layer:" + str(s, "id"));
         Json visibility = Json::object();
         for (auto &s : p.meta.at("layers"))
             if (s.value("rls",false))
-                visibility["layer:"+str(s,"id")] = Json::parse(visibleKeys(db,s));
+                visibility["layer:"+str(s,"id")] = Json::parse(visibleKeys(layerDatabase(db,s),s));
         auto before = body.contains("before") ? timestamp(db, str(body, "before")) : now;
-        if (body.value("calendar", false)) {
-            auto page = calendar(db, topics, before,visibility.dump());
-            page["now"] = now;
-            page["actions"] = keys;
-            page["conflicts"] = reviews(db, u, p);
-            reply.json(page);
-            return;
+        auto start=db("SELECT coalesce(min(stamp),'infinity') FROM oneqgis.timeline JOIN oneqgis.boundary USING(xid) "
+                      "WHERE topic=$1 AND kind='project'",{p.topic}).at();
+        bool grouped=body.value("calendar",false);
+        Json events=Json::array();
+        string cursor;
+        for(auto &[connection,topics]:groups) {
+            auto ptr=reinterpret_cast<uintptr_t>(connection);
+            if(grouped) {
+                auto page=calendar(Transaction(ptr),topics,before,visibility.dump(),start);
+                cursor=std::max(cursor,str(page,"before"));
+                for(auto &event:page.at("events")) events.push_back(std::move(event));
+            } else {
+                auto page=Json::parse(history(ptr,topics,before,visibility.dump(),start));
+                for(auto &event:page) events.push_back(std::move(event));
+            }
         }
-        reply.json({{"now", now},
-                    {"actions", keys},
-                    {"events", Json::parse(history(ptr, topics, before,visibility.dump()))},
-                    {"conflicts", reviews(db, u, p)}});
+        std::stable_sort(events.begin(),events.end(),[](const Json &a,const Json &b){return a.at("at")>b.at("at");});
+        // A source can have a shorter page. Keep all sources on the same
+        // date/transaction boundary so the next cursor cannot skip events.
+        size_t count=0;
+        Set dates;
+        for(auto &event:events) {
+            auto at=str(event,"at");
+            if(grouped) {
+                auto day=at.substr(0,10);
+                if(day<cursor.substr(0,10)) break;
+                if(dates.size()==7 && !dates.contains(day)) { cursor=*dates.begin()+"T00:00:00Z"; break; }
+                dates.insert(day);
+            } else if(count>=200 && event.at("at")!=events.at(count-1).at("at")) break;
+            ++count;
+        }
+        events.erase(events.begin()+count,events.end());
+        Json page={{"now",now},{"actions",keys},{"events",events},{"conflicts",reviews(db,u,p)}};
+        if(grouped) page["before"]=cursor;
+        reply.json(page);
         return;
     }
     auto at = timestamp(db, str(body, "at"));
@@ -215,7 +248,7 @@ void timeline(Transaction db, const User &u, const Route &route, const Json &bod
         return;
     }
     for (auto &s : layers)
-        s["features"] = Json::parse(preview(ptr, s, at));
+        s["features"] = Json::parse(preview(reinterpret_cast<uintptr_t>(layerDatabase(db,s).conn), s, at));
     Json snapshot = {{"at", at}, {"layers", std::move(layers)}, {"xml", xml}};
     if (!body.contains("entry")) {
         reply.json(snapshot);

@@ -15,11 +15,6 @@ CREATE TABLE IF NOT EXISTS oneqgis.layer_source (
 -- A write-only submission proof is bound to an author and layer. It grants
 -- neither read access nor permission to mutate a source table.
 ALTER TABLE oneqgis.layer ADD COLUMN IF NOT EXISTS review_secret uuid NOT NULL DEFAULT gen_random_uuid();
-CREATE TABLE IF NOT EXISTS oneqgis.layer_access (
-    device bigint REFERENCES oneqgis.device ON DELETE CASCADE,
-    layer uuid REFERENCES oneqgis.layer,
-    PRIMARY KEY(device,layer)
-);
 CREATE TABLE IF NOT EXISTS oneqgis.feature_history (
     layer uuid REFERENCES oneqgis.layer,
     uid text NOT NULL,

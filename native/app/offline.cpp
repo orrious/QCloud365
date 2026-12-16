@@ -38,14 +38,27 @@ Json accessStatus(Transaction db,const User &u,const Json &body) {
                 FROM oneqgis.layer l JOIN pg_class c ON c.oid=l.relation
                 JOIN oneqgis.identity_session i ON i.session_id=$2 WHERE l.id=$1)",
                 {id,to_string(u.device)});
-            result[id]={{"state",row.size() && row.at()=="t" ? "revoked":"unavailable"}};
+            bool revoked=row.size() && row.at()=="t";
+            auto link=db("SELECT definition,i.role_name FROM oneqgis.layer l JOIN oneqgis.identity_session i "
+                         "ON i.session_id=$2 WHERE l.id=$1 AND l.relation IS NULL",{id,to_string(u.device)});
+            if(link.size()) {
+                auto spec=Json::parse(link.at());
+                auto source=layerDatabase(db,spec);
+                auto denied=source(R"(SELECT NOT (has_database_privilege($1::name,current_database(),'CONNECT')
+                    AND has_schema_privilege($1::name,c.relnamespace,'USAGE') AND has_table_privilege($1::name,c.oid,'SELECT')
+                    AND NOT pg_has_role($1::name,c.relowner,'USAGE')) FROM pg_class c
+                    JOIN pg_database d ON d.datname=current_database() WHERE c.oid=$2 AND d.oid=$3)",
+                    {link.at(0,1),spec.at("sourceOid"),spec.at("databaseOid")});
+                revoked=denied.size() && denied.at()=="t";
+            }
+            result[id]={{"state",revoked ? "revoked":"unavailable"}};
             continue;
         }
         auto &spec=catalogById.at(id);
         Json removed=Json::array();
         string visibility;
         if (spec.value("rls",false)) {
-            auto keys=visibleKeys(db,spec);
+            auto keys=visibleKeys(layerDatabase(db,spec),spec);
             visibility=hash(keys);
             auto visible=Json::parse(keys);
             for (auto &uid : known) {
