@@ -10,12 +10,16 @@ from threading import Thread
 from urllib.request import Request, urlopen
 
 import psycopg2
+
+# Use literal shell-like text in both passwords for the real browser flow.
+# The generated portion keeps each disposable test run independent.
+os.environ['TEST_ADMIN_SECRET'] = secrets.token_hex(20) + '$USER${HOME}$$'
 from admin_smoke import setup_login, call, test_secret
 
 assert os.environ['PGDATABASE'] == 'postgres'
 assert os.environ['PGHOST'].startswith('/tmp/') and os.environ['PGHOST']==os.environ['REPLAY_DIR']
 assert os.environ['PUBLIC_URL']=='https://127.0.0.1:8765'
-admin_secret = secrets.token_urlsafe(22)
+admin_secret = '$PGUSER${NAME}$$' + secrets.token_urlsafe(22) + '$'
 fallback_secret = secrets.token_urlsafe(22)
 with psycopg2.connect('') as conn, conn.cursor() as c:
     c.execute("CREATE ROLE wizard_admin LOGIN SUPERUSER PASSWORD %s",(admin_secret,))
@@ -211,4 +215,4 @@ with TemporaryDirectory() as work:
         assert c.fetchone()==('wizard_app',)
         c.execute("SELECT evtname FROM pg_event_trigger WHERE evtname='oneqgis_schema_change'")
         assert c.fetchone()
-print('PASS: password before PostGIS, session rotation, restart, existing admin preservation, browser review and mTLS diagnostics')
+print('PASS: literal dollar signs in admin and setup passwords, password before PostGIS, session rotation, restart, existing admin preservation, browser review and mTLS diagnostics')
