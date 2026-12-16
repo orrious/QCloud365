@@ -30,10 +30,12 @@ with psycopg2.connect('') as conn, conn.cursor() as c:
 
 
 @contextmanager
-def server(path, cert='wizard_app', key=None):
+def server(path, cert='wizard_app', key=None, import_dir=None):
     env = dict(os.environ,ONEQGIS_DATABASE_FILE=str(path),PGSSLROOTCERT='/tmp/test-tls/ca.crt',
                PGSSLCERT=f'/tmp/test-tls/{cert}.crt', PGSSLKEY=str(Path('/tmp/test-tls') / f'{key or cert}.key'),
                PGPASSWORD=fallback_secret)
+    if import_dir:
+        env.update(PGSSLCERT=str(import_dir/'client.crt'),PGSSLKEY=str(import_dir/'client.key'))
     with subprocess.Popen(['./oneqgis-server'],env=env,stdout=subprocess.PIPE,text=True) as proc:
         records=[]
         reader=None
@@ -369,5 +371,8 @@ with TemporaryDirectory() as work:
     hba.write_bytes(old_hba)
     change_ca('/tmp/test-tls/ca.crt')
     local.close()
+    from staged_hba import exercise
+    for manual in (False,True):
+        exercise(work,server,password,change_admin,test_secret,setup_login,admin_secret,fallback_secret,manual)
     print('PASS: generated mTLS, staged include, admin command, retry, activation and restart')
 print('PASS: literal dollar signs in admin and setup passwords, password before PostGIS, session rotation, restart, existing admin preservation, browser review and mTLS diagnostics')

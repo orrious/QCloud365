@@ -58,6 +58,8 @@ string pem(X509 *cert, EVP_PKEY *key = nullptr) {
     return string(p,size);
 }
 
+} // namespace
+
 // Publish a complete private bundle once. Retries and app restarts reuse the
 // same identity. Neither the issuer key nor the client key goes to PostgreSQL.
 void generate(const string &base, const string &role, const string &cluster) {
@@ -94,6 +96,12 @@ void validateBundle(const string &base, const string &role) {
     Key key(bio ? PEM_read_bio_PrivateKey(bio.get(),nullptr,noPassword,nullptr) : nullptr,EVP_PKEY_free);
     char cn[65]={};
     require(ca && client && key && X509_check_ca(ca.get())>0 &&
+            trim(file(base+"/ca.crt"))==trim(pem(ca.get())) &&
+            X509_NAME_entry_count(X509_get_subject_name(client.get()))==1 &&
+            X509_check_issued(ca.get(),client.get())==X509_V_OK &&
+            X509_check_purpose(client.get(), X509_PURPOSE_SSL_CLIENT, 0)==1 &&
+            X509_cmp_current_time(X509_get0_notBefore(ca.get()))<0 &&
+            X509_cmp_current_time(X509_get0_notAfter(ca.get()))>0 &&
             X509_verify(client.get(),X509_get0_pubkey(ca.get()))==1 &&
             X509_check_private_key(client.get(),key.get())==1 &&
             X509_NAME_get_text_by_NID(X509_get_subject_name(client.get()),NID_commonName,cn,sizeof cn)==int(role.size()) &&
@@ -102,7 +110,7 @@ void validateBundle(const string &base, const string &role) {
             "The generated client identity is invalid or expired. Check the configuration volume.");
 }
 
-string command(const string &hba, const string &include, const string &suffix) {
+static string command(const string &hba, const string &include, const string &suffix) {
     // All substitutions are restricted to a safe path alphabet or generated hex.
     return "docker exec -i -u postgres postgis sh -se <<'ONEQGIS_HBA'\n"
         "file='" + hba + "'\n"
@@ -134,7 +142,6 @@ void publish(Transaction db, const string &name, const string &contents) {
     require(db("SELECT pg_catalog.pg_read_file($1,0,65536)=$2",{name,contents}).at()=="t",
             "The staged PostgreSQL file has changed. Have your DBA review it.");
 }
-} // namespace
 
 Json managedCertificate(PGconn *server, const Json &runtime, bool exists, bool apply, Strings &issues) {
     string role = str(runtime,"user"), name = str(runtime,"database"), base = credentialBase(runtime);

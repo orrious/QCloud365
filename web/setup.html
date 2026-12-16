@@ -3,7 +3,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Set up the administrator · oneQGIS</title>
-<style>/* THEME */</style>
+<style>/* THEME */
+.password{position:relative}
+#password{padding-right:50px}
+#reveal{position:absolute;right:1px;top:1px;width:44px;height:calc(100% - 2px);padding:10px;justify-content:center}
+#reveal svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+#reveal[aria-pressed=false] .slash{display:none}
+</style>
 <header><!-- BRAND --><strong>oneQGIS</strong> Administration</header>
 <main class="card account">
 <section id="setup">
@@ -11,7 +17,12 @@
 <p>Replace the temporary password for the local <strong>admin</strong> account. You’ll use it to sign in to oneQGIS management.</p>
 <form method="post" action="/admin/setup">
 <label for="password">New admin password</label>
+<div class="password">
 <input id="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required aria-describedby="length">
+<button type="button" id="reveal" aria-label="Show password" aria-pressed="false" aria-controls="password">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3L21 21"/></svg>
+</button>
+</div>
 <small id="length">Use at least 12 characters. Choose a different password from the temporary one.</small>
 <label for="again">Confirm new password</label>
 <input id="again" type="password" autocomplete="new-password" required>
@@ -29,7 +40,16 @@
 <script>
 const form=document.querySelector('form');
 const error=document.querySelector('#error');
-const button=form.querySelector('button');
+const button=form.querySelector('button[type=submit]');
+const field=document.querySelector('#password'),reveal=document.querySelector('#reveal');
+function showPassword(visible){
+  field.type=visible?'text':'password';
+  reveal.setAttribute('aria-pressed',String(visible));
+  reveal.setAttribute('aria-label',visible?'Hide password':'Show password');
+}
+reveal.onclick=()=>showPassword(field.type==='password');
+window.addEventListener('pagehide',()=>showPassword(false));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)showPassword(false)});
 form.addEventListener('submit',async event=>{
   event.preventDefault();
   const password=document.querySelector('#password').value;
@@ -50,6 +70,7 @@ form.addEventListener('submit',async event=>{
     }else if(!response.ok){
       error.textContent=(await response.json()).error||'Unable to save the password. Try again.';
     }else{
+      showPassword(false);
       form.reset();
       if((await response.json()).databaseSetup){
         location.replace('/');

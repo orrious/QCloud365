@@ -19,7 +19,7 @@ string field(const Json &body, const char *key, size_t limit) {
 Json connectionFields(const Json &body) {
     require(!body.contains("password"), "Choose a runtime authentication method.");
     auto auth = body.value("auth","mounted");
-    require(auth=="mounted" || auth=="managed" || auth=="existing" || auth=="create",
+    require(auth=="mounted" || auth=="managed" || auth=="restart" || auth=="existing" || auth=="create",
             "Invalid runtime authentication method.");
     string hostName = field(body, "host", 253), port = field(body, "port", 5);
     require(std::regex_match(hostName, std::regex("[a-zA-Z0-9.:-]+")) &&
@@ -120,10 +120,10 @@ const char *setupFailure(PGconn *connection, bool maintenance) {
 Connection openDatabase(const Json &config, const string &setupPassword, bool maintenance = false) {
     const bool runtime = setupPassword.empty();
     const auto mode = config.value("auth","mounted");
-    const bool cert = runtime && (mode=="managed" || mode=="mounted");
+    const bool cert = runtime && (mode=="managed" || mode=="restart" || mode=="mounted");
     string crt=clientCert, key=clientKey, password=setupPassword;
     if (cert && mode=="mounted") requireClientFiles();
-    if (cert && mode=="managed") {
+    if (cert && (mode=="managed" || mode=="restart")) {
         crt=credentialBase(config)+"/client.crt";
         key=credentialBase(config)+"/client.key";
     }
@@ -334,9 +334,28 @@ Json databaseWizard(const Request &request, const Json &body, Json &audit) {
         config["runtimePassword"]=field(body,"runtimePassword",512);
     else require(!body.contains("runtimePassword"), "Unexpected runtime password.");
     auto action = body.value("action", "");
-    require(action == "check" || action == "initialize", "Check the database before initializing.");
-    auto result = prepare(body, config, action == "initialize", audit);
-    if (action == "check" || result.contains("command")) return result;
+    if (config.value("auth","mounted")=="restart") {
+        auto openSetup = [&] {
+            Json setup=config;
+            setup["user"]=field(body,"setupUser",63);
+            require(setup["user"]!=config["user"],"Use separate setup and runtime accounts.");
+            setup["database"]=field(body,"maintenance",63);
+            return openDatabase(setup,field(body,"setupPassword",512),true);
+        };
+        auto result=restartWizard(body,config,openSetup,audit);
+        if (!result.empty()) return result;
+        // Only a verified restart and two fresh certificate logins reach installation.
+        Json confirmed=body;
+        auto checked=prepare(body,config,false,audit);
+        require(checked["plan"]["roleExists"] && checked["plan"]["databaseExists"],
+                "The staged role or database disappeared.");
+        confirmed["plan"]=checked["plan"];
+        prepare(confirmed,config,true,audit);
+    } else {
+        require(action == "check" || action == "initialize", "Check the database before initializing.");
+        auto result = prepare(body, config, action == "initialize", audit);
+        if (action == "check" || result.contains("command")) return result;
+    }
     audit["setup_step"] = "verifying the runtime login";
     auto candidate = databaseConnection(config);
     sql(candidate.get(), "BEGIN; SET LOCAL statement_timeout='10s'; SET LOCAL lock_timeout='3s'");

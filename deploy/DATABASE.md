@@ -9,9 +9,14 @@ The setup account is separate from both the local administrator and the runtime 
 | Authentication | Select | What to supply |
 | --- | --- | --- |
 | Mutual TLS | Generate in oneQGIS (default) | A new dedicated runtime role name and a PostgreSQL setup superuser |
+| Mutual TLS | Stage a new HBA | PostgreSQL 18, an approved outage, a protected backup and independent recovery access |
 | Mutual TLS | Use mounted certificate | Client files and a matching PostgreSQL certificate rule |
 | Username and password | Use an existing login | The runtime role and its current password |
 | Username and password | Create a new login | An unused runtime role name. The setup login needs CREATEROLE. |
+
+### Staged HBA with maintenance restart
+
+[Staged HBA setup](STAGED-HBA.md) is an additional opt-in workflow for self-managed PostgreSQL 18. It leaves the original HBA unedited. The restart disconnects every client and requires independent recovery access.
 
 ### Generated mutual TLS
 

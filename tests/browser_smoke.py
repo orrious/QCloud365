@@ -118,7 +118,7 @@ if setup:
                 select('method','mtls');
                 select('certificate','mounted');
                 const setupFields=['setupUser','setupPassword','user'].map(id=>document.getElementById(id));
-                if(document.querySelector('input[type=checkbox]') ||
+                if([...document.querySelectorAll('input[type=checkbox]')].some(c=>!c.closest('[hidden]')) ||
                    !setupFields.every(field=>field.required && !field.closest('[hidden]')) ||
                    document.getElementById('maintenance').value!=='postgres' ||
                    document.getElementById('maintenance').closest('details,[hidden]') ||
@@ -128,6 +128,26 @@ if setup:
             }
             for(const [name,value] of Object.entries(%s)){
                 document.getElementById(name).value=value;
+            }
+            if(document.getElementById('password')){
+                const field=document.getElementById('password'),eye=document.getElementById('reveal');
+                const original=field.value,valid=field.validity.valid;
+                if(!eye || eye.type!=='button' || field.type!=='password' || eye.tabIndex!==0)
+                    throw new Error('Bad reveal control');
+                for(const pointerType of ['mouse','touch']){
+                    eye.focus();
+                    eye.dispatchEvent(new PointerEvent('click',{pointerType,bubbles:true}));
+                    if(eye.getAttribute('aria-label')!=='Hide password' || field.type!=='text' ||
+                       field.value!==original || field.validity.valid!==valid)
+                        throw new Error('Reveal changed the password or validation');
+                    eye.click();
+                    if(eye.getAttribute('aria-label')!=='Show password' || field.type!=='password' ||
+                       field.value!==original || field.validity.valid!==valid)
+                        throw new Error('Failed to mask');
+                }
+                eye.click();
+                window.dispatchEvent(new Event('pagehide'));
+                if(field.type!=='password')throw new Error('Password still visible on page exit');
             }
             document.querySelector('button[type=submit]').click();""" % json.dumps(fields))
     page.loadFinished.connect(submit)

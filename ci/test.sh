@@ -39,7 +39,8 @@ timeout 300 xvfb-run -a -s '-screen 0 1080x760x24 -nolisten tcp' python3 tests/r
 
 export PUBLIC_URL=https://127.0.0.1:8765
 export TLS_CERT=/tmp/test-tls/server.crt TLS_KEY=/tmp/test-tls/server.key
-PGDATABASE=postgres REPLAY_DIR="$work" timeout 110 python3 tests/database_setup.py
+QTWEBENGINE_DISABLE_SANDBOX=1 timeout 30 xvfb-run -a python3 tests/setup_controls.py
+PGDATABASE=postgres REPLAY_DIR="$work" timeout 180 python3 tests/database_setup.py
 bash ci/qgis-server-plugin.sh
 PGDATABASE=oneqgis_identity_test timeout 90 python3 tests/dex_smoke.py
 export PGDATABASE=oneqgis_test

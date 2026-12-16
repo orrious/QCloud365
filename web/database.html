@@ -16,6 +16,17 @@ code{overflow-wrap:anywhere}
 #instruction{padding:16px;border-left:4px solid var(--orange);background:#fff8ed;margin-top:16px}
 pre{overflow:auto;padding:12px;background:#26332e;color:white;max-height:240px;font-size:13px}
 #copy{background:white}
+#stage{padding:16px;border-left:4px solid var(--green);background:#f2f7ee;margin-bottom:16px}
+#stage h2{margin-top:5px}
+#overview{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+#stage .actions{margin:12px 0}
+#stage button[aria-pressed=true]{color:white;background:var(--green)}
+#stage button:disabled{opacity:.55;cursor:not-allowed}
+#stage .check{display:block;margin:12px 0}
+#stage label input[type=checkbox]{width:auto}
+#stageProgress{accent-color:var(--green);width:100%}
+#restartHelp{margin-bottom:14px}
+#stage small{margin:8px 0}
 #instruction p:last-child{margin-bottom:0}
 #backup{font-family:monospace}
 #review{border-left:4px solid var(--green);background:#f1f8f1;padding:16px}
@@ -57,6 +68,7 @@ ul{padding-left:20px;margin:8px 0}
 <label id="certOptions">Client certificate
 <select id="certificate">
 <option value="managed">Generate in oneQGIS</option>
+<option value="restart">Stage a new HBA · restart required</option>
 <option value="mounted">Use mounted certificate</option>
 </select></label>
 <label id="accountOptions" hidden>PostgreSQL account
@@ -70,6 +82,18 @@ ul{padding-left:20px;margin:8px 0}
 <label id="passwordField" hidden>Runtime password<input type="password" id="runtimePassword" maxlength="512" autocomplete="new-password"></label>
 </div>
 <small id="managedHelp">Enter an unused login name. The setup account must be a PostgreSQL superuser. If PostgreSQL has no client CA, oneQGIS can generate one and issue a client certificate. You’ll get a command to update <code>pg_hba.conf</code>.</small>
+<div id="restartHelp" hidden>
+<p><strong>Self-managed PostgreSQL 18 only.</strong> A restart disconnects all clients. The original HBA stays in place. You need a setup superuser, a protected backup, controlled server directories and independent recovery access if PostgreSQL cannot start.</p>
+<div class="pair">
+<label>Who manages PostgreSQL?
+<select id="platform"><option value="dba">DBA or unknown</option><option value="docker">Docker</option><option value="systemd">systemd</option><option value="restricted">Restricted provider</option></select></label>
+<label id="instanceField" hidden>Container or service unit name<input id="instance" maxlength="127" spellcheck="false"></label>
+<label>Protected configuration backup location<input id="backupPath" maxlength="900" placeholder="Absolute path for the recovery sheet" spellcheck="false"></label>
+<label>Approved source CIDR<input id="cidr" maxlength="54" placeholder="Default to the observed peer only" spellcheck="false"></label>
+</div>
+<label><input type="checkbox" id="usePki">Stage the public CA beside the server certificate in an approved writable directory</label>
+<small>Otherwise use the PostgreSQL data directory. Keep the data directory and certificate directory persistent. Leave backup and instance blank to resume an existing plan with the same connection details.</small>
+</div>
 <small id="mountedHelp" hidden>Mount <code>client.crt</code> and <code>client.key</code> using <code>ONEQGIS_POSTGIS_CERT_DIR</code> in Docker. PostgreSQL must authenticate this login by certificate.</small>
 <small id="existingHelp" hidden>Use a non-administrative login with SCRAM authentication. oneQGIS saves the runtime password in a private file on the configuration volume and leaves the PostgreSQL password unchanged.</small>
 <small id="createHelp" hidden>The setup account creates this login with a random SCRAM password. oneQGIS saves it in a private file on the configuration volume. The server must allow SCRAM for the new login.</small>
@@ -88,6 +112,31 @@ ul{padding-left:20px;margin:8px 0}
 <pre id="command" tabindex="0"></pre>
 <button type="button" id="copy">Copy command</button>
 <p>The command backs up the current rules to <span id="backup"></span> and puts the oneQGIS include first. Verify and reload only after reviewing other pending PostgreSQL changes. If verification fails, review the backup with your DBA.</p>
+</section>
+<section id="stage" hidden aria-live="polite">
+<small id="stageLabel"></small><progress id="stageProgress" max="7"></progress>
+<h2 id="stageTitle"></h2>
+<p id="stageDetail"></p>
+<details open><summary>Reviewed cluster and files</summary><p id="overview"></p></details>
+<div class="actions">
+<button type="button" id="manual">Show me the commands</button>
+<button type="button" id="automatic">Have oneQGIS do it</button>
+</div>
+<small id="blocked"></small>
+<div id="preview" hidden>
+<strong id="commandKind"></strong>
+<pre id="operations" tabindex="0"></pre>
+<button type="button" id="copyStage">Copy instructions</button>
+</div>
+<div class="actions">
+<button type="button" id="sheet">Download recovery sheet</button>
+<button type="button" id="recover">Recovery options</button>
+<button type="button" id="reloadStage">Refresh plan</button>
+<button type="button" id="watch">Check automatically for up to a minute</button>
+<button type="button" id="back">Return to setup</button>
+<button type="button" id="rescue" class="danger">Request independent recovery</button>
+</div>
+<label class="check"><input type="checkbox" id="confirmed"><span id="agreement"></span></label>
 </section>
 <div id="error" role="alert"></div>
 <p id="status" role="status"></p>
@@ -109,9 +158,83 @@ ul{padding-left:20px;margin:8px 0}
 </main>
 <script>
 const $=id=>document.getElementById(id),form=document.querySelector('form'),submit=form.querySelector('button[type=submit]');
-let plan=null;
+let plan=null,stage=null,choice='',saved=false,busy=false;
+const recovery=()=>stage?.step===7;
+function choose(method){
+ choice=method;
+ $('preview').hidden=!method||(stage.step===4&&!saved);
+ $('manual').setAttribute('aria-pressed',String(method==='manual'));
+ $('automatic').setAttribute('aria-pressed',String(method==='automatic'));
+ $('confirmed').checked=false;
+ submit.textContent=method==='automatic'?(recovery()?'Restore SQL settings':stage.step===6?'Verify and initialize':'Authorize and continue'):
+   stage.step===5?'Check again':stage.step===6?'Verify and initialize':'Verify and continue';
+ enable();
+}
+function enable(){
+ submit.disabled=busy || !!(stage && (!choice || !$('confirmed').checked || (stage.step===4&&!saved)));
+ for(const b of $('stage').querySelectorAll('button'))b.disabled=busy;
+ $('automatic').disabled=busy||!!stage?.blocked;
+ $('rescue').disabled=busy||!$('confirmed').checked||stage?.phase==='rescue_requested';
+}
+function showStage(value){
+ stage=value;saved=false;
+ const n=stage.step;
+ $('stage').hidden=false;
+ $('review').hidden=true;
+ $('stageLabel').textContent='Stage '+n+' of 7 · '+stage.phase.replaceAll('_',' ');
+ $('stageProgress').value=n;
+ $('stageTitle').textContent=stage.title;
+ $('stageDetail').textContent=stage.detail;
+ $('overview').textContent=stage.summary;
+ $('recover').hidden=n<3||recovery();
+ $('watch').hidden=n!==5;
+ $('back').hidden=!recovery()||stage.phase==='restore_restart_required';
+ $('rescue').hidden=!recovery()||!stage.manager;
+ $('blocked').textContent=stage.blocked||(recovery()&&!stage.manager?'If SQL is offline, only your independent DBA can recover this cluster.':'');
+ $('commandKind').textContent=['','Read-only SQL','Local certificate instructions and SQL','psql staging script','SQL outside a transaction','Host or provider operation','Setup and runtime SQL','Recovery procedure'][n];
+ $('operations').textContent=stage.commands;$('copyStage').textContent='Copy instructions';
+ $('agreement').textContent=n===1?'I verified the cluster, controlled directories, backup, maintenance window and independent recovery access.':
+   n===4?'I saved the recovery sheet and approve these cluster settings and the reload.':
+   n===5?'I confirm the maintenance window and understand that all clients disconnect.':
+   n===7?'I reviewed the restore plan and authorize the selected recovery action.':
+   n===6?'I approve login activation and oneQGIS database initialization.':'I reviewed the selected operations and authorize this step.';
+ $('status').textContent=n===4?'Download the recovery sheet before applying these settings.':'Choose how to complete this stage.';
+ choose('');
+ $('stage').scrollIntoView({block:'start'});
+}
+$('manual').onclick=()=>choose('manual');
+$('automatic').onclick=()=>choose('automatic');
+$('confirmed').onchange=enable;
+$('copyStage').onclick=async()=>{
+ try{await navigator.clipboard.writeText(stage.commands);$('copyStage').textContent='Copied'}
+ catch{window.getSelection().selectAllChildren($('operations'));$('copyStage').textContent='Selected · copy with keyboard'}
+};
+$('sheet').onclick=()=>{
+ const url=URL.createObjectURL(new Blob([stage.sheet],{type:'text/plain'}));
+ const a=document.createElement('a');a.href=url;a.download='oneqgis-recovery.txt';a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),5000);saved=true;if(choice)$('preview').hidden=false;enable();
+};
+$('watch').onclick=async()=>{
+ const waiting=stage;
+ $('watch').hidden=true;
+ const until=Date.now()+60000;
+ for(let delay=1000;stage===waiting && Date.now()<until && !$('setup').hidden;delay=Math.min(delay*2,12000)){
+  if(!busy)await send('verify');
+  if(stage!==waiting || $('setup').hidden)return;
+  $('status').textContent='Restart unconfirmed. Waiting to check again…';
+  await new Promise(done=>setTimeout(done,delay));
+ }
+ if(stage===waiting){
+  $('watch').hidden=false;
+  $('status').textContent='Automatic checks stopped. Review the PostgreSQL logs or use Recovery options.';
+ }
+};
+$('recover').onclick=()=>send('recovery');
+$('reloadStage').onclick=()=>send(recovery()?'recovery':'check');
+$('back').onclick=()=>send('check');
+$('rescue').onclick=()=>{if(confirm('Ask the authorized supervisor to restore this cluster independently?'))send('rescue')};
 function clearReview(){
- plan=null;$('review').hidden=true;$('instruction').hidden=true;$('error').textContent='';$('status').textContent='';
+ plan=null;stage=null;$('stage').hidden=true;enable();$('review').hidden=true;$('instruction').hidden=true;$('error').textContent='';$('status').textContent='';
  submit.textContent='Check database';
 }
 function mode(){
@@ -119,14 +242,15 @@ function mode(){
 }
 function fields(){
  const cert=$('method').value==='mtls',existing=mode()==='existing';
+ $('instanceField').hidden=!['docker','systemd'].includes($('platform').value);
  $('certOptions').hidden=!cert;$('accountOptions').hidden=cert;
  $('passwordField').hidden=!existing;$('runtimePassword').required=existing;
  $('runtimePassword').disabled=!existing;
  if(!existing)$('runtimePassword').value='';
- for(const option of ['managed','mounted','existing','create'])$(option+'Help').hidden=option!==mode();
+ for(const option of ['managed','mounted','existing','create','restart'])$(option+'Help').hidden=option!==mode();
 }
 fields();
-form.oninput=()=>{clearReview();fields()};
+form.oninput=event=>{if(!event.target.closest('#stage')){clearReview();fields()}};
 form.onchange=fields;
 $('copy').onclick=async()=>{
  try{await navigator.clipboard.writeText($('command').textContent);$('copy').textContent='Copied'}
@@ -177,28 +301,42 @@ $('signIn').onsubmit=async event=>{
   if(response.ok){
    $('resume').hidden=true;$('setup').hidden=false;
    $('status').textContent='Signed in. Review the form and select '+submit.textContent+' to continue.';
-   submit.focus();
+   if(submit.disabled)$('manual').focus();else submit.focus();
    return;
   }
   $('signInError').textContent=response.status===403?'Check your local admin password. If setup finished in another tab, reload the page.':'Unable to sign in. Check the server and try again.';
  }catch{$('signInError').textContent='Connection interrupted. Try signing in again.'}
  finally{button.disabled=false;if(!$('resume').hidden)password.focus()}
 };
-form.onsubmit=async event=>{
+form.onsubmit=event=>{
  event.preventDefault();
  if(submit.disabled)return;
- const body={action:plan?'initialize':'check',auth:mode()};
+ const action=stage?(recovery()?(choice==='manual'?'recovered':'restore'):(choice==='manual'?'verify':'perform')):plan?'initialize':'check';
+ send(action);
+};
+async function send(action){
+ if(busy)return;
+ const body={action,auth:mode()};
+ if(body.auth==='restart'){
+  for(const name of ['instance','platform','cidr'])body[name]=$(name).value;
+  body.backup=$('backupPath').value;
+  body.usePki=$('usePki').checked;
+  body.confirmed=$('confirmed').checked||(stage?.step===5&&action==='verify');
+  body.recoverySaved=saved;
+  if(stage)body.token=stage.token;
+ }
  if(body.auth==='existing')body.runtimePassword=$('runtimePassword').value;
  if(plan)body.plan=plan;
  for(const name of ['host','port','database','user','setupUser','setupPassword','maintenance'])body[name]=$(name).value;
  for(const field of form.querySelectorAll('fieldset'))field.disabled=true;
- submit.disabled=true;$('error').textContent='';
+ busy=true;enable();$('error').textContent='';
  $('status').textContent=plan?'Initializing PostGIS…':'Checking database and runtime requirements…';
  try{
   const res=await fetch('/admin/database',{method:'POST',redirect:'error',credentials:'same-origin',
    headers:{'X-oneQGIS':'admin','Content-Type':'application/json'},body:JSON.stringify(body)});
   const result=await res.json().catch(()=>null);
   if(!result && res.ok)throw new Error('Invalid response');
+  if(res.ok && result.staged){showStage(result.staged);return}
   if(res.ok && result.command){
    $('instruction').hidden=false;
    $('command').textContent=result.command;
@@ -214,7 +352,8 @@ form.onsubmit=async event=>{
     $('setup').hidden=true;$('resume').hidden=false;$('adminPassword').focus();
     return;
    }
-   if($('instruction').hidden)clearReview();else $('status').textContent='';
+   if(!stage&&$('instruction').hidden)clearReview();else $('status').textContent='';
+   if(stage)$('confirmed').checked=false;
    const fallback=res.status===403?'Request denied. Check the reverse proxy and oneQGIS logs.':'Setup failed. Check the oneQGIS logs.';
    $('error').textContent=(result?.error||fallback)+(result?.request_id?' Request ID '+result.request_id+'.':'');
    return;
@@ -223,10 +362,10 @@ form.onsubmit=async event=>{
   if(body.action==='check'){review(body,result);return}
   form.reset();$('setup').hidden=true;$('success').hidden=false;
   $('next').textContent=result.existingAdmin?'This database already has an administrator. Sign in with its existing password.':'Sign in as admin with the password you just set.';
- }catch{if($('instruction').hidden)clearReview();$('error').textContent='Connection interrupted. Check the database again before retrying.'}
+ }catch{if(!stage&&$('instruction').hidden)clearReview();$('error').textContent='Connection interrupted. Check the database again before retrying.'}
  finally{
   for(const field of form.querySelectorAll('fieldset'))field.disabled=false;
-  submit.disabled=false;
+  busy=false;enable();
  }
 };
 </script></html>
