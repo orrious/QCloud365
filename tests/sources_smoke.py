@@ -12,7 +12,7 @@ def layers(action,**kwargs):
     return json.loads(call('/admin/layers',200,dict(action=action,**kwargs)))
 
 def public(items):
-    return {item['table'] for item in items if item['schema']=='public'}
+    return {item['table'] for item in items if item['schema']=='public' and 'database' not in item}
 
 if 'prepare' in sys.argv:
     call('/admin/projects',200,dict(action='create',schema='survey_test',name='Source fixture',

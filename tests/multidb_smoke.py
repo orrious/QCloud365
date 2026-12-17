@@ -20,7 +20,13 @@ def issue(ids):
     return json.loads(call('/admin/devices',200,dict(action='issue',actor='mapper',editable=True,layers=ids)))['token']
 
 if 'restart' in sys.argv:
-    assert set(layers())==set(names)
+    ids=layers()
+    assert set(ids)==set(names) and len(set(ids.values()))==2
+    token=issue(list(ids.values()))
+    for name,expected in zip(names,['SQL','App edit']):
+        row=json.loads(call('/v2/layers/'+ids[name]+'/sync',200,
+                            dict(client='test',known={},conflict=0),bearer=token))['features']['1']
+        assert row['v']['name']==expected and row['rev']==2
     print('PASS: linked databases and table identities survive service restart')
     sys.exit()
 assert set(names)<=set(settings()['databases']['names'])
